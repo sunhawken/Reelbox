@@ -143,6 +143,8 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
 
     <section class="pane" data-pane="cine">
       <div><div class="lbl">Shots in the reel</div><div class="chips" id="shots"></div></div>
+      <div><div class="lbl"><span>Camera distance</span><span id="vCamDist"></span></div><input type="range" data-k="camDist" min="0.5" max="3" step="0.05"></div>
+      <div><div class="lbl">Zoom-ins</div><select data-k="zoomIns"><option value="off">Off — hold the distance</option><option value="some">Sometimes</option><option value="often">Often</option></select></div>
       <div><div class="lbl"><span>Loop length</span><span id="vLoop"></span></div><input type="range" data-k="loop" min="4" max="40" step="1"></div>
       <label class="tog"><input type="checkbox" data-k="match">Snap loop to the animation (seamless)</label>
       <label class="tog"><input type="checkbox" data-k="cycle">Cycle through all clips while watching</label>
@@ -224,7 +226,7 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
@@ -505,7 +507,7 @@ function applyAll(){applyLook();applyModelFlags();labels()}
 function labels(){
   $('vSpeed').textContent=(+S.speed).toFixed(2)+'×';$('vExposure').textContent=(+S.exposure).toFixed(2);
   $('vLightAz').textContent=Math.round(S.lightAz*57.3)+'°';$('vEnv').textContent=(+S.env).toFixed(2);
-  $('vVig').textContent=Math.round(S.vig*100)+'%';$('vGrain').textContent=Math.round(S.grain*200)+'%';
+  $('vCamDist').textContent=(+S.camDist).toFixed(2)+'×';$('vVig').textContent=Math.round(S.vig*100)+'%';$('vGrain').textContent=Math.round(S.grain*200)+'%';
   const L=loopLen();$('vLoop').textContent=S.match&&clips.length?`${L.toFixed(1)} s (snapped)`:`${S.loop} s`;
 }
 
@@ -519,14 +521,19 @@ function frameView(v){
 const ss=x=>x*x*(3-2*x);
 const lerp=(a,b,t)=>a+(b-a)*t;
 function shotPose(type,p,i){
-  const base=Math.sin(i*2.1+0.4)*0.9;let a,pos,tgt,fov;
+  const base=Math.sin(i*2.1+0.4)*0.9,D=+S.camDist||1,Z=S.zoomIns,q=Math.min(Math.max(p,0),1);
+  // "often": every wide shot also slowly pushes in toward 70% distance
+  const push=Z==='often'?lerp(1,0.7,ss(q)):1;
+  let a,pos,tgt,fov,d;
   switch(type){
-    case 'orbit':a=base+p*(window._n1?Math.PI*2:1.3);pos=[Math.sin(a)*2.5*R,C.y+0.3*R,Math.cos(a)*2.5*R];tgt=[0,C.y,0];fov=34;break;
-    case 'dolly':{a=base*0.6;const d=lerp(3.3*R,1.7*R,ss(Math.min(Math.max(p,0),1)));pos=[Math.sin(a)*d,C.y+0.1*R,Math.cos(a)*d];tgt=[0,C.y+0.1*H,0];fov=30;break}
-    case 'crane':a=base+p*0.35;pos=[Math.sin(a)*2.7*R,lerp(0.05*H,C.y+1.4*R,p),Math.cos(a)*2.7*R];tgt=[0,C.y,0];fov=35;break;
-    case 'hero':a=base-p*0.6;pos=[Math.sin(a)*1.9*R,0.12*H,Math.cos(a)*1.9*R];tgt=[0,0.62*H,0];fov=42;break;
-    case 'close':a=base*0.7+p*0.45;pos=[Math.sin(a)*1.15*R,0.87*H,Math.cos(a)*1.15*R];tgt=[0,0.83*H,0];fov=26;break;
-    default:{a=base*0.5;const w=Math.sin(p*6.3)*0.07*R,u=Math.sin(p*9.7+1)*0.04*R;pos=[Math.sin(a)*2.3*R+w,C.y+0.15*R+u,Math.cos(a)*2.3*R];tgt=[w*0.3,C.y+u*0.5,0];fov=32}
+    case 'orbit':a=base+p*(window._n1?Math.PI*2:1.3);d=Math.max(2.5*R*D*push,1.2*R);pos=[Math.sin(a)*d,C.y+0.3*R,Math.cos(a)*d];tgt=[0,C.y,0];fov=34;break;
+    case 'dolly':{a=base*0.6;const far=3.3*R*D,near=Z==='off'?2.5*R*D:Z==='often'?1.3*R*D:1.7*R*D;d=Math.max(lerp(far,near,ss(q)),1.2*R);pos=[Math.sin(a)*d,C.y+0.1*R,Math.cos(a)*d];tgt=[0,C.y+0.1*H,0];fov=30;break}
+    case 'crane':a=base+p*0.35;d=Math.max(2.7*R*D*push,1.2*R);pos=[Math.sin(a)*d,lerp(0.05*H,C.y+1.4*R*Math.sqrt(D),p),Math.cos(a)*d];tgt=[0,C.y,0];fov=35;break;
+    case 'hero':a=base-p*0.6;d=Math.max(1.9*R*D*push,1.2*R);pos=[Math.sin(a)*d,0.12*H,Math.cos(a)*d];tgt=[0,0.62*H,0];fov=42;break;
+    case 'close':
+      if(Z==='off'){a=base*0.7+p*0.45;d=2.5*R*D;pos=[Math.sin(a)*d,C.y+0.2*R,Math.cos(a)*d];tgt=[0,C.y+0.15*H,0];fov=30;break}
+      a=base*0.7+p*0.45;d=Math.max((Z==='often'?0.95:1.15)*R*D,1.05*R);pos=[Math.sin(a)*d,0.87*H,Math.cos(a)*d];tgt=[0,0.83*H,0];fov=26;break;
+    default:{a=base*0.5;d=Math.max(2.3*R*D*push,1.2*R);const w=Math.sin(p*6.3)*0.07*R*D,u=Math.sin(p*9.7+1)*0.04*R*D;pos=[Math.sin(a)*d+w,C.y+0.15*R+u,Math.cos(a)*d];tgt=[w*0.3,C.y+u*0.5,0];fov=32}
   }return {pos,tgt,fov};
 }
 function cinemaCam(t,L){
@@ -536,7 +543,7 @@ function cinemaCam(t,L){
   const blend=n>1?0.22:0;
   if(blend&&p>1-blend){const B=shotPose(list[(k+1)%n],p-1,(k+1)%n);const w=ss((p-(1-blend))/blend);
     A={pos:A.pos.map((v,j)=>lerp(v,B.pos[j],w)),tgt:A.tgt.map((v,j)=>lerp(v,B.tgt[j],w)),fov:lerp(A.fov,B.fov,w)}}
-  camera.position.set(...A.pos);camera.lookAt(...A.tgt);camera.fov=A.fov;camera.near=R/100;camera.far=R*80;camera.updateProjectionMatrix();
+  camera.position.set(...A.pos);camera.lookAt(...A.tgt);camera.fov=A.fov;camera.near=R/100;camera.far=R*80*Math.max(1,+S.camDist);camera.updateProjectionMatrix();
 }
 function loopLen(){
   const c=clips[clipIdx];if(!(S.match&&c&&c.duration>0.05))return +S.loop;
