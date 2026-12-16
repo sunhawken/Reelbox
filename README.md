@@ -5,7 +5,7 @@ A pocket FBX / GLB viewer for Android that doubles as an auto-cinema live wallpa
 **Download:** grab `Reelbox.apk` from the [latest release](../../releases/latest), open it on your phone, and allow installs from that source when Android asks.
 
 ## What it does
-- Opens FBX and GLB/GLTF models, with their textures picked alongside (missing textures are listed by name)
+- Opens FBX and GLB/GLTF models, or a ZIP containing the model and its textures (missing textures are listed by name)
 - Adds separate animation files (e.g. Mixamo) to a model; "in place" stops root motion walking off
 - Animation list, play/pause, frame step, scrubbing, speed
 - Wireframe, skeleton, double-sided, see-through fix, flat normals, grid, shadow, turntable

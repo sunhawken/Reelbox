@@ -50,7 +50,7 @@ h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
   </div>
   <div id="empty">
     <h2>Drop in a model</h2>
-    <p>Open an FBX or GLB from your phone. Pick its texture images at the same time and they attach automatically.</p>
+    <p>Open an FBX or GLB — or a ZIP with the model and its textures inside. Loose texture images picked alongside attach automatically too.</p>
     <div class="row"><button class="btn pri" id="eOpen">Open files</button><button class="btn" id="eDemo">Try the demo dancer</button></div>
   </div>
   <div id="busy">Loading…</div>
@@ -102,7 +102,7 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
   </div>
   <div id="panes">
     <section class="pane on" data-pane="model">
-      <div class="row"><button class="btn pri" id="mOpen">Open model + textures</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
+      <div class="row"><button class="btn pri" id="mOpen">Open model, textures or ZIP</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
       <div id="stats"></div>
       <p id="missing"></p>
       <div>
@@ -196,8 +196,8 @@ body.rec #cineHit,body.rec #cineHint{display:none}
   <div class="row"><button class="btn pri" id="resWall" hidden>Set as live wallpaper</button><button class="btn pri" id="resSave">Save video</button><button class="btn" id="resClose">Close</button></div>
   <p class="note" id="resMsg"></p>
 </div></div>
-<input type="file" id="fModel" multiple accept=".fbx,.glb,.gltf,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
-<input type="file" id="fAnim" multiple accept=".fbx,.glb,.gltf" hidden>
+<input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
+<input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
 
 <script type="importmap">
 {"imports":{"three":"./three/three.module.js","three/addons/":"./three/jsm/"}}
@@ -209,6 +209,7 @@ import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {unzipSync} from 'three/addons/libs/fflate.module.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -366,7 +367,9 @@ async function loadModel(buf,name){
   busy(false);
 }
 
+let lastStats=null;
 function renderStats(st){
+  lastStats=st;
   const items=[[st.meshes,'Meshes'],[Math.round(st.tris).toLocaleString(),'Triangles'],[st.bones,'Bones'],[st.mats.size,'Materials'],[clips.length,'Clips'],[files.size,'Textures added']];
   $('stats').innerHTML=items.map(()=>'<div><b></b><span></span></div>').join('');
   [...$('stats').children].forEach((d,i)=>{d.children[0].textContent=items[i][0];d.children[1].textContent=items[i][1]});
@@ -404,24 +407,43 @@ function hardPose(i,t){ // cinema: single clip, exact time
   a.time=t%clips[i].duration;mixer.update(0);
 }
 
-async function addAnims(list){
+async function addAnims(list,quiet){
   if(!model){toast('Open a model first');return}
+  if(!quiet)list=await expandZips(list);
   let n=0;
   for(const f of list){
     try{const {anims}=await parseModel(await f.arrayBuffer(),f.name);
       anims.forEach((c,k)=>{c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');srcClips.push(c);n++})}
     catch(e){toast('Skipped '+f.name)}
   }
-  rebuildClips();if(n){playClip(clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`)}else toast('No animations found in those files');
+  rebuildClips();renderStats(lastStats);if(n){playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`)}else if(!quiet)toast('No animations found in those files');
 }
 
-async function openFiles(list){
-  let modelFile=null;let tex=0;
+const KEEP=/\.(fbx|glb|gltf|bin|png|jpe?g|tga|bmp|webp|gif)$/i;
+async function expandZips(list){
+  const out=[];
   for(const f of list){
-    if(/\.(fbx|glb|gltf)$/i.test(f.name)){if(!modelFile)modelFile=f}
+    if(!/\.zip$/i.test(f.name)){out.push(f);continue}
+    busy(true);$('busy').textContent='Unzipping '+f.name+'…';await new Promise(r=>setTimeout(r,30));
+    try{
+      const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)});
+      let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(new File([data],path.split('/').pop()));n++}
+      if(!n)toast(f.name+' has no models or textures inside');
+    }catch(e){toast('Couldn’t unzip '+f.name,4000)}
+    $('busy').textContent='Loading…';busy(false);
+  }
+  return out;
+}
+async function openFiles(list){
+  list=await expandZips(list);
+  let modelFile=null;let tex=0;const extra=[];
+  const models=list.filter(f=>/\.(fbx|glb|gltf)$/i.test(f.name)).sort((a,b)=>b.size-a.size);
+  modelFile=models[0]||null;
+  for(const f of list){
+    if(/\.(fbx|glb|gltf)$/i.test(f.name)){if(f!==modelFile)extra.push(f)}
     else{files.set(f.name.toLowerCase(),URL.createObjectURL(f));tex++}
   }
-  if(modelFile)await loadModel(await modelFile.arrayBuffer(),modelFile.name);
+  if(modelFile){await loadModel(await modelFile.arrayBuffer(),modelFile.name);if(model&&extra.length)await addAnims(extra,true)}
   else if(tex&&lastModel){toast(`Attaching ${tex} texture${tex>1?'s':''}…`);await loadModel(lastModel.buf,lastModel.name)}
   else if(tex)toast('Textures added — now open the model');
 }
