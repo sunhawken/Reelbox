@@ -81,6 +81,15 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
 #stats div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
 #stats b{display:block;font:600 19px Sora,Inter,sans-serif}
 #stats span{font-size:12px;color:var(--mute)}
+.lib{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px}
+.lc{position:relative;flex:none;width:132px;scroll-snap-align:start}
+.lo{width:100%;display:flex;flex-direction:column;gap:2px;padding:6px;border-radius:14px;border:1px solid var(--line);background:var(--card);text-align:left}
+.lc.cur .lo{border-color:var(--acc)}
+.th{display:grid;place-items:center;width:100%;aspect-ratio:1;border-radius:10px;background:#0b0d12 center/cover;color:var(--mute);font:600 15px Sora,Inter,sans-serif;margin-bottom:4px}
+.lo b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lo small{font-size:11.5px;color:var(--mute);line-height:1.3}
+.lx{position:absolute;top:2px;right:2px;min-width:36px;height:36px;border-radius:10px;border:0;background:#000a;color:#fff;font-size:18px;padding:0 8px}
+.lx.sure{background:var(--acc);color:#1a0904;font-size:13px;font-weight:600}
 #missing{font-size:13px;color:#ffb4a8;display:none}
 #clips{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto}
 #clips button{text-align:left;min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;justify-content:space-between;gap:8px}
@@ -102,6 +111,7 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
   </div>
   <div id="panes">
     <section class="pane on" data-pane="model">
+      <div class="libwrap" style="display:none"><div class="lbl"><span>Recent models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
       <div class="row"><button class="btn pri" id="mOpen">Open model, textures or ZIP</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
       <div id="stats"></div>
       <p id="missing"></p>
@@ -339,7 +349,7 @@ function disposeModel(){
 }
 
 async function loadModel(buf,name){
-  busy(true);failed.clear();
+  let ok=false;busy(true);failed.clear();
   try{
     const {obj,anims}=await parseModel(buf,name);
     disposeModel();lastModel={buf,name};
@@ -364,9 +374,9 @@ async function loadModel(buf,name){
     renderStats(st);applyAll();frameView('front');
     if(clips.length)playClip(0);
     setTimeout(cleanTextures,4000);
-    toast(`Loaded ${name}`);
+    toast(`Loaded ${name}`);ok=true;
   }catch(e){console.error(e);toast('Couldn’t read that file: '+(e&&e.message?e.message:'unsupported format'),5000)}
-  busy(false);
+  busy(false);return ok;
 }
 
 let lastStats=null;
@@ -409,9 +419,10 @@ function hardPose(i,t){ // cinema: single clip, exact time
   a.time=t%clips[i].duration;mixer.update(0);
 }
 
-async function addAnims(list,quiet){
+async function addAnims(list,quiet,noRecord){
   if(!model){toast('Open a model first');return}
-  if(!quiet)list=await expandZips(list);
+  if(!quiet&&!noRecord&&curLib)libAppend('anims',list);
+  list=await expandZips(list);
   let n=0;
   for(const f of list){
     try{const {anims}=await parseModel(await f.arrayBuffer(),f.name);
@@ -436,7 +447,8 @@ async function expandZips(list){
   }
   return out;
 }
-async function openFiles(list){
+async function openFiles(list,libId){
+  const orig=list.slice();
   list=await expandZips(list);
   let modelFile=null;let tex=0;const extra=[];
   const models=list.filter(f=>/\.(fbx|glb|gltf)$/i.test(f.name)).sort((a,b)=>b.size-a.size);
@@ -445,9 +457,92 @@ async function openFiles(list){
     if(/\.(fbx|glb|gltf)$/i.test(f.name)){if(f!==modelFile)extra.push(f)}
     else{files.set(f.name.toLowerCase(),URL.createObjectURL(f));tex++}
   }
-  if(modelFile){await loadModel(await modelFile.arrayBuffer(),modelFile.name);if(model&&extra.length)await addAnims(extra,true)}
-  else if(tex&&lastModel){toast(`Attaching ${tex} texture${tex>1?'s':''}…`);await loadModel(lastModel.buf,lastModel.name)}
+  if(modelFile){
+    const ok=await loadModel(await modelFile.arrayBuffer(),modelFile.name);
+    if(ok&&extra.length)await addAnims(extra,true);
+    if(ok)libRecord(orig,modelFile,libId);
+  }
+  else if(tex&&lastModel){toast(`Attaching ${tex} texture${tex>1?'s':''}…`);if(curLib)libAppend('files',orig);await loadModel(lastModel.buf,lastModel.name)}
   else if(tex)toast('Textures added — now open the model');
+}
+
+// ---------- recent models library (IndexedDB, on this device) ----------
+let curLib=null,libDB=null,libItems=[];
+const LIB_MAX=24,LIB_BYTES=(AND?800:300)*1048576;
+function libOpen(){if(libDB)return Promise.resolve(libDB);return new Promise((res,rej)=>{let r;try{r=indexedDB.open('reelbox',1)}catch(e){rej(e);return}r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});r.onsuccess=()=>res(libDB=r.result);r.onerror=()=>rej(r.error)})}
+async function libDo(mode,fn){const db=await libOpen();return new Promise((res,rej)=>{const t=db.transaction('items',mode);const req=fn(t.objectStore('items'));t.oncomplete=()=>res(req&&'result' in req?req.result:undefined);t.onerror=t.onabort=()=>rej(t.error)})}
+const libAll=()=>libDo('readonly',st=>st.getAll()).then(a=>(a||[]).sort((x,y)=>y.ts-x.ts));
+const libPut=it=>libDo('readwrite',st=>st.put(it));
+const libDel=id=>libDo('readwrite',st=>st.delete(id));
+const packFiles=l=>l.map(f=>({name:f.name,blob:f.blob||f}));
+const sizeOf=it=>[...it.files,...it.anims].reduce((a,f)=>a+(f.blob.size||0),0);
+async function libRecord(orig,modelFile,libId){
+  try{
+    const all=await libAll();
+    const zip=orig.find(f=>/\.zip$/i.test(f.name));
+    const name=(zip||modelFile).name;
+    const key=name+'|'+orig.reduce((a,f)=>a+f.size,0);
+    let it=(libId&&all.find(x=>x.id===libId))||all.find(x=>x.key===key);
+    if(!it)it={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key,name,files:packFiles(orig),anims:[],added:Date.now()};
+    it.ts=Date.now();curLib=it.id;
+    await libPut(it);await libTrim();renderLib();
+    setTimeout(()=>libThumb(it.id),900);
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+  }catch(e){console.warn('library',e)}
+}
+async function libAppend(kind,list){
+  try{const all=await libAll();const it=all.find(x=>x.id===curLib);if(!it)return;
+    it[kind]=it[kind].concat(packFiles(list));it.ts=Date.now();await libPut(it);await libTrim();renderLib()}catch(e){}
+}
+async function libThumb(id){
+  if(curLib!==id||!model||cine.on)return;
+  try{
+    renderer.clear();renderer.render(scene,camera);
+    const c=document.createElement('canvas');c.width=c.height=192;const x=c.getContext('2d');
+    const w=canvas.width,h=canvas.height,m=Math.min(w,h);x.drawImage(canvas,(w-m)/2,(h-m)/2,m,m,0,0,192,192);
+    const all=await libAll();const it=all.find(z=>z.id===id);if(!it)return;
+    it.thumb=c.toDataURL('image/jpeg',0.75);it.clip=clipIdx;await libPut(it);renderLib();
+  }catch(e){}
+}
+async function libTrim(){
+  const all=await libAll();let total=0;
+  for(let i=0;i<all.length;i++){total+=sizeOf(all[i]);if(i>=LIB_MAX||(i>0&&total>LIB_BYTES))await libDel(all[i].id)}
+}
+const fmtSize=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
+function fmtWhen(t){const d=(Date.now()-t)/60000;if(d<1)return 'just now';if(d<60)return Math.round(d)+' min ago';if(d<1440)return Math.round(d/60)+' h ago';return new Date(t).toLocaleDateString()}
+async function renderLib(){
+  try{libItems=await libAll()}catch(e){libItems=[]}
+  for(const id of ['libModel','libEmpty']){
+    const el=$(id);if(!el)continue;
+    el.parentElement.style.display=libItems.length?'':'none';
+    el.innerHTML=libItems.map(()=>'<div class="lc"><button class="lo"><span class="th"></span><b></b><small></small></button><button class="lx" aria-label="Remove from recent">×</button></div>').join('');
+    [...el.children].forEach((card,i)=>{
+      const it=libItems[i];card.dataset.id=it.id;card.classList.toggle('cur',it.id===curLib);
+      const th=card.querySelector('.th');if(it.thumb&&it.thumb.startsWith('data:image/'))th.style.backgroundImage=`url("${it.thumb}")`;else th.textContent='3D';
+      card.querySelector('b').textContent=it.name.replace(/\.(zip|fbx|glb|gltf)$/i,'');
+      const extra=it.anims.length?` · +${it.anims.length} anim`:'';
+      card.querySelector('small').textContent=`${fmtSize(sizeOf(it))}${extra} · ${fmtWhen(it.ts)}`;
+      card.querySelector('.lx').setAttribute('aria-label','Remove '+it.name+' from recent');
+    });
+  }
+  const n=$('libCount');if(n)n.textContent=libItems.length?`${libItems.length} saved · ${fmtSize(libItems.reduce((a,x)=>a+sizeOf(x),0))}`:'';
+}
+async function libOpenItem(id){
+  const it=libItems.find(x=>x.id===id);if(!it)return;
+  for(const u of files.values())URL.revokeObjectURL(u);files.clear();
+  const fl=it.files.map(f=>new File([f.blob],f.name));
+  curLib=null;await openFiles(fl,id);
+  if(model&&it.anims.length)await addAnims(it.anims.map(f=>new File([f.blob],f.name)),true,true);
+  if(model&&it.clip!=null&&clips[it.clip])playClip(it.clip,0);
+}
+function libClick(e){
+  const card=e.target.closest('.lc');if(!card)return;const id=card.dataset.id;
+  if(e.target.closest('.lx')){
+    if(card.dataset.confirm){libDel(id).then(()=>{if(curLib===id)curLib=null;renderLib();toast('Removed from recent')});}
+    else{card.dataset.confirm='1';const x=card.querySelector('.lx');x.textContent='Remove?';x.classList.add('sure');setTimeout(()=>{delete card.dataset.confirm;x.textContent='×';x.classList.remove('sure')},3000)}
+    return;
+  }
+  libOpenItem(id);
 }
 async function sniffName(name,blob){
   if(/\.(zip|fbx|glb|gltf|png|jpe?g|tga|bmp|webp|gif|bin)$/i.test(name))return name;
@@ -714,6 +809,8 @@ $('resWall').addEventListener('click',async()=>{if(!resBlob)return;$('resMsg').t
 window.reelBack=()=>{if($('result').classList.contains('on')){$('result').classList.remove('on');return true}if(cine.on){if(rec)finishRec(true);else stopCinema();return true}return false};
 $('resClose').addEventListener('click',()=>{$('result').classList.remove('on');$('resVid').pause()});
 
+$('libModel').addEventListener('click',libClick);
+renderLib();
 resize();tick();
 }
 </script>
