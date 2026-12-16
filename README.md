@@ -14,7 +14,7 @@ A pocket FBX / GLB viewer for Android that doubles as an auto-cinema live wallpa
 - **Record wallpaper loop:** films one seamless loop at screen resolution, then **Set as live wallpaper** hands it to the built-in "Reelbox loop" wallpaper service (or save it to your gallery)
 
 ## Build it yourself
-Pushing to `main` builds an APK (see the Actions tab); pushing a `v*` tag also publishes a release.
+Every push to `main` builds the APK and publishes it as a new release (`v1.0.<build number>`).
 To keep one signing key across releases, add repo secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD` and `KEY_ALIAS`.
 
 Built with three.js (MIT). Demo model: three.js example "Samba Dancing" (Mixamo).
