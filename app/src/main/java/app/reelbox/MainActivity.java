@@ -7,7 +7,12 @@ import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
@@ -38,6 +43,10 @@ public class MainActivity extends Activity {
     static final int PICK = 41;
     WebView web;
     ValueCallback<Uri[]> fileCb;
+    final Map<String, Uri> incoming = new HashMap<>();
+    int incomingN = 0;
+    String pendingOpen;
+    boolean pageReady;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -58,6 +67,15 @@ public class MainActivity extends Activity {
                 if (!HOST.equals(u.getHost())) return null;
                 String p = u.getPath();
                 if (p == null || p.equals("/") || p.isEmpty()) p = "/index.html";
+                if (p.startsWith("/incoming/")) {
+                    String[] parts = p.split("/");
+                    Uri src = parts.length > 2 ? incoming.get(parts[2]) : null;
+                    try {
+                        InputStream in = src == null ? null : getContentResolver().openInputStream(src);
+                        if (in != null) return new WebResourceResponse("application/octet-stream", null, 200, "OK", new HashMap<>(), in);
+                    } catch (Exception ignored) { }
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
+                }
                 try {
                     InputStream in = getAssets().open("www" + p);
                     Map<String, String> h = new HashMap<>();
@@ -66,6 +84,12 @@ public class MainActivity extends Activity {
                 } catch (IOException e) {
                     return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
                 }
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                pageReady = true;
+                deliverPending();
             }
 
             @Override
@@ -101,6 +125,63 @@ public class MainActivity extends Activity {
         setContentView(web);
         if (b != null) web.restoreState(b);
         else web.loadUrl("https://" + HOST + "/index.html");
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        handleIntent(i);
+    }
+
+    @SuppressWarnings("deprecation")
+    void handleIntent(Intent i) {
+        if (i == null || i.getAction() == null) return;
+        ArrayList<Uri> uris = new ArrayList<>();
+        String a = i.getAction();
+        if (Intent.ACTION_VIEW.equals(a) && i.getData() != null) uris.add(i.getData());
+        if (Intent.ACTION_SEND.equals(a)) {
+            Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) uris.add(u);
+        }
+        if (Intent.ACTION_SEND_MULTIPLE.equals(a)) {
+            ArrayList<Uri> l = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (l != null) uris.addAll(l);
+        }
+        if (uris.isEmpty() && i.getClipData() != null)
+            for (int k = 0; k < i.getClipData().getItemCount(); k++) {
+                Uri u = i.getClipData().getItemAt(k).getUri();
+                if (u != null) uris.add(u);
+            }
+        if (uris.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (Uri u : uris) {
+                String id = String.valueOf(++incomingN);
+                incoming.put(id, u);
+                String name = displayName(u);
+                arr.put(new JSONObject().put("url", "/incoming/" + id + "/" + Uri.encode(name)).put("name", name));
+            }
+            pendingOpen = arr.toString();
+        } catch (Exception e) { return; }
+        i.setAction(Intent.ACTION_MAIN);
+        deliverPending();
+    }
+
+    void deliverPending() {
+        if (!pageReady || pendingOpen == null) return;
+        String js = "(function(l){if(window.reelOpenUrls)reelOpenUrls(l);else window.__reelPending=l})(" + pendingOpen + ")";
+        pendingOpen = null;
+        web.evaluateJavascript(js, null);
+    }
+
+    String displayName(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        } catch (Exception ignored) { }
+        String l = u.getLastPathSegment();
+        return l == null ? "model.zip" : l.substring(l.lastIndexOf('/') + 1);
     }
 
     @Override

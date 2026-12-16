@@ -447,6 +447,24 @@ async function openFiles(list){
   else if(tex&&lastModel){toast(`Attaching ${tex} texture${tex>1?'s':''}…`);await loadModel(lastModel.buf,lastModel.name)}
   else if(tex)toast('Textures added — now open the model');
 }
+async function sniffName(name,blob){
+  if(/\.(zip|fbx|glb|gltf|png|jpe?g|tga|bmp|webp|gif|bin)$/i.test(name))return name;
+  const h=new Uint8Array(await blob.slice(0,20).arrayBuffer());const t=String.fromCharCode(...h);
+  const base=name.replace(/\.[^.]*$/,'')||'model';
+  if(t.startsWith('PK'))return base+'.zip';
+  if(t.startsWith('Kaydara FBX')||t.includes('FBX'))return base+'.fbx';
+  if(t.startsWith('glTF'))return base+'.glb';
+  if(t.trimStart().startsWith('{'))return base+'.gltf';
+  return name;
+}
+window.reelOpenUrls=async list=>{
+  busy(true);const fs=[];
+  try{for(const it of list){const r=await fetch(it.url);if(!r.ok)continue;const b=await r.blob();fs.push(new File([b],await sniffName(it.name||'file',b)))}}
+  catch(e){toast('Couldn’t read the shared file')}
+  busy(false);
+  if(fs.length)openFiles(fs);else toast('Nothing could be opened from that file');
+};
+if(window.__reelPending){const l=window.__reelPending;window.__reelPending=null;window.reelOpenUrls(l)}
 async function loadDemo(){
   busy(true);
   try{const r=await fetch('models/samba-fbx-base64.txt');if(!r.ok)throw 0;const s=atob((await r.text()).trim());const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);await loadModel(u.buffer,'Samba Dancing.fbx')}
