@@ -172,6 +172,7 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
           <li>Samsung: open it in Gallery › ⋮ › <i>Set as wallpaper</i>. Lock-screen videos are short, so keep the loop around 15 s or less.</li>
           <li>Other Android phones: use any “video live wallpaper” app from Google Play and pick the saved file.</li>
         </ol>
+        <p class="note" id="wpStatus" style="margin-top:8px"></p>
         <p class="note" style="margin-top:8px">Watch mode also works as a standalone ambient screen: it goes full screen and keeps the display awake. Tap to exit.</p>
       </div>
     </section>
@@ -676,7 +677,43 @@ function pickMime(){
   const c=['video/mp4;codecs=avc1.640033','video/mp4;codecs=avc1.4d0033','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
   return c.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
 }
+const NATIVE_REC=!!(AND&&AND.encBegin);
+async function nativeRecord(){
+  if(!await startCinema())return;
+  const [w0,h0]=recDims();
+  let info;try{info=JSON.parse(AND.encBegin(w0,h0,30))}catch(e){info={err:String(e)}}
+  if(!info||info.err){stopCinema();toast('Recorder couldn’t start: '+((info&&info.err)||'unknown'),6000);return}
+  rec={w:info.w,h:info.h,native:true,cancel:false,mime:'video/mp4'};
+  document.body.classList.add('rec');resize();
+  const L=cine.L,fps=30,N=Math.max(2,Math.round(L*fps));
+  for(let f=0;f<N;f++){
+    if(rec.cancel)break;
+    const t=f*L/N;
+    cinemaCam(t,L);if(clips.length)hardPose(clipIdx,t*S.speed);
+    postMat.uniforms.uTime.value=f/fps;
+    renderer.clear();renderer.render(scene,camera);renderer.render(post,postCam);
+    const b=await new Promise(r=>canvas.toBlob(r,'image/jpeg',0.92));
+    if(!b){rec.err='couldn’t capture a frame';break}
+    const u8=new Uint8Array(await b.arrayBuffer());let s='';
+    for(let j=0;j<u8.length;j+=8192)s+=String.fromCharCode.apply(null,u8.subarray(j,j+8192));
+    const r=AND.encFrame(btoa(s));if(r!=='ok'){rec.err=r;break}
+    $('recProg').style.width=((f+1)/N*100)+'%';$('recTxt').textContent=`Frame ${f+1} / ${N}`;
+  }
+  const r=rec;
+  let res;try{res=JSON.parse(AND.encEnd(!!(r.cancel||r.err)))}catch(e){res={err:String(e)}}
+  rec=null;stopCinema();
+  if(r.cancel){toast('Recording cancelled');return}
+  if(r.err||res.err){toast('Recording failed: '+(r.err||res.err),7000);return}
+  resNative=true;resBlob=null;
+  const nm=(lastModel?lastModel.name.replace(/\.\w+$/,''):'reel').replace(/[^\w\- ]+/g,'').trim()||'reel';
+  resName=`${nm} wallpaper loop.mp4`;
+  const v=$('resVid');v.src='/encoded/latest.mp4?'+Date.now();
+  $('resInfo').textContent=`${L.toFixed(1)} s seamless loop · ${res.w} × ${res.h} · MP4 · ${res.frames} frames · ${(res.bytes/1048576).toFixed(1)} MB`;
+  $('resMsg').textContent=res.dark?'Heads-up: the first frame came out almost completely black. Try a brighter look preset, or tell Claude this happened.':'';
+  $('result').classList.add('on');
+}
 async function startRec(){
+  if(NATIVE_REC){nativeRecord();return}
   if(!window.MediaRecorder||!canvas.captureStream){toast('Video recording isn’t supported in this browser. Try Chrome.',4000);return}
   const mime=pickMime();if(!mime){toast('No supported video format in this browser',4000);return}
   if(!await startCinema())return;
@@ -694,10 +731,10 @@ async function startRec(){
   };
   cine.t=0;mr.start(200);
 }
-function finishRec(cancel){if(!rec||rec.mr.state==='inactive')return;rec.cancel=!!cancel;rec.mr.stop()}
-let resBlob=null,resName='';
+function finishRec(cancel){if(rec&&rec.native){if(cancel)rec.cancel=true;return}if(!rec||rec.mr.state==='inactive')return;rec.cancel=!!cancel;rec.mr.stop()}
+let resBlob=null,resName='',resNative=false;
 function showResult(blob,r){
-  resBlob=blob;const ext=r.mime.startsWith('video/mp4')?'mp4':'webm';
+  resNative=false;resBlob=blob;const ext=r.mime.startsWith('video/mp4')?'mp4':'webm';
   const nm=(lastModel?lastModel.name.replace(/\.\w+$/,''):'reel').replace(/[^\w\- ]+/g,'').trim()||'reel';
   resName=`${nm} wallpaper loop.${ext}`;
   const v=$('resVid');if(v.src)URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(blob);
@@ -719,6 +756,7 @@ const clock=new THREE.Clock();let uiTick=0;
 function tick(){
   requestAnimationFrame(tick);
   const dt=Math.min(clock.getDelta(),0.1);
+  if(rec&&rec.native)return;
   if(cine.on){
     cine.t+=dt;const L=cine.L;
     if(rec){
@@ -803,9 +841,11 @@ $('bShot').addEventListener('click',()=>{
   renderer.clear();renderer.render(scene,camera);
   canvas.toBlob(b=>{if(b)saveFile(`${(lastModel?.name||'reelbox').replace(/\.\w+$/,'')} snapshot.png`,b)},'image/png');
 });
-$('resSave').addEventListener('click',()=>{if(resBlob)saveFile(resName,resBlob,$('resMsg'))});
+$('resSave').addEventListener('click',()=>{if(resNative){const r=AND.encSave(resName);$('resMsg').textContent=r==='ok'?'Saved to your gallery (Movies/Reelbox)':'Couldn’t save: '+r;return}if(resBlob)saveFile(resName,resBlob,$('resMsg'))});
 if(AND){$('resWall').hidden=false;$('resSave').classList.remove('pri')}
-$('resWall').addEventListener('click',async()=>{if(!resBlob)return;$('resMsg').textContent='Preparing…';try{const r=await sendToAndroid(resBlob,resName,'wallpaper');$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r}catch(e){$('resMsg').textContent='Couldn’t set the wallpaper'}});
+$('resWall').addEventListener('click',async()=>{if(resNative){const r=AND.encWallpaper();$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r;setTimeout(wpStatus,4000);return}if(!resBlob)return;$('resMsg').textContent='Preparing…';try{const r=await sendToAndroid(resBlob,resName,'wallpaper');$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r}catch(e){$('resMsg').textContent='Couldn’t set the wallpaper'}});
+function wpStatus(){if(AND&&AND.wallpaperStatus)try{$('wpStatus').textContent='Wallpaper status: '+AND.wallpaperStatus()}catch(e){}}
+wpStatus();document.addEventListener('visibilitychange',()=>{if(!document.hidden)wpStatus()});
 window.reelBack=()=>{if($('result').classList.contains('on')){$('result').classList.remove('on');return true}if(cine.on){if(rec)finishRec(true);else stopCinema();return true}return false};
 $('resClose').addEventListener('click',()=>{$('result').classList.remove('on');$('resVid').pause()});
 

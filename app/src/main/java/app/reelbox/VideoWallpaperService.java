@@ -3,7 +3,10 @@ package app.reelbox;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.graphics.Paint;
+import android.graphics.Rect;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,6 +17,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.ExoPlayer;
 
 import java.io.File;
@@ -30,6 +34,14 @@ public class VideoWallpaperService extends WallpaperService {
         SharedPreferences sp;
         boolean hasSurface;
         boolean drewMessage;
+        String curPath;
+
+        void status(String m) {
+            try {
+                sp.edit().putString("wpStatus", m + (isPreview() ? " (preview)" : "") + " · "
+                        + android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis())).apply();
+            } catch (Exception ignored) { }
+        }
 
         @Override
         public void onCreate(SurfaceHolder h) {
@@ -53,10 +65,13 @@ public class VideoWallpaperService extends WallpaperService {
             String path = sp.getString("video", null);
             File f = path == null ? null : new File(path);
             if (f == null || !f.exists() || f.length() == 0) {
-                message("No loop yet", "Open Reelbox, record a wallpaper loop and tap “Set as live wallpaper”.");
+                status("no video file found");
+                message("No loop yet", "Open Reelbox, record a wallpaper loop and tap “Set as live wallpaper”.", null);
                 return;
             }
-            if (drewMessage) return; // surface already used for text; it resets on the next surface
+            if (drewMessage) { status("waiting for the wallpaper to be re-applied"); return; }
+            curPath = path;
+            status("loading " + f.getName() + " (" + (f.length() / 1024) + " KB)");
             player = new ExoPlayer.Builder(VideoWallpaperService.this)
                     .setLooper(Looper.getMainLooper()).build();
             player.setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
@@ -67,8 +82,15 @@ public class VideoWallpaperService extends WallpaperService {
                 public void onPlayerError(PlaybackException e) {
                     main.post(() -> {
                         release();
-                        message("Couldn’t play this loop", e.getErrorCodeName() + " — try recording it again in Reelbox.");
+                        status("error " + e.getErrorCodeName() + ": " + e.getMessage());
+                        message("Couldn’t play this loop", e.getErrorCodeName() + " — showing a still frame instead.", stillFrame(curPath));
                     });
+                }
+
+                @Override
+                public void onRenderedFirstFrame() {
+                    VideoSize v = player == null ? null : player.getVideoSize();
+                    status("playing" + (v == null ? "" : " " + v.width + "×" + v.height));
                 }
             });
             player.setVideoSurface(getSurfaceHolder().getSurface());
@@ -77,7 +99,15 @@ public class VideoWallpaperService extends WallpaperService {
             player.prepare();
         }
 
-        void message(String title, String body) {
+        Bitmap stillFrame(String path) {
+            if (path == null) return null;
+            MediaMetadataRetriever r = new MediaMetadataRetriever();
+            try { r.setDataSource(path); return r.getFrameAtTime(0); }
+            catch (Exception e) { return null; }
+            finally { try { r.release(); } catch (Exception ignored) { } }
+        }
+
+        void message(String title, String body, Bitmap still) {
             if (!hasSurface) return;
             SurfaceHolder h = getSurfaceHolder();
             Canvas c = null;
@@ -88,6 +118,14 @@ public class VideoWallpaperService extends WallpaperService {
                 c.drawColor(0xFF0B0D12);
                 Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                 float w = c.getWidth(), y = c.getHeight() * 0.45f, s = w / 22f;
+                if (still != null) {
+                    float k = Math.max(w / still.getWidth(), (float) c.getHeight() / still.getHeight());
+                    int dw = Math.round(still.getWidth() * k), dh = Math.round(still.getHeight() * k);
+                    int l = Math.round((w - dw) / 2), t = (c.getHeight() - dh) / 2;
+                    c.drawBitmap(still, null, new Rect(l, t, l + dw, t + dh), new Paint(Paint.FILTER_BITMAP_FLAG));
+                    y = c.getHeight() * 0.9f;
+                    p.setShadowLayer(s * 0.3f, 0, 0, 0xFF000000);
+                }
                 p.setTextAlign(Paint.Align.CENTER);
                 p.setColor(0xFFFF6B57);
                 p.setTextSize(s * 1.3f);

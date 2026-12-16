@@ -8,6 +8,10 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaMetadataRetriever;
+import java.io.FileInputStream;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import org.json.JSONArray;
@@ -67,6 +71,13 @@ public class MainActivity extends Activity {
                 if (!HOST.equals(u.getHost())) return null;
                 String p = u.getPath();
                 if (p == null || p.equals("/") || p.isEmpty()) p = "/index.html";
+                if (p.startsWith("/encoded/")) {
+                    File f = new File(getFilesDir(), "rec_latest.mp4");
+                    try {
+                        if (f.exists()) return new WebResourceResponse("video/mp4", null, 200, "OK", new HashMap<>(), new FileInputStream(f));
+                    } catch (Exception ignored) { }
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
+                }
                 if (p.startsWith("/incoming/")) {
                     String[] parts = p.split("/");
                     Uri src = parts.length > 2 ? incoming.get(parts[2]) : null;
@@ -275,9 +286,12 @@ public class MainActivity extends Activity {
     }
 
     void installWallpaper(String name, byte[] data) throws IOException {
-        String ext = name.toLowerCase().endsWith(".webm") ? "webm" : "mp4";
         File tmp = new File(getFilesDir(), "wallpaper.tmp");
         try (FileOutputStream fo = new FileOutputStream(tmp)) { fo.write(data); }
+        installWallpaperFile(tmp, name.toLowerCase().endsWith(".webm") ? "webm" : "mp4");
+    }
+
+    void installWallpaperFile(File tmp, String ext) throws IOException {
         File dst = new File(getFilesDir(), "wallpaper_" + System.currentTimeMillis() + "." + ext);
         if (!tmp.renameTo(dst)) throw new IOException("couldn't store video");
         String old = getSharedPreferences(VideoWallpaperService.PREFS, MODE_PRIVATE).getString("video", null);
@@ -301,6 +315,36 @@ public class MainActivity extends Activity {
                 }
             }
         });
+    }
+
+    static void copy(File a, File b) throws IOException {
+        try (FileInputStream in = new FileInputStream(a); FileOutputStream out = new FileOutputStream(b)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+    }
+
+    static boolean isDark(File f) {
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(f.getAbsolutePath());
+            Bitmap b = r.getFrameAtTime(0);
+            if (b == null) return true;
+            long sum = 0;
+            int n = 0;
+            for (int y = 0; y < b.getHeight(); y += Math.max(1, b.getHeight() / 40))
+                for (int x = 0; x < b.getWidth(); x += Math.max(1, b.getWidth() / 40)) {
+                    int c = b.getPixel(x, y);
+                    sum += ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255);
+                    n++;
+                }
+            return n == 0 || sum / (3L * n) < 6;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try { r.release(); } catch (Exception ignored) { }
+        }
     }
 
     class Bridge {
@@ -332,6 +376,91 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 return e.getMessage() == null ? "error" : e.getMessage();
             }
+        }
+
+        FrameEncoder enc;
+        int encFails;
+
+        @JavascriptInterface
+        public String encBegin(int w, int h, int fps) {
+            try {
+                if (enc != null) enc.release();
+                int[] sz = FrameEncoder.pickSize(Math.max(w, 2), Math.max(h, 2), fps);
+                if (sz == null) return "{\"err\":\"this phone has no usable H.264 encoder\"}";
+                File out = new File(getFilesDir(), "rec_work.mp4");
+                if (out.exists()) out.delete();
+                enc = new FrameEncoder(sz[0], sz[1], fps, out);
+                enc.start();
+                return new JSONObject().put("w", sz[0]).put("h", sz[1]).toString();
+            } catch (Exception e) {
+                enc = null;
+                return "{\"err\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+            }
+        }
+
+        @JavascriptInterface
+        public String encFrame(String b64) {
+            if (enc == null) return "recorder not started";
+            try {
+                byte[] d = Base64.decode(b64, Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(d, 0, d.length);
+                if (bmp == null) return "couldn't read frame";
+                enc.addFrame(bmp);
+                return "ok";
+            } catch (Exception e) {
+                return "encoder error: " + e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public String encEnd(boolean cancel) {
+            FrameEncoder e = enc;
+            enc = null;
+            if (e == null) return "{\"err\":\"recorder not started\"}";
+            try {
+                if (cancel) { e.release(); e.out.delete(); return "{\"cancelled\":true}"; }
+                e.finish();
+                if (!e.out.exists() || e.out.length() < 1000) return "{\"err\":\"the encoder produced an empty file\"}";
+                File latest = new File(getFilesDir(), "rec_latest.mp4");
+                if (latest.exists()) latest.delete();
+                if (!e.out.renameTo(latest)) return "{\"err\":\"couldn't store the video\"}";
+                return new JSONObject().put("w", e.w).put("h", e.h).put("frames", e.frames)
+                        .put("bytes", latest.length()).put("dark", isDark(latest)).toString();
+            } catch (Exception x) {
+                return "{\"err\":" + JSONObject.quote(String.valueOf(x.getMessage())) + "}";
+            }
+        }
+
+        @JavascriptInterface
+        public String encWallpaper() {
+            try {
+                File latest = new File(getFilesDir(), "rec_latest.mp4");
+                if (!latest.exists()) return "record a loop first";
+                File tmp = new File(getFilesDir(), "wallpaper.tmp");
+                copy(latest, tmp);
+                installWallpaperFile(tmp, "mp4");
+                return "ok";
+            } catch (Exception e) { return String.valueOf(e.getMessage()); }
+        }
+
+        @JavascriptInterface
+        public String encSave(String name) {
+            try {
+                File latest = new File(getFilesDir(), "rec_latest.mp4");
+                if (!latest.exists()) return "record a loop first";
+                byte[] data = new byte[(int) latest.length()];
+                try (FileInputStream in = new FileInputStream(latest)) {
+                    int off = 0, n;
+                    while (off < data.length && (n = in.read(data, off, data.length - off)) > 0) off += n;
+                }
+                saveToGallery(name, "video/mp4", data);
+                return "ok";
+            } catch (Exception e) { return String.valueOf(e.getMessage()); }
+        }
+
+        @JavascriptInterface
+        public String wallpaperStatus() {
+            return getSharedPreferences(VideoWallpaperService.PREFS, MODE_PRIVATE).getString("wpStatus", "not started yet");
         }
 
         @JavascriptInterface
