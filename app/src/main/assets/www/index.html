@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Reelbox FBX viewer</title>
+<meta name="claude:search" content="A mobile-first 3D model viewer for FBX and GLB files with animation playback, lighting presets, skeleton and wireframe views. It has an auto-cinema mode that flies a camera through cinematic shots around the model and records a seamless looping video for use as a phone live wallpaper. Dark full-screen viewer with a bottom control sheet, like a pocket 3D turntable or model previewer.">
+<style>
+:root{color-scheme:dark;--bg:#0b0d12;--panel:#12151d;--card:#1a1e29;--line:#272d3b;--ink:#eef1f7;--mute:#97a0b3;--acc:#ff6b57;--acc2:#8fb3ff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc2);outline-offset:2px}
+h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+#stage{position:relative;flex:1;display:grid;place-items:center;overflow:hidden;touch-action:none;background:radial-gradient(120% 80% at 50% 30%,#232837,#0b0d12)}
+#stage canvas{display:block;touch-action:none}
+#top{position:absolute;inset:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top));background:linear-gradient(#0b0d12dd,#0b0d1200);z-index:3}
+#top h1{font-size:20px;letter-spacing:-.01em}
+#top h1 b{color:var(--acc)}
+#fname{flex:1;color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:#151925cc;display:grid;place-items:center;flex:none}
+.ib svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ib.hot{background:var(--acc);border-color:var(--acc);color:#1a0904}
+#empty{position:absolute;z-index:2;text-align:center;padding:24px;max-width:420px}
+#empty h2{font-size:34px;margin-bottom:10px}
+#empty p{color:var(--mute);margin:0 0 18px}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-weight:600}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#1a0904}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#empty .row{justify-content:center}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#000c;border:1px solid var(--line);padding:10px 14px;border-radius:12px;font-size:14px;z-index:6;opacity:0;pointer-events:none;transition:opacity .25s;max-width:90%;text-align:center}
+#toast.on{opacity:1}
+#busy{position:absolute;z-index:4;background:#000b;padding:12px 16px;border-radius:12px;display:none}
+</style>
+<div id="app">
+<div id="stage">
+  <div id="top">
+    <h1>Reel<b>box</b></h1>
+    <span id="fname">No model loaded</span>
+    <button class="ib" id="bOpen" aria-label="Open files"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="ib" id="bShot" aria-label="Save snapshot"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+    <button class="ib hot" id="bCine" aria-label="Start auto cinema"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg></button>
+  </div>
+  <div id="empty">
+    <h2>Drop in a model</h2>
+    <p>Open an FBX or GLB from your phone. Pick its texture images at the same time and they attach automatically.</p>
+    <div class="row"><button class="btn pri" id="eOpen">Open files</button><button class="btn" id="eDemo">Try the demo dancer</button></div>
+  </div>
+  <div id="busy">Loading…</div>
+  <div id="toast"></div>
+</div>
+
+<style>
+#sheet{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:50dvh;padding-bottom:env(safe-area-inset-bottom)}
+#sheet.min #panes{display:none}
+#tabs{display:flex;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);overflow-x:auto}
+#tabs button{flex:1;min-height:44px;border:0;background:none;border-radius:10px;color:var(--mute);font-weight:600;white-space:nowrap;padding:0 10px}
+#tabs button[aria-selected=true]{background:var(--card);color:var(--ink)}
+#tabs #bMin{flex:none;width:44px}
+#panes{overflow-y:auto;padding:12px 14px 18px}
+.pane{display:none;gap:14px;flex-direction:column}
+.pane.on{display:flex}
+.lbl{font-size:13px;color:var(--mute);margin-bottom:6px;display:flex;justify-content:space-between}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:40px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:14px;font-weight:500}
+.chip[aria-pressed=true]{background:#ff6b5722;border-color:var(--acc);color:#ffd2cb}
+.tog{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:14px}
+.tog input{width:20px;height:20px;accent-color:var(--acc)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+input[type=range]{width:100%;height:32px;accent-color:var(--acc)}
+select{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px}
+input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:4px}
+#stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#stats div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+#stats b{display:block;font:600 19px Sora,Inter,sans-serif}
+#stats span{font-size:12px;color:var(--mute)}
+#missing{font-size:13px;color:#ffb4a8;display:none}
+#clips{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto}
+#clips button{text-align:left;min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;justify-content:space-between;gap:8px}
+#clips button span{color:var(--mute);font-size:13px;flex:none}
+#clips button[aria-current=true]{border-color:var(--acc);background:#ff6b5718}
+.note{font-size:13px;color:var(--mute);margin:0}
+.help{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14px}
+.help ol{margin:6px 0 0;padding-left:20px}
+.help li{margin:3px 0}
+@media (min-width:900px){#app{flex-direction:row}#sheet{width:380px;max-height:none;border-top:0;border-left:1px solid var(--line)}#bMin{display:none}}
+</style>
+<div id="sheet">
+  <div id="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="model">Model</button>
+    <button role="tab" aria-selected="false" data-tab="anim">Animate</button>
+    <button role="tab" aria-selected="false" data-tab="look">Look</button>
+    <button role="tab" aria-selected="false" data-tab="cine">Cinema</button>
+    <button id="bMin" aria-label="Collapse panel">▾</button>
+  </div>
+  <div id="panes">
+    <section class="pane on" data-pane="model">
+      <div class="row"><button class="btn pri" id="mOpen">Open model + textures</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
+      <div id="stats"></div>
+      <p id="missing"></p>
+      <div>
+        <div class="lbl">View</div>
+        <div class="chips"><button class="chip" data-view="front">Front</button><button class="chip" data-view="side">Side</button><button class="chip" data-view="back">Back</button><button class="chip" data-view="top">Top</button><button class="chip" data-view="fit">Fit</button></div>
+        <p class="note" style="margin-top:6px">Drag to orbit, pinch to zoom, two fingers to pan, double-tap to re-frame.</p>
+      </div>
+      <div class="grid2">
+        <label class="tog"><input type="checkbox" data-k="autorot">Turntable</label>
+        <label class="tog"><input type="checkbox" data-k="grid">Grid</label>
+        <label class="tog"><input type="checkbox" data-k="shadow">Shadow</label>
+        <label class="tog"><input type="checkbox" data-k="wire">Wireframe</label>
+        <label class="tog"><input type="checkbox" data-k="skel">Skeleton</label>
+        <label class="tog"><input type="checkbox" data-k="dbl">Double-sided</label>
+        <label class="tog"><input type="checkbox" data-k="opaque">Fix see-through</label>
+        <label class="tog"><input type="checkbox" data-k="normals">Flat normals</label>
+      </div>
+    </section>
+
+    <section class="pane" data-pane="anim">
+      <div id="clips"><p class="note">No animations in this model. Add Mixamo-style FBX animations with “Add animations” on the Model tab.</p></div>
+      <div class="row"><button class="btn pri" id="aPlay" style="min-width:96px">Pause</button><button class="btn" id="aPrev">◀ Frame</button><button class="btn" id="aNext">Frame ▶</button></div>
+      <div><div class="lbl"><span>Timeline</span><span id="aTime">0.00 / 0.00 s</span></div><input type="range" id="aScrub" min="0" max="1000" value="0"></div>
+      <div><div class="lbl"><span>Speed</span><span id="vSpeed"></span></div><input type="range" data-k="speed" min="0.1" max="2" step="0.05"></div>
+      <label class="tog"><input type="checkbox" data-k="inplace">In place (stop root motion walking off)</label>
+    </section>
+
+    <section class="pane" data-pane="look">
+      <div><div class="lbl">Preset</div><div class="chips" id="presets"></div></div>
+      <div class="grid2">
+        <div><div class="lbl">Sky colour</div><input type="color" data-k="bgTop"></div>
+        <div><div class="lbl">Ground colour</div><input type="color" data-k="bgBot"></div>
+      </div>
+      <div><div class="lbl"><span>Exposure</span><span id="vExposure"></span></div><input type="range" data-k="exposure" min="0.3" max="2.5" step="0.05"></div>
+      <div><div class="lbl"><span>Key light angle</span><span id="vLightAz"></span></div><input type="range" data-k="lightAz" min="-3.14" max="3.14" step="0.02"></div>
+      <div><div class="lbl"><span>Reflections</span><span id="vEnv"></span></div><input type="range" data-k="env" min="0" max="2" step="0.05"></div>
+    </section>
+
+    <section class="pane" data-pane="cine">
+      <div><div class="lbl">Shots in the reel</div><div class="chips" id="shots"></div></div>
+      <div><div class="lbl"><span>Loop length</span><span id="vLoop"></span></div><input type="range" data-k="loop" min="4" max="40" step="1"></div>
+      <label class="tog"><input type="checkbox" data-k="match">Snap loop to the animation (seamless)</label>
+      <label class="tog"><input type="checkbox" data-k="cycle">Cycle through all clips while watching</label>
+      <div class="grid2">
+        <div><div class="lbl">Letterbox</div><select data-k="bars"><option value="0">Off</option><option value="0.05">Slim</option><option value="0.11">Wide</option></select></div>
+        <div><div class="lbl">Record size</div><select data-k="recSize"><option value="screen">This screen</option><option value="1080x2400">1080 × 2400</option><option value="1080x1920">1080 × 1920</option><option value="1440x3120">1440 × 3120</option><option value="1920x1080">1920 × 1080</option></select></div>
+      </div>
+      <div><div class="lbl"><span>Vignette</span><span id="vVig"></span></div><input type="range" data-k="vig" min="0" max="1" step="0.05"></div>
+      <div><div class="lbl"><span>Film grain</span><span id="vGrain"></span></div><input type="range" data-k="grain" min="0" max="0.5" step="0.01"></div>
+      <div class="row"><button class="btn pri" id="cWatch">Watch auto cinema</button><button class="btn" id="cRec">Record wallpaper loop</button></div>
+      <div class="help"><b>Make it your live wallpaper</b>
+        <ol>
+          <li>Pick shots and a look, then tap <b>Record wallpaper loop</b>. It films exactly one seamless loop at your screen size.</li>
+          <li>Save the video (MP4 where your browser supports it, otherwise WebM).</li>
+          <li>Samsung: open it in Gallery › ⋮ › <i>Set as wallpaper</i>. Lock-screen videos are short, so keep the loop around 15 s or less.</li>
+          <li>Other Android phones: use any “video live wallpaper” app from Google Play and pick the saved file.</li>
+        </ol>
+        <p class="note" style="margin-top:8px">Watch mode also works as a standalone ambient screen: it goes full screen and keeps the display awake. Tap to exit.</p>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+
+<style>
+#cineHit{position:fixed;inset:0;z-index:8;display:none}
+#cineHint{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#000a;padding:8px 14px;border-radius:999px;font-size:13px;z-index:9;display:none;transition:opacity 1s}
+body.cine #sheet,body.cine #top,body.cine #empty{display:none}
+body.cine #cineHit,body.cine #cineHint{display:block}
+#recBar{position:fixed;left:12px;right:12px;top:max(12px,env(safe-area-inset-top));z-index:10;display:none;align-items:center;gap:10px;background:#000c;border:1px solid var(--line);border-radius:14px;padding:8px 10px}
+#recBar i{width:10px;height:10px;border-radius:50%;background:#ff3b30;flex:none;animation:bl 1s infinite}
+@keyframes bl{50%{opacity:.25}}
+#recBar .bar{flex:1;height:6px;background:#333;border-radius:3px;overflow:hidden}
+#recBar .bar b{display:block;height:100%;width:0;background:var(--acc)}
+#recBar span{font-size:13px;font-variant-numeric:tabular-nums}
+body.rec #recBar{display:flex}
+body.rec #cineHit,body.rec #cineHint{display:none}
+#result{position:fixed;inset:0;z-index:12;background:#000d;display:none;place-items:center;padding:16px}
+#result.on{display:grid}
+#result .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;width:min(420px,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:12px}
+#result video{width:100%;max-height:52dvh;border-radius:12px;background:#000;object-fit:contain}
+#result h2{font-size:22px}
+</style>
+<div id="cineHit"></div>
+<div id="cineHint">Tap anywhere to exit</div>
+<div id="recBar"><i></i><span id="recTxt">Recording</span><div class="bar"><b id="recProg"></b></div><button class="btn" id="recCancel">Cancel</button></div>
+<div id="result"><div class="card">
+  <h2>Your loop is ready</h2>
+  <video id="resVid" loop muted playsinline autoplay></video>
+  <p class="note" id="resInfo"></p>
+  <div class="row"><button class="btn pri" id="resWall" hidden>Set as live wallpaper</button><button class="btn pri" id="resSave">Save video</button><button class="btn" id="resClose">Close</button></div>
+  <p class="note" id="resMsg"></p>
+</div></div>
+<input type="file" id="fModel" multiple accept=".fbx,.glb,.gltf,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
+<input type="file" id="fAnim" multiple accept=".fbx,.glb,.gltf" hidden>
+
+<script type="importmap">
+{"imports":{"three":"./three/three.module.js","three/addons/":"./three/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {TGALoader} from 'three/addons/loaders/TGALoader.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+{
+const $=id=>document.getElementById(id);
+const stage=$('stage');
+
+// ---------- settings ----------
+const PRESETS={
+  studio:{name:'Studio',bgTop:'#2c3242',bgBot:'#0d0f14',key:['#ffffff',2.6],fill:['#9fb4ff',0.7],rim:['#ffffff',1.6],hemi:0.55},
+  sunset:{name:'Sunset',bgTop:'#ff8a5c',bgBot:'#2a1640',key:['#ffb37a',3],fill:['#6a7bff',0.6],rim:['#ff5fa2',2.4],hemi:0.45},
+  neon:{name:'Neon',bgTop:'#1b0b2e',bgBot:'#05050d',key:['#8a6cff',1.6],fill:['#ff3d9a',1.4],rim:['#00e5ff',3.2],hemi:0.25},
+  day:{name:'Daylight',bgTop:'#a9cbee',bgBot:'#eef3f7',key:['#fff2dc',3],fill:['#cfe3ff',1],rim:['#ffffff',0.8],hemi:0.9},
+  noir:{name:'Noir',bgTop:'#1c1c1c',bgBot:'#000000',key:['#ffffff',3.8],fill:['#ffffff',0.08],rim:['#dfe6ff',2.4],hemi:0.12},
+  forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
+};
+const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+let S={...DEF};
+try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
+const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
+
+let toastT;
+function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),ms)}
+
+// downloads capability
+let DL=null;
+if(window.claude&&window.claude.use){window.claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}
+const AND=window.Android||null;
+async function sendToAndroid(blob,name,action){
+  const buf=new Uint8Array(await blob.arrayBuffer());AND.begin(name,blob.type||'application/octet-stream');
+  const CH=786432;for(let i=0;i<buf.length;i+=CH){let s='';const sub=buf.subarray(i,i+CH);for(let j=0;j<sub.length;j+=8192)s+=String.fromCharCode.apply(null,sub.subarray(j,j+8192));AND.chunk(btoa(s))}
+  return AND.end(action);
+}
+async function saveFile(name,blob,msgEl){
+  const say=m=>{if(msgEl)msgEl.textContent=m;toast(m,4000)};
+  if(AND){try{const r=await sendToAndroid(blob,name,'save');say(r==='ok'?'Saved to your gallery (Reelbox folder)':'Couldn’t save: '+r)}catch(e){say('Couldn’t save the file')}return}
+  if(!DL){say('Saving isn’t available in this view. Open this page in Chrome or on a computer to save files.');return}
+  try{await DL.save({filename:name,data:blob});say('Saved '+name)}
+  catch(e){
+    const c=e&&e.code;
+    if(c==='declined')return;
+    if(c==='host_unavailable')say('This app can’t save files. Open the page in Chrome to save it.');
+    else if(c==='rate_limited')say('One moment — a save prompt is already open.');
+    else if(c==='rejected_extension')say('This file type can’t be saved here.');
+    else say('Couldn’t save the file'+(c?' ('+c+')':'')+'.');
+  }
+}
+
+// ---------- renderer & scene ----------
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.autoClear=false;
+stage.prepend(renderer.domElement);
+const canvas=renderer.domElement;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(35,1,0.01,200);
+camera.position.set(0,1.2,5);
+const controls=new OrbitControls(camera,canvas);
+controls.enableDamping=true;controls.target.set(0,1,0);controls.autoRotateSpeed=1.6;
+const pmrem=new THREE.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(new RoomEnvironment(renderer),0.04).texture;
+
+const hemi=new THREE.HemisphereLight(0xffffff,0x222222,0.5);scene.add(hemi);
+const key=new THREE.DirectionalLight(0xffffff,2.5);key.castShadow=true;
+key.shadow.mapSize.set(2048,2048);Object.assign(key.shadow.camera,{left:-3,right:3,top:3,bottom:-3,near:0.5,far:25});key.shadow.bias=-0.0005;key.shadow.normalBias=0.02;
+key.target.position.set(0,1,0);scene.add(key,key.target);
+const fill=new THREE.DirectionalLight(0xffffff,0.6);scene.add(fill);
+const rim=new THREE.DirectionalLight(0xffffff,1.5);scene.add(rim);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),new THREE.ShadowMaterial({opacity:0.38}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
+const grid=new THREE.GridHelper(10,20,0x667089,0x394052);grid.position.y=0.001;grid.material.transparent=true;grid.material.opacity=0.45;scene.add(grid);
+
+// post overlay: vignette, grain, letterbox
+const post=new THREE.Scene();const postCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+const postMat=new THREE.ShaderMaterial({transparent:true,depthTest:false,depthWrite:false,
+  uniforms:{uVig:{value:0},uGrain:{value:0},uBars:{value:0},uTime:{value:0},uRes:{value:new THREE.Vector2(1,1)}},
+  vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+  fragmentShader:`uniform float uVig,uGrain,uBars,uTime;uniform vec2 uRes;varying vec2 vUv;
+  float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+  void main(){
+    if(vUv.y<uBars||vUv.y>1.-uBars){gl_FragColor=vec4(0.,0.,0.,1.);return;}
+    vec2 d=(vUv-.5)*vec2(uRes.x/max(uRes.x,uRes.y),uRes.y/max(uRes.x,uRes.y))*1.6;
+    float a=uVig*smoothstep(.25,.95,length(d));
+    float g=(h(floor(vUv*uRes)+fract(uTime*7.13)*91.7)-.5)*uGrain;
+    float ga=abs(g)*(1.-a);float al=a+ga;
+    vec3 c=(g>0.?vec3(1.):vec3(0.))*ga/max(al,1e-4);
+    gl_FragColor=vec4(c,al);}`});
+post.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),postMat));
+
+// ---------- model state ----------
+const files=new Map();const failed=new Set();
+const manager=new THREE.LoadingManager();
+manager.setURLModifier(u=>{if(/^(blob:|data:)/.test(u))return u;const b=decodeURIComponent(u.split(/[\\/]/).pop()||'').toLowerCase();return files.get(b)||u});
+manager.onError=u=>failed.add(decodeURIComponent(u.split(/[\\/]/).pop()||u));
+manager.onLoad=()=>cleanTextures();
+manager.addHandler(/\.tga$/i,new TGALoader(manager));
+const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
+
+let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
+let srcClips=[],clips=[];let lastModel=null;
+const C=new THREE.Vector3(0,1,0);let H=2,R=1.2;
+const MAPS=['map','normalMap','specularMap','emissiveMap','bumpMap','alphaMap','aoMap','roughnessMap','metalnessMap','lightMap','displacementMap'];
+const mats=o=>Array.isArray(o.material)?o.material:[o.material];
+function eachMat(f){if(model)model.traverse(o=>{if(o.isMesh)mats(o).forEach(m=>m&&f(m,o))})}
+
+function cleanTextures(){
+  eachMat(m=>{let ch=false;for(const k of MAPS){const t=m[k];if(t&&t.isTexture&&(!t.image||t.image.width===0)){m[k]=null;ch=true}}if(ch)m.needsUpdate=true});
+  const mi=$('missing');
+  if(failed.size){mi.style.display='block';mi.textContent=`${failed.size} texture${failed.size>1?'s':''} not found: ${[...failed].slice(0,6).join(', ')}${failed.size>6?'…':''}. Open them together with the model (or add them now with “Open”) to attach.`}
+  else mi.style.display='none';
+}
+
+function busy(on){$('busy').style.display=on?'block':'none'}
+
+async function parseModel(buf,name){
+  if(/\.fbx$/i.test(name)){const o=fbxL.parse(buf,'');return {obj:o,anims:o.animations||[]}}
+  const g=await new Promise((res,rej)=>gltfL.parse(buf,'',res,rej));
+  return {obj:g.scene,anims:g.animations||[]};
+}
+
+function disposeModel(){
+  if(!root)return;scene.remove(root);
+  if(skelH){scene.remove(skelH);skelH=null}
+  root.traverse(o=>{if(o.isMesh){o.geometry.dispose();mats(o).forEach(m=>m&&m.dispose())}});
+  if(mixer)mixer.stopAllAction();root=model=mixer=action=null;srcClips=[];clips=[];
+}
+
+async function loadModel(buf,name){
+  busy(true);failed.clear();
+  try{
+    const {obj,anims}=await parseModel(buf,name);
+    disposeModel();lastModel={buf,name};
+    model=obj;
+    const st={meshes:0,tris:0,bones:0,mats:new Set()};rootBone='';
+    obj.traverse(o=>{
+      if(o.isMesh){st.meshes++;o.castShadow=true;o.frustumCulled=false;
+        const g=o.geometry;st.tris+=g.index?g.index.count/3:g.attributes.position.count/3;
+        mats(o).forEach(m=>{if(!m)return;st.mats.add(m);m.userData.t0=m.transparent;m.userData.s0=m.side;m.userData.f0=!!m.flatShading})}
+      if(o.isBone){st.bones++;if(!rootBone&&!(o.parent&&o.parent.isBone))rootBone=o.name}
+    });
+    root=new THREE.Group();root.add(obj);obj.updateMatrixWorld(true);
+    const box=new THREE.Box3().setFromObject(obj);const size=box.getSize(new THREE.Vector3());const ctr=box.getCenter(new THREE.Vector3());
+    const s=2/Math.max(size.x,size.y,size.z,1e-6);
+    obj.position.x-=ctr.x;obj.position.y-=box.min.y;obj.position.z-=ctr.z;
+    root.scale.setScalar(s);scene.add(root);
+    H=Math.max(size.y*s,0.05);R=Math.max(size.length()*s/2,0.1);C.set(0,H/2,0);
+    mixer=new THREE.AnimationMixer(obj);
+    srcClips=anims.slice();rebuildClips();
+    skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
+    $('fname').textContent=name;$('empty').style.display='none';
+    renderStats(st);applyAll();frameView('front');
+    if(clips.length)playClip(0);
+    setTimeout(cleanTextures,4000);
+    toast(`Loaded ${name}`);
+  }catch(e){console.error(e);toast('Couldn’t read that file: '+(e&&e.message?e.message:'unsupported format'),5000)}
+  busy(false);
+}
+
+function renderStats(st){
+  const items=[[st.meshes,'Meshes'],[Math.round(st.tris).toLocaleString(),'Triangles'],[st.bones,'Bones'],[st.mats.size,'Materials'],[clips.length,'Clips'],[files.size,'Textures added']];
+  $('stats').innerHTML=items.map(()=>'<div><b></b><span></span></div>').join('');
+  [...$('stats').children].forEach((d,i)=>{d.children[0].textContent=items[i][0];d.children[1].textContent=items[i][1]});
+}
+
+function inPlace(clip){
+  const c=clip.clone();
+  for(const t of c.tracks){
+    const [n,p]=t.name.split('.');if(p!=='position')continue;
+    if(!(n===rootBone||/hips$/i.test(n)))continue;
+    const v=t.values,x0=v[0],z0=v[2];for(let i=0;i<v.length;i+=3){v[i]=x0;v[i+2]=z0}
+  }return c;
+}
+function rebuildClips(){
+  if(mixer){mixer.stopAllAction();clips.forEach(c=>mixer.uncacheClip(c))}
+  clips=srcClips.map(c=>S.inplace?inPlace(c):c);action=null;renderClips();
+}
+function renderClips(){
+  const el=$('clips');
+  if(!clips.length){el.innerHTML='<p class="note">No animations in this model. Add Mixamo-style FBX animations with “Add animations” on the Model tab.</p>';return}
+  el.innerHTML=clips.map((c,i)=>`<button data-i="${i}"><b></b><span></span></button>`).join('');
+  [...el.children].forEach((b,i)=>{b.children[0].textContent=clips[i].name||('Clip '+(i+1));b.children[1].textContent=clips[i].duration.toFixed(1)+' s';b.setAttribute('aria-current',i===clipIdx)});
+}
+function playClip(i,fade=0.25){
+  if(!mixer||!clips[i])return;clipIdx=i;
+  const a=mixer.clipAction(clips[i]);
+  if(action&&action!==a)action.fadeOut(fade);
+  a.reset().setEffectiveWeight(1).fadeIn(action?fade:0).play();action=a;paused=false;$('aPlay').textContent='Pause';
+  [...$('clips').children].forEach((b,j)=>b.setAttribute&&b.setAttribute('aria-current',j===i));
+}
+function hardPose(i,t){ // cinema: single clip, exact time
+  if(!mixer||!clips[i])return;
+  const a=mixer.clipAction(clips[i]);
+  if(action!==a||a.getEffectiveWeight()<1){mixer.stopAllAction();a.reset().setEffectiveWeight(1).play();action=a;clipIdx=i}
+  a.time=t%clips[i].duration;mixer.update(0);
+}
+
+async function addAnims(list){
+  if(!model){toast('Open a model first');return}
+  let n=0;
+  for(const f of list){
+    try{const {anims}=await parseModel(await f.arrayBuffer(),f.name);
+      anims.forEach((c,k)=>{c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');srcClips.push(c);n++})}
+    catch(e){toast('Skipped '+f.name)}
+  }
+  rebuildClips();if(n){playClip(clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`)}else toast('No animations found in those files');
+}
+
+async function openFiles(list){
+  let modelFile=null;let tex=0;
+  for(const f of list){
+    if(/\.(fbx|glb|gltf)$/i.test(f.name)){if(!modelFile)modelFile=f}
+    else{files.set(f.name.toLowerCase(),URL.createObjectURL(f));tex++}
+  }
+  if(modelFile)await loadModel(await modelFile.arrayBuffer(),modelFile.name);
+  else if(tex&&lastModel){toast(`Attaching ${tex} texture${tex>1?'s':''}…`);await loadModel(lastModel.buf,lastModel.name)}
+  else if(tex)toast('Textures added — now open the model');
+}
+async function loadDemo(){
+  busy(true);
+  try{const r=await fetch('models/samba-fbx-base64.txt');if(!r.ok)throw 0;const s=atob((await r.text()).trim());const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);await loadModel(u.buffer,'Samba Dancing.fbx')}
+  catch(e){toast('Demo model couldn’t load');busy(false)}
+}
+
+// ---------- look ----------
+function gradTex(a,b){
+  const c=document.createElement('canvas');c.width=4;c.height=256;const x=c.getContext('2d');
+  const g=x.createLinearGradient(0,0,0,256);g.addColorStop(0,a);g.addColorStop(1,b);x.fillStyle=g;x.fillRect(0,0,4,256);
+  const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+function applyLook(){
+  const p=PRESETS[S.preset]||PRESETS.studio;
+  if(scene.background)scene.background.dispose();scene.background=gradTex(S.bgTop,S.bgBot);
+  key.color.set(p.key[0]);key.intensity=p.key[1];fill.color.set(p.fill[0]);fill.intensity=p.fill[1];rim.color.set(p.rim[0]);rim.intensity=p.rim[1];
+  hemi.intensity=p.hemi;hemi.color.set(S.bgTop);hemi.groundColor.set(S.bgBot);
+  renderer.toneMappingExposure=S.exposure;
+  const a=+S.lightAz;key.position.set(Math.sin(a)*5,6,Math.cos(a)*5);fill.position.set(Math.sin(a+2.2)*5,3,Math.cos(a+2.2)*5);rim.position.set(Math.sin(a+Math.PI)*5,4,Math.cos(a+Math.PI)*5);
+  eachMat(m=>{if('envMapIntensity' in m)m.envMapIntensity=+S.env});
+}
+function applyModelFlags(){
+  grid.visible=S.grid;floor.visible=S.shadow;key.castShadow=S.shadow;
+  controls.autoRotate=S.autorot;
+  if(skelH)skelH.visible=S.skel;
+  eachMat(m=>{
+    m.wireframe=S.wire;
+    m.side=S.dbl?THREE.DoubleSide:m.userData.s0??THREE.FrontSide;
+    if(S.opaque&&m.opacity>=0.999&&!m.alphaMap)m.transparent=false;else m.transparent=m.userData.t0??m.transparent;
+    if('flatShading' in m)m.flatShading=S.normals||m.userData.f0;
+    m.needsUpdate=true;
+  });
+}
+function applyPost(on){
+  postMat.uniforms.uVig.value=on?+S.vig:0;postMat.uniforms.uGrain.value=on?+S.grain:0;postMat.uniforms.uBars.value=on?+S.bars:0;
+}
+function applyAll(){applyLook();applyModelFlags();labels()}
+function labels(){
+  $('vSpeed').textContent=(+S.speed).toFixed(2)+'×';$('vExposure').textContent=(+S.exposure).toFixed(2);
+  $('vLightAz').textContent=Math.round(S.lightAz*57.3)+'°';$('vEnv').textContent=(+S.env).toFixed(2);
+  $('vVig').textContent=Math.round(S.vig*100)+'%';$('vGrain').textContent=Math.round(S.grain*200)+'%';
+  const L=loopLen();$('vLoop').textContent=S.match&&clips.length?`${L.toFixed(1)} s (snapped)`:`${S.loop} s`;
+}
+
+// ---------- camera ----------
+function frameView(v){
+  const fov=camera.fov*Math.PI/180;const d=R/Math.sin(fov/2)*0.82;
+  const dir={front:[0,0.15,1],side:[1,0.15,0],back:[0,0.15,-1],top:[0.001,1,0.001],fit:null}[v];
+  const vec=dir?new THREE.Vector3(...dir).normalize():camera.position.clone().sub(controls.target).normalize();
+  controls.target.copy(C);camera.position.copy(C).addScaledVector(vec,d);camera.near=d/200;camera.far=d*40;camera.updateProjectionMatrix();
+}
+const ss=x=>x*x*(3-2*x);
+const lerp=(a,b,t)=>a+(b-a)*t;
+function shotPose(type,p,i){
+  const base=Math.sin(i*2.1+0.4)*0.9;let a,pos,tgt,fov;
+  switch(type){
+    case 'orbit':a=base+p*(window._n1?Math.PI*2:1.3);pos=[Math.sin(a)*2.5*R,C.y+0.3*R,Math.cos(a)*2.5*R];tgt=[0,C.y,0];fov=34;break;
+    case 'dolly':{a=base*0.6;const d=lerp(3.3*R,1.7*R,ss(Math.min(Math.max(p,0),1)));pos=[Math.sin(a)*d,C.y+0.1*R,Math.cos(a)*d];tgt=[0,C.y+0.1*H,0];fov=30;break}
+    case 'crane':a=base+p*0.35;pos=[Math.sin(a)*2.7*R,lerp(0.05*H,C.y+1.4*R,p),Math.cos(a)*2.7*R];tgt=[0,C.y,0];fov=35;break;
+    case 'hero':a=base-p*0.6;pos=[Math.sin(a)*1.9*R,0.12*H,Math.cos(a)*1.9*R];tgt=[0,0.62*H,0];fov=42;break;
+    case 'close':a=base*0.7+p*0.45;pos=[Math.sin(a)*1.15*R,0.87*H,Math.cos(a)*1.15*R];tgt=[0,0.83*H,0];fov=26;break;
+    default:{a=base*0.5;const w=Math.sin(p*6.3)*0.07*R,u=Math.sin(p*9.7+1)*0.04*R;pos=[Math.sin(a)*2.3*R+w,C.y+0.15*R+u,Math.cos(a)*2.3*R];tgt=[w*0.3,C.y+u*0.5,0];fov=32}
+  }return {pos,tgt,fov};
+}
+function cinemaCam(t,L){
+  const list=Object.keys(SHOTS).filter(k=>S.shots[k]);if(!list.length)list.push('orbit');
+  const n=list.length,seg=L/n;window._n1=n===1;const k=Math.min(Math.floor(t/seg),n-1);const p=(t-k*seg)/seg;
+  let A=shotPose(list[k],p,k);
+  const blend=n>1?0.22:0;
+  if(blend&&p>1-blend){const B=shotPose(list[(k+1)%n],p-1,(k+1)%n);const w=ss((p-(1-blend))/blend);
+    A={pos:A.pos.map((v,j)=>lerp(v,B.pos[j],w)),tgt:A.tgt.map((v,j)=>lerp(v,B.tgt[j],w)),fov:lerp(A.fov,B.fov,w)}}
+  camera.position.set(...A.pos);camera.lookAt(...A.tgt);camera.fov=A.fov;camera.near=R/100;camera.far=R*80;camera.updateProjectionMatrix();
+}
+function loopLen(){
+  const c=clips[clipIdx];if(!(S.match&&c&&c.duration>0.05))return +S.loop;
+  const d=c.duration/S.speed;return d*Math.max(1,Math.round(S.loop/d));
+}
+
+// ---------- cinema & recording ----------
+const cine={on:false,t:0,L:12,lap:0,saved:null,lock:null,clip0:0};
+let rec=null;
+async function startCinema(){
+  if(!model){toast('Open a model (or the demo) first');return false}
+  cine.on=true;cine.t=0;cine.lap=0;cine.L=loopLen();cine.clip0=clipIdx;
+  cine.saved={pos:camera.position.clone(),tgt:controls.target.clone(),fov:camera.fov};
+  controls.enabled=false;document.body.classList.add('cine');if(AND)try{AND.cinema(true)}catch(e){}applyPost(true);
+  $('cineHint').style.opacity=1;setTimeout(()=>$('cineHint').style.opacity=0,2200);
+  try{await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
+  try{cine.lock=await navigator.wakeLock.request('screen')}catch(e){}
+  return true;
+}
+function stopCinema(){
+  if(!cine.on)return;cine.on=false;document.body.classList.remove('cine','rec');applyPost(false);
+  if(AND)try{AND.cinema(false)}catch(e){}
+  controls.enabled=true;if(cine.saved){camera.position.copy(cine.saved.pos);controls.target.copy(cine.saved.tgt);camera.fov=cine.saved.fov;camera.updateProjectionMatrix()}
+  try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
+  try{cine.lock&&cine.lock.release()}catch(e){}cine.lock=null;
+  if(clips.length)playClip(cine.clip0,0);
+  resize();
+}
+function recDims(){
+  if(S.recSize!=='screen'){const [w,h]=S.recSize.split('x').map(Number);return [w,h]}
+  const dpr=Math.min(devicePixelRatio||1,3);let w=Math.round(screen.width*dpr),h=Math.round(screen.height*dpr);
+  const k=Math.min(1,2560/Math.max(w,h));w=Math.round(w*k/2)*2;h=Math.round(h*k/2)*2;return [w,h];
+}
+function pickMime(){
+  const c=['video/mp4;codecs=avc1.640033','video/mp4;codecs=avc1.4d0033','video/mp4','video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
+  return c.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+}
+async function startRec(){
+  if(!window.MediaRecorder||!canvas.captureStream){toast('Video recording isn’t supported in this browser. Try Chrome.',4000);return}
+  const mime=pickMime();if(!mime){toast('No supported video format in this browser',4000);return}
+  if(!await startCinema())return;
+  const [w,h]=recDims();
+  rec={w,h,mime,chunks:[],cancel:false};
+  document.body.classList.add('rec');resize();
+  const stream=canvas.captureStream(30);
+  const mr=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:Math.round(w*h*30*0.12)});
+  rec.mr=mr;rec.stream=stream;
+  mr.ondataavailable=e=>{if(e.data&&e.data.size)rec&&rec.chunks.push(e.data)};
+  mr.onstop=()=>{
+    const r=rec;rec=null;r.stream.getTracks().forEach(t=>t.stop());stopCinema();
+    if(r.cancel){toast('Recording cancelled');return}
+    showResult(new Blob(r.chunks,{type:r.mime.split(';')[0]}),r);
+  };
+  cine.t=0;mr.start(200);
+}
+function finishRec(cancel){if(!rec||rec.mr.state==='inactive')return;rec.cancel=!!cancel;rec.mr.stop()}
+let resBlob=null,resName='';
+function showResult(blob,r){
+  resBlob=blob;const ext=r.mime.startsWith('video/mp4')?'mp4':'webm';
+  const nm=(lastModel?lastModel.name.replace(/\.\w+$/,''):'reel').replace(/[^\w\- ]+/g,'').trim()||'reel';
+  resName=`${nm} wallpaper loop.${ext}`;
+  const v=$('resVid');if(v.src)URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(blob);
+  $('resInfo').textContent=`${cine.L.toFixed(1)} s seamless loop · ${r.w} × ${r.h} · ${ext.toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`;
+  $('resMsg').textContent=ext==='webm'?'This browser records WebM. Most wallpaper apps accept it; if yours doesn’t, convert it to MP4 first.':'';
+  $('result').classList.add('on');
+}
+
+// ---------- resize & loop ----------
+function resize(){
+  const w=stage.clientWidth||innerWidth,h=stage.clientHeight||innerHeight;
+  if(rec){renderer.setPixelRatio(1);renderer.setSize(rec.w,rec.h,false);const k=Math.min(w/rec.w,h/rec.h);canvas.style.width=rec.w*k+'px';canvas.style.height=rec.h*k+'px';camera.aspect=rec.w/rec.h;postMat.uniforms.uRes.value.set(rec.w,rec.h)}
+  else{renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*renderer.getPixelRatio(),h*renderer.getPixelRatio())}
+  camera.updateProjectionMatrix();
+}
+const ro=new ResizeObserver(resize);ro.observe(stage);
+
+const clock=new THREE.Clock();let uiTick=0;
+function tick(){
+  requestAnimationFrame(tick);
+  const dt=Math.min(clock.getDelta(),0.1);
+  if(cine.on){
+    cine.t+=dt;const L=cine.L;
+    if(rec){
+      const tt=Math.min(cine.t,L);
+      $('recProg').style.width=(tt/L*100)+'%';$('recTxt').textContent=`${tt.toFixed(1)} / ${L.toFixed(1)} s`;
+      cinemaCam(tt%L,L);if(clips.length)hardPose(clipIdx,tt*S.speed);
+      if(cine.t>=L+0.05)finishRec(false);
+    }else{
+      const lap=Math.floor(cine.t/L);
+      if(lap!==cine.lap){cine.lap=lap;if(S.cycle&&clips.length>1){clipIdx=(clipIdx+1)%clips.length;cine.L=loopLen()}}
+      const tt=cine.t-lap*L;cinemaCam(tt,L);if(clips.length)hardPose(clipIdx,tt*S.speed);
+    }
+  }else{
+    if(mixer&&!paused)mixer.update(dt*S.speed);
+    controls.update();
+    if(action&&(++uiTick%6===0)){const d=action.getClip().duration;const t=action.time%d;$('aScrub').value=Math.round(t/d*1000);$('aTime').textContent=`${t.toFixed(2)} / ${d.toFixed(2)} s`}
+  }
+  postMat.uniforms.uTime.value=performance.now()/1000;
+  renderer.clear();renderer.render(scene,camera);
+  if(cine.on)renderer.render(post,postCam);
+}
+
+// ---------- UI wiring ----------
+$('presets').innerHTML=Object.keys(PRESETS).map(k=>`<button class="chip" data-p="${k}">${PRESETS[k].name}</button>`).join('');
+$('shots').innerHTML=Object.keys(SHOTS).map(k=>`<button class="chip" data-s="${k}">${SHOTS[k]}</button>`).join('');
+function syncChips(){
+  document.querySelectorAll('[data-p]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===S.preset));
+  document.querySelectorAll('[data-s]').forEach(b=>b.setAttribute('aria-pressed',!!S.shots[b.dataset.s]));
+}
+$('presets').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;const p=PRESETS[b.dataset.p];S.preset=b.dataset.p;S.bgTop=p.bgTop;S.bgBot=p.bgBot;
+  document.querySelector('[data-k=bgTop]').value=S.bgTop;document.querySelector('[data-k=bgBot]').value=S.bgBot;persist();syncChips();applyLook()});
+$('shots').addEventListener('click',e=>{const b=e.target.closest('[data-s]');if(!b)return;S.shots[b.dataset.s]=S.shots[b.dataset.s]?0:1;persist();syncChips()});
+
+document.querySelectorAll('[data-k]').forEach(el=>{
+  const k=el.dataset.k;
+  if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
+  el.addEventListener('input',()=>{
+    S[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;persist();
+    if(k==='inplace'){const i=clipIdx;rebuildClips();if(clips.length)playClip(i,0)}
+    if(['bgTop','bgBot','exposure','lightAz','env'].includes(k))applyLook();
+    if(['grid','shadow','wire','skel','dbl','opaque','normals','autorot'].includes(k))applyModelFlags();
+    labels();
+  });
+});
+syncChips();labels();applyLook();applyModelFlags();
+
+document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('click',()=>{
+  $('sheet').classList.remove('min');$('bMin').textContent='▾';
+  document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.tab));
+  labels();
+}));
+$('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min');$('bMin').textContent=m?'▴':'▾'});
+
+const pick=id=>()=>$(id).click();
+['bOpen','eOpen','mOpen'].forEach(id=>$(id).addEventListener('click',pick('fModel')));
+$('mAnim').addEventListener('click',pick('fAnim'));
+['eDemo','mDemo'].forEach(id=>$(id).addEventListener('click',loadDemo));
+$('fModel').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
+$('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)addAnims(l)});
+stage.addEventListener('dragover',e=>e.preventDefault());
+stage.addEventListener('drop',e=>{e.preventDefault();const l=[...(e.dataTransfer?.files||[])];if(l.length)openFiles(l)});
+canvas.addEventListener('dblclick',()=>{if(!cine.on&&model)frameView('fit')});
+document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{if(model)frameView(b.dataset.view)}));
+
+$('aPlay').addEventListener('click',()=>{if(!action)return;paused=!paused;$('aPlay').textContent=paused?'Play':'Pause'});
+const step=s=>{if(!action)return;paused=true;$('aPlay').textContent='Play';action.time=Math.max(0,action.time+s);mixer.update(0)};
+$('aPrev').addEventListener('click',()=>step(-1/30));$('aNext').addEventListener('click',()=>step(1/30));
+$('aScrub').addEventListener('input',e=>{if(!action)return;paused=true;$('aPlay').textContent='Play';action.time=e.target.value/1000*action.getClip().duration;mixer.update(0)});
+$('clips').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b){playClip(+b.dataset.i);labels()}});
+
+$('bCine').addEventListener('click',startCinema);
+$('cWatch').addEventListener('click',startCinema);
+$('cRec').addEventListener('click',startRec);
+$('cineHit').addEventListener('click',stopCinema);
+$('recCancel').addEventListener('click',()=>finishRec(true));
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&cine.on&&!rec)stopCinema()});
+document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&cine.on&&!cine.lock){try{cine.lock=await navigator.wakeLock.request('screen')}catch(e){}}});
+
+$('bShot').addEventListener('click',()=>{
+  if(!model){toast('Open a model first');return}
+  renderer.clear();renderer.render(scene,camera);
+  canvas.toBlob(b=>{if(b)saveFile(`${(lastModel?.name||'reelbox').replace(/\.\w+$/,'')} snapshot.png`,b)},'image/png');
+});
+$('resSave').addEventListener('click',()=>{if(resBlob)saveFile(resName,resBlob,$('resMsg'))});
+if(AND){$('resWall').hidden=false;$('resSave').classList.remove('pri')}
+$('resWall').addEventListener('click',async()=>{if(!resBlob)return;$('resMsg').textContent='Preparing…';try{const r=await sendToAndroid(resBlob,resName,'wallpaper');$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r}catch(e){$('resMsg').textContent='Couldn’t set the wallpaper'}});
+window.reelBack=()=>{if($('result').classList.contains('on')){$('result').classList.remove('on');return true}if(cine.on){if(rec)finishRec(true);else stopCinema();return true}return false};
+$('resClose').addEventListener('click',()=>{$('result').classList.remove('on');$('resVid').pause()});
+
+resize();tick();
+}
+</script>
+</body>
+</html>
