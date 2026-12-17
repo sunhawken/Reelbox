@@ -10,6 +10,7 @@ A pocket FBX / GLB viewer for Android that doubles as an auto-cinema live wallpa
 - Tap a .zip / .fbx / .glb in your file manager (or share it) and pick Reelbox — it opens and loads straight away
 - Adds separate animation files (e.g. Mixamo) to a model; "in place" stops root motion walking off
 - Recent models: every model you open (with its textures, ZIPs and added animations) is kept on the phone with a thumbnail for one-tap reopening
+- **Pose with Claude**: describe a pose in words and Claude poses the model (works on Mixamo, Auto-Rig Pro, Rigify and UE-style rigs, including skinned .blend files); mirror, pose history per model. The app uses your own Anthropic API key, stored only on the phone
 - Animation list, play/pause, frame step, scrubbing, speed
 - Wireframe, skeleton, double-sided, see-through fix, flat normals, grid, shadow, turntable
 - Six lighting looks plus custom background colours, exposure, light angle, reflections

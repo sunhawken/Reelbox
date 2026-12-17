@@ -83,6 +83,36 @@ export async function loadBlend(buf, opts = {}) {
     matCache.set(key, mat); return mat;
   }
 
+  // ---- skeletons (Armature modifier -> armature object) ----
+  const armCache = new Map();
+  function armatureFor(o) {
+    const md = o.modifiers.find(m => m.type === 8);
+    if (!md) return null;
+    const ap = md.v.p('object'); if (!ap) return null;
+    const ab = B.block(ap); if (!ab) return null;
+    if (armCache.has(ab.data)) return armCache.get(ab.data);
+    const ao = B.objects.find(x => x.self === ab.data);
+    const A = ao && ao.type === 25 ? B.readArmature(ao.data) : null;
+    if (!A || !A.bones.length) { armCache.set(ab.data, null); return null; }
+    const group = new THREE.Group(); group.name = ao.name;
+    if (ao.matrix) new THREE.Matrix4().fromArray(ao.matrix).decompose(group.position, group.quaternion, group.scale);
+    const bones = A.bones.map(b => { const t = new THREE.Bone(); t.name = b.name; return t; });
+    const mats = A.bones.map(b => new THREE.Matrix4().fromArray(b.mat));
+    A.bones.forEach((b, i) => {
+      const local = b.parent >= 0 ? new THREE.Matrix4().copy(mats[b.parent]).invert().multiply(mats[i]) : mats[i].clone();
+      local.decompose(bones[i].position, bones[i].quaternion, bones[i].scale);
+      bones[i].userData.tail = new THREE.Vector3(...b.tail);   // armature space
+      bones[i].userData.head = new THREE.Vector3(...b.head);
+      (b.parent >= 0 ? bones[b.parent] : group).add(bones[i]);
+    });
+    const anchor = new THREE.Bone(); anchor.name = '__static'; anchor.userData.static = true; group.add(anchor); bones.push(anchor);
+    root.add(group);
+    const byName = new Map(bones.map((b, i) => [b.name, i]));
+    const r = { group, bones, byName, skeleton: null };
+    armCache.set(ab.data, r); info.bones = (info.bones || 0) + bones.length - 1;
+    return r;
+  }
+
   for (const o of B.objects) {
     if (o.type !== 1 || !o.renders) continue;
     const mv = B.view(o.data); if (!mv) continue;
@@ -111,7 +141,7 @@ export async function loadBlend(buf, opts = {}) {
       groups.get(k).push(f);
     }
     const geo = new THREE.BufferGeometry();
-    const pos = [], nor = [], uv = [], idx = [], mats = [];
+    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [];
     let vcount = 0;
     for (const [k, faces] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
       const slot = Math.floor(k / 100), tile = k % 100, tu = tile % 10, tv = Math.floor(tile / 10);
@@ -121,7 +151,7 @@ export async function loadBlend(buf, opts = {}) {
       for (const f of faces) {
         const s = me.faceOff[f], e = me.faceOff[f + 1], flat = me.sharp && me.sharp[f], b0 = vcount;
         for (let c = s; c < e; c++) {
-          const v = me.corner[c] * 3;
+          const v = me.corner[c] * 3; src.push(me.corner[c]);
           pos.push(P[v], P[v + 1], P[v + 2]);
           const n = flat ? [fn[f * 3], fn[f * 3 + 1], fn[f * 3 + 2]] : [vn[v], vn[v + 1], vn[v + 2]];
           nor.push(n[0], n[1], n[2]);
@@ -139,12 +169,41 @@ export async function loadBlend(buf, opts = {}) {
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     geo.normalizeNormals();
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }
-    const mesh = new THREE.Mesh(geo, mats.length === 1 ? mats[0] : mats);
+    const arm = armatureFor(o);
+    let mesh;
+    const W = arm ? B.readWeights(mv, me.nv) : null;
+    if (arm && W) {
+      const gMap = W.names.map(n => arm.byName.has(n) ? arm.byName.get(n) : -1);
+      const anchor = arm.bones.length - 1;
+      const si = new Uint16Array(vcount * 4), sw = new Float32Array(vcount * 4);
+      const cache = new Map();
+      for (let k = 0; k < vcount; k++) {
+        const ov = src[k];
+        let e = cache.get(ov);
+        if (!e) {
+          const l = W.per[ov] || [], cand = [];
+          for (let j = 0; j < l.length; j += 2) { const bi = gMap[l[j]]; if (bi >= 0) cand.push([bi, l[j + 1]]); }
+          cand.sort((a, b) => b[1] - a[1]); cand.length = Math.min(cand.length, 4);
+          const tot = cand.reduce((a, c) => a + c[1], 0);
+          e = tot > 1e-6 ? cand.map(c => [c[0], c[1] / tot]) : [[anchor, 1]];
+          cache.set(ov, e);
+        }
+        for (let j = 0; j < e.length; j++) { si[k * 4 + j] = e[j][0]; sw[k * 4 + j] = e[j][1]; }
+      }
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+      geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+      mesh = new THREE.SkinnedMesh(geo, mats.length === 1 ? mats[0] : mats);
+      mesh.userData.arm = arm;
+    } else mesh = new THREE.Mesh(geo, mats.length === 1 ? mats[0] : mats);
     mesh.name = o.name;
     if (o.matrix) { mesh.matrixAutoUpdate = true; new THREE.Matrix4().fromArray(o.matrix).decompose(mesh.position, mesh.quaternion, mesh.scale); }
     root.add(mesh); info.meshes++;
   }
   if (!info.meshes) throw new Error('No visible meshes found in this .blend');
+  // bind skinned meshes at the rest pose
+  root.updateMatrixWorld(true);
+  for (const a of armCache.values()) if (a) a.skeleton = new THREE.Skeleton(a.bones);
+  root.traverse(m => { if (m.isSkinnedMesh) { m.bind(m.userData.arm.skeleton, m.matrixWorld); m.frustumCulled = false; delete m.userData.arm; } });
   const wrap = new THREE.Group(); wrap.add(root); wrap.userData.blend = info;
   wrap.userData.texturesReady = Promise.all(pending);
   return wrap;

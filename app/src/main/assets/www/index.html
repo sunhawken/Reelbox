@@ -102,6 +102,10 @@ details.dl[open] summary::after{content:'▴'}
 #dlBody .di .ext{flex:none;width:44px;height:36px;border-radius:8px;display:grid;place-items:center;font:600 11px Inter,sans-serif;background:#ff6b5722;color:#ffb4a8;text-transform:uppercase}
 #dlBody .di .tx{flex:1;min-width:0}
 #dlBody .di.new{border-color:var(--acc)}
+textarea{width:100%;min-height:84px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:10px 12px;font:16px/1.4 Inter,system-ui,sans-serif;color:var(--ink);resize:vertical}
+input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px;color:var(--ink)}
+#poseHist .chip{display:inline-flex;align-items:center;gap:6px}
+#poseHist .chip i{font-style:normal;color:var(--mute);padding-left:4px}
 #missing{font-size:13px;color:#ffb4a8;display:none}
 #clips{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto}
 #clips button{text-align:left;min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;justify-content:space-between;gap:8px}
@@ -117,6 +121,7 @@ details.dl[open] summary::after{content:'▴'}
   <div id="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="model">Model</button>
     <button role="tab" aria-selected="false" data-tab="anim">Animate</button>
+    <button role="tab" aria-selected="false" data-tab="pose">Pose</button>
     <button role="tab" aria-selected="false" data-tab="look">Look</button>
     <button role="tab" aria-selected="false" data-tab="cine">Cinema</button>
     <button id="bMin" aria-label="Collapse panel">▾</button>
@@ -154,6 +159,29 @@ details.dl[open] summary::after{content:'▴'}
       <div><div class="lbl"><span>Timeline</span><span id="aTime">0.00 / 0.00 s</span></div><input type="range" id="aScrub" min="0" max="1000" value="0"></div>
       <div><div class="lbl"><span>Speed</span><span id="vSpeed"></span></div><input type="range" data-k="speed" min="0.1" max="2" step="0.05"></div>
       <label class="tog"><input type="checkbox" data-k="inplace">In place (stop root motion walking off)</label>
+    </section>
+
+    <section class="pane" data-pane="pose">
+      <p class="note" id="poseStatus">Open a rigged model to pose it.</p>
+      <textarea id="poseIn" rows="3" placeholder="Describe a pose, e.g. “waving hello with the right hand, head tilted”"></textarea>
+      <div class="row"><button class="btn pri" id="poseGo">Pose it</button><button class="btn" id="poseStop" hidden>Stop</button><button class="btn" id="poseMirror">Mirror</button><button class="btn" id="poseReset">Reset</button></div>
+      <p class="note" id="poseMsg" aria-live="polite"></p>
+      <label class="tog"><input type="checkbox" id="poseRefine" checked>Build on the current pose</label>
+      <div><div class="lbl">Quick ideas</div><div class="chips" id="posePresets"></div></div>
+      <div id="poseHistWrap" hidden><div class="lbl">Recent poses for this model</div><div id="poseHist" class="chips"></div></div>
+      <details class="dl" id="claudeSet">
+        <summary><span>Claude connection</span><span class="note" id="claudeState"></span></summary>
+        <div style="padding:0 12px 12px;display:flex;flex-direction:column;gap:10px">
+          <p class="note" id="claudeHow"></p>
+          <div id="keyBox" hidden>
+            <div class="lbl">Anthropic API key</div>
+            <input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <div class="row" style="margin-top:8px"><button class="btn pri" id="keySave">Save key</button><button class="btn" id="keyClear">Remove key</button></div>
+            <p class="note" style="margin-top:6px">Stored only on this phone. Create one at console.anthropic.com › API keys; each pose uses a small amount of API credit.</p>
+          </div>
+          <div><div class="lbl">Model</div><select data-k="claudeModel"><option value="claude-sonnet-5-5">Sonnet — best balance</option><option value="claude-haiku-5-5">Haiku — fastest</option><option value="claude-opus-5-5">Opus — most careful</option></select></div>
+        </div>
+      </details>
     </section>
 
     <section class="pane" data-pane="look">
@@ -242,6 +270,7 @@ import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {loadBlend} from './lib/blend-three.js';
+import {Poser,PARTS} from './lib/pose.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -256,7 +285,7 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
@@ -369,6 +398,7 @@ async function parseModel(buf,name){
 }
 
 function disposeModel(){
+  poser=null;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
   root.traverse(o=>{if(o.isMesh){o.geometry.dispose();mats(o).forEach(m=>m&&m.dispose())}});
@@ -402,6 +432,7 @@ async function loadModel(buf,name){
     if(clips.length)playClip(0);
     setTimeout(cleanTextures,4000);
     toast(`Loaded ${name}`);ok=true;
+    if(document.querySelector('[data-tab=pose]').getAttribute('aria-selected')==='true')setTimeout(poseUI,0);
   }catch(e){console.error(e);toast('Couldn’t read that file: '+(e&&e.message?e.message:'unsupported format'),5000)}
   busy(false);return ok;
 }
@@ -434,6 +465,7 @@ function renderClips(){
 }
 function playClip(i,fade=0.25){
   if(!mixer||!clips[i])return;clipIdx=i;
+  if(poser&&poser.active){poser.reset();poseUI()}
   const a=mixer.clipAction(clips[i]);
   if(action&&action!==a)action.fadeOut(fade);
   a.reset().setEffectiveWeight(1).fadeIn(action?fade:0).play();action=a;paused=false;$('aPlay').textContent='Pause';
@@ -582,6 +614,145 @@ async function sniffName(name,blob){
   if(t.trimStart().startsWith('{'))return base+'.gltf';
   return name;
 }
+// ---------- Pose with Claude ----------
+let poser=null,SAMPLE=null,poseCtl=null;
+const posed=()=>!!(poser&&poser.active);
+if(window.claude&&window.claude.use)window.claude.use('sample').then(f=>{SAMPLE=f;claudeUI()}).catch(()=>{});
+function getPoser(){
+  if(!model)return null;
+  if(!poser)poser=new Poser(model);
+  return poser;
+}
+const getKey=()=>{try{return localStorage.getItem('reelbox_key')||''}catch(e){return ''}};
+function claudeUI(){
+  const web=!!SAMPLE, key=getKey();
+  $('keyBox').hidden=web;
+  $('claudeHow').textContent=web?'Uses your Claude account. Each pose counts toward your Claude usage, and you’ll be asked to allow it the first time.':
+    'The app talks to Claude with your own Anthropic API key.';
+  $('claudeState').textContent=web?'your Claude account':key?'key saved':'needs an API key';
+  if(!web&&!key&&$('claudeSet'))$('claudeSet').open=true;
+}
+function poseUI(){
+  const st=$('poseStatus');
+  if(!model){st.textContent='Open a rigged model to pose it.';return}
+  const P=getPoser();
+  if(!P.ok){st.textContent=P.reason;$('poseGo').disabled=true;return}
+  $('poseGo').disabled=false;
+  st.textContent=`Rig ready: ${P.count} body parts found${P.active?' · posed':''}. Describe a pose and Claude sets it.`;
+  renderPoseHist();
+}
+const IDEAS=['Waving hello with the right hand','Hands on hips, confident','Sitting cross-legged on the floor','Kneeling on one knee','Arms crossed, head tilted','Thinking, hand on chin','Superhero landing','Stretching both arms overhead','Running mid-stride','Pointing forward with the left hand'];
+$('posePresets').innerHTML=IDEAS.map(()=>'<button class="chip"></button>').join('');
+[...$('posePresets').children].forEach((b,i)=>{b.textContent=IDEAS[i];b.addEventListener('click',()=>{$('poseIn').value=IDEAS[i];$('poseRefine').checked=false;doPose()})});
+function cleanSpec(o){
+  if(!o||typeof o!=='object'||Array.isArray(o))return null;
+  const vec=a=>Array.isArray(a)&&a.length>=3&&a.slice(0,3).every(x=>Number.isFinite(+x))?a.slice(0,3).map(Number):null;
+  const out={};
+  for(const k of PARTS){const p=o[k];if(p&&typeof p==='object'){const q={};for(const f of ['dir','face','palm']){const v=vec(p[f]);if(v)q[f]=v}if(q.dir)out[k]=q}}
+  if(!Object.keys(out).length)return null;
+  if(typeof o.title==='string')out.title=o.title.slice(0,40);
+  if(o.ground===false)out.ground=false;
+  const off=vec(o.offset);if(off)out.offset=off.map(x=>Math.max(-2,Math.min(2,x)));
+  return out;
+}
+function posePrompt(req,P,cur){
+  const rest=P.describeRest();
+  const digi=(rest.shin_L&&rest.shin_L[2]<-0.2)?' It has digitigrade (animal-style) legs: in rest the shins angle backward and the feet stand steep.':'';
+  return `You are posing a 3D character in a pose viewer. Reply with ONLY one JSON object, no other text.
+
+BODY FRAME (fixed, it does NOT turn when body parts turn): +x = the character's LEFT, +y = UP, +z = FORWARD (the way the character faces at rest). Directions are [x,y,z] vectors of any length.
+
+PARTS (all optional): ${PARTS.join(', ')}.
+Each part is {"dir":[x,y,z]}: the direction that segment points from its joint to the next joint. pelvis: hips to waist; spine: waist to chest; chest: chest to base of neck; neck: up the neck; head: neck to top of head; upperArm: shoulder to elbow; forearm: elbow to wrist; hand: wrist to fingertips; thigh: hip to knee; shin: knee to ankle; foot: ankle to toes.
+Optional extras: "face":[x,y,z] on pelvis, chest or head = where its front points (head: where the eyes look); on a thigh = where the kneecap points. "palm":[x,y,z] on a hand = where the palm faces.
+A part you leave out keeps its rest angle relative to its parent and turns along with the parent.
+Top level: "title" (2 to 4 words); "ground": true by default (the lowest point is kept on the floor), false for jumps or floating; "offset":[x,y,z] in body heights, only with ground false (e.g. [0,0.3,0] mid-jump).
+
+THIS CHARACTER'S REST POSE, as dirs in the body frame: ${JSON.stringify(rest)}.${digi}
+
+RULES: Elbows bend only one way (the forearm folds toward the front of the upper arm); knees bend only one way (the shin folds toward the back of the thigh). Keep the pose balanced and natural unless asked otherwise. Give dirs for both arms and both legs whenever they matter. For lying, leaning or turning poses set pelvis, spine, chest, neck and head explicitly as well.
+${cur?`CURRENT POSE (change it as asked and keep what isn't mentioned): ${JSON.stringify(cur)}\n`:''}REQUEST: ${req}
+
+Example for a T-posed character, relaxed standing: {"title":"Relaxed stand","upperArm_L":{"dir":[0.2,-0.98,0]},"forearm_L":{"dir":[0.1,-0.95,0.3]},"upperArm_R":{"dir":[-0.2,-0.98,0]},"forearm_R":{"dir":[-0.1,-0.95,0.3]}}`;
+}
+function parseJSONLoose(t){try{return JSON.parse(t)}catch(e){}const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch(e){}}return null}
+async function askClaude(prompt,signal){
+  if(SAMPLE)return await SAMPLE.json(prompt,{signal,cache:false});
+  const key=getKey();
+  if(!key)throw {code:'nokey',message:'Add your Anthropic API key under “Claude connection” below.'};
+  let r;
+  try{r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal,headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify({model:S.claudeModel||'claude-sonnet-5-5',max_tokens:2000,messages:[{role:'user',content:prompt}]})})}
+  catch(e){if(e&&e.name==='AbortError')throw {code:'cancelled'};throw {code:'network',message:'Couldn’t reach Claude. Check your internet connection.'}}
+  let j=null;try{j=await r.json()}catch(e){}
+  if(!r.ok)throw {code:'api',message:(j&&j.error&&j.error.message)||('Claude API error '+r.status)};
+  const text=(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');
+  const v=parseJSONLoose(text);if(!v)throw {code:'invalid_json',message:'Claude’s reply wasn’t a pose. Try rephrasing.'};
+  return v;
+}
+const POSE_ERR={not_granted:'Claude access wasn’t allowed for this page.',sampling_disabled:'Claude isn’t available for this account.',rate_limited:'Claude is busy or you’ve hit a usage limit. Try again in a bit.',refused:'Claude declined that request. Try describing it differently.',invalid_json:'Claude’s reply wasn’t a pose. Try rephrasing.',session_expired:'Sign in to Claude again.'};
+async function doPose(){
+  const req=$('poseIn').value.trim();if(!req){$('poseIn').focus();return}
+  if(!model){toast('Open a model first');return}
+  const P=getPoser();if(!P.ok){$('poseMsg').textContent=P.reason;return}
+  if(!SAMPLE&&!getKey()){$('poseMsg').textContent='Add your Anthropic API key under “Claude connection” first.';$('claudeSet').open=true;return}
+  poseCtl=new AbortController();
+  $('poseGo').disabled=true;$('poseStop').hidden=false;$('poseMsg').textContent='Claude is working out the pose…';
+  try{
+    const cur=$('poseRefine').checked&&P.active&&P.spec?P.spec:null;
+    const raw=await askClaude(posePrompt(req,P,cur),poseCtl.signal);
+    const spec=cleanSpec(raw);
+    if(!spec)throw {code:'invalid_json'};
+    applyPose(spec,req);
+    $('poseMsg').textContent=`Posed: ${spec.title||req}`;
+  }catch(e){
+    if(e&&e.code==='cancelled')$('poseMsg').textContent='Stopped.';
+    else $('poseMsg').textContent=(e&&(POSE_ERR[e.code]||e.message))||'Something went wrong. Try again.';
+  }
+  $('poseGo').disabled=false;$('poseStop').hidden=true;poseCtl=null;
+}
+function applyPose(spec,prompt,save=true){
+  const P=getPoser();if(!P||!P.ok)return;
+  paused=true;$('aPlay').textContent='Play';
+  if(mixer){mixer.stopAllAction();action=null}
+  P.setPose(spec,0.7);
+  if(save&&lastModel)poseSave(lastModel.name,{title:spec.title||prompt.slice(0,30),spec,prompt,ts:Date.now()});
+  poseUI();
+}
+const PK='reelbox_poses';
+const poseAll=()=>{try{return JSON.parse(localStorage.getItem(PK)||'{}')}catch(e){return {}}};
+function poseSave(name,item){const a=poseAll();const l=(a[name]||[]).filter(x=>JSON.stringify(x.spec)!==JSON.stringify(item.spec));l.unshift(item);a[name]=l.slice(0,20);try{localStorage.setItem(PK,JSON.stringify(a))}catch(e){}renderPoseHist()}
+function renderPoseHist(){
+  const l=lastModel?(poseAll()[lastModel.name]||[]):[];
+  $('poseHistWrap').hidden=!l.length;
+  $('poseHist').innerHTML=l.map(()=>'<button class="chip"><span></span><i aria-label="Remove">×</i></button>').join('');
+  [...$('poseHist').children].forEach((b,i)=>{b.firstChild.textContent=l[i].title;b.title=l[i].prompt||'';b.dataset.i=i});
+}
+$('poseHist').addEventListener('click',e=>{
+  const b=e.target.closest('.chip');if(!b)return;const name=lastModel&&lastModel.name;if(!name)return;
+  const a=poseAll(),l=a[name]||[],it=l[+b.dataset.i];if(!it)return;
+  if(e.target.tagName==='I'){l.splice(+b.dataset.i,1);a[name]=l;try{localStorage.setItem(PK,JSON.stringify(a))}catch(x){}renderPoseHist();return}
+  applyPose(it.spec,it.prompt||it.title,false);$('poseMsg').textContent='Posed: '+it.title;
+});
+function mirrorSpec(sp){
+  const o={},flip=v=>v?[-v[0],v[1],v[2]]:v;
+  for(const [k,v] of Object.entries(sp)){
+    if(!PARTS.includes(k)){o[k]=k==='offset'?flip(v):v;continue}
+    const k2=k.endsWith('_L')?k.slice(0,-2)+'_R':k.endsWith('_R')?k.slice(0,-2)+'_L':k;
+    o[k2]={};for(const f of ['dir','face','palm'])if(v[f])o[k2][f]=flip(v[f]);
+  }
+  if(sp.title)o.title=sp.title+' (mirrored)';
+  return o;
+}
+$('poseGo').addEventListener('click',doPose);
+$('poseIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))doPose()});
+$('poseStop').addEventListener('click',()=>poseCtl&&poseCtl.abort());
+$('poseReset').addEventListener('click',()=>{if(poser&&poser.ok){poser.reset();$('poseMsg').textContent='Back to the rest pose.';if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}});
+$('poseMirror').addEventListener('click',()=>{if(poser&&poser.active&&poser.spec){applyPose(mirrorSpec(poser.spec),'mirror');$('poseMsg').textContent='Mirrored.'}else $('poseMsg').textContent='Pose the model first, then mirror it.'});
+$('keySave').addEventListener('click',()=>{const k=$('apiKey').value.trim();if(!/^sk-/.test(k)){toast('That doesn’t look like an Anthropic API key');return}try{localStorage.setItem('reelbox_key',k)}catch(e){}$('apiKey').value='';claudeUI();toast('Key saved on this phone')});
+$('keyClear').addEventListener('click',()=>{try{localStorage.removeItem('reelbox_key')}catch(e){}claudeUI();toast('Key removed')});
+claudeUI();
+
 // ---------- From Downloads (app only) ----------
 let dlItems=[];
 function dlRender(){
@@ -745,7 +916,7 @@ async function nativeRecord(){
   for(let f=0;f<N;f++){
     if(rec.cancel)break;
     const t=f*L/N;
-    cinemaCam(t,L);if(clips.length)hardPose(clipIdx,t*S.speed);
+    cinemaCam(t,L);if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);
     postMat.uniforms.uTime.value=f/fps;
     renderer.clear();renderer.render(scene,camera);renderer.render(post,postCam);
     const b=await new Promise(r=>canvas.toBlob(r,'image/jpeg',0.92));
@@ -813,20 +984,22 @@ function tick(){
   requestAnimationFrame(tick);
   const dt=Math.min(clock.getDelta(),0.1);
   if(rec&&rec.native)return;
+  if(poser&&poser.anim)poser.update(dt);
   if(cine.on){
     cine.t+=dt;const L=cine.L;
     if(rec){
       const tt=Math.min(cine.t,L);
       $('recProg').style.width=(tt/L*100)+'%';$('recTxt').textContent=`${tt.toFixed(1)} / ${L.toFixed(1)} s`;
-      cinemaCam(tt%L,L);if(clips.length)hardPose(clipIdx,tt*S.speed);
+      cinemaCam(tt%L,L);if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
       if(cine.t>=L+0.05)finishRec(false);
     }else{
       const lap=Math.floor(cine.t/L);
       if(lap!==cine.lap){cine.lap=lap;if(S.cycle&&clips.length>1){clipIdx=(clipIdx+1)%clips.length;cine.L=loopLen()}}
-      const tt=cine.t-lap*L;cinemaCam(tt,L);if(clips.length)hardPose(clipIdx,tt*S.speed);
+      const tt=cine.t-lap*L;cinemaCam(tt,L);if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
     }
   }else{
-    if(mixer&&!paused)mixer.update(dt*S.speed);
+    if(poser&&poser.anim)poser.update(dt);
+    else if(mixer&&!paused&&!posed())mixer.update(dt*S.speed);
     controls.update();
     if(action&&(++uiTick%6===0)){const d=action.getClip().duration;const t=action.time%d;$('aScrub').value=Math.round(t/d*1000);$('aTime').textContent=`${t.toFixed(2)} / ${d.toFixed(2)} s`}
   }
@@ -863,7 +1036,7 @@ document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('cli
   $('sheet').classList.remove('min');$('bMin').textContent='▾';
   document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.tab));
-  labels();
+  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}
 }));
 $('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min');$('bMin').textContent=m?'▴':'▾'});
 

@@ -219,5 +219,38 @@ export function parseBlend(u8) {
   }
   const visSet = visibleObjects();
   for (const o of objects) o.renders = (!visSet || visSet.has(o.self)) && !(((objectsRestrict.get(o.self)) || 0) & 4);
-  return { version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
+  // ---- armatures & skin weights ----
+  function readArmature(dataPtr) {
+    const arm = view(dataPtr); if (!arm) return null;
+    const bones = [];
+    const walk = (lb, parent) => {
+      for (const b of list(lb, 'Bone')) {
+        const i = bones.length;
+        bones.push({ name: b.str('name'), parent, mat: b.floats('arm_mat'), head: b.floats('arm_head'), tail: b.floats('arm_tail') });
+        walk(b.sub('childbase'), i);
+      }
+    };
+    walk(arm.sub('bonebase'), -1);
+    return { name: arm.name, bones };
+  }
+  function readWeights(meshView, nv) {
+    const names = list(meshView.sub('vertex_group_names'), 'bDeformGroup').map(g => g.str('name'));
+    let b = block(meshView.p('dvert'));
+    if (!b) { const dl = layers(meshView.sub('vert_data') || meshView.sub('vdata')).find(l => l.type === 2); if (dl) b = block(dl.data); }
+    if (!b || !names.length) return null;
+    const S = sByName.get('MDeformVert'), dwO = S.fields.get('dw').off, twO = S.fields.get('totweight').off;
+    const W = sByName.get('MDeformWeight'), nrO = W.fields.get('def_nr').off, wO = W.fields.get('weight').off;
+    const per = new Array(nv);
+    for (let i = 0; i < nv && (i + 1) * S.size <= b.len; i++) {
+      const o = b.data + i * S.size, n = i32(o + twO), wb = block(ptr(o + dwO));
+      const l = [];
+      if (wb) for (let k = 0; k < n && (k + 1) * W.size <= wb.len; k++) {
+        const wo = wb.data + k * W.size, w = f32(wo + wO);
+        if (w > 0) l.push(i32(wo + nrO), w);
+      }
+      per[i] = l;
+    }
+    return { names, per };
+  }
+  return { readArmature, readWeights, version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
 }
