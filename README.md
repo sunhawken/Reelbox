@@ -6,6 +6,7 @@ A pocket FBX / GLB viewer for Android that doubles as an auto-cinema live wallpa
 
 ## What it does
 - Opens FBX, GLB/GLTF and Blender .blend files (meshes, UDIM tiles, Principled textures; rig widgets and render-hidden collections are skipped), or a ZIP containing the model and its textures (missing textures are listed by name)
+- Import ZIP button, plus a From Downloads list that shows ZIPs/models in your Downloads folder for one-tap import (asks for All files access once)
 - Tap a .zip / .fbx / .glb in your file manager (or share it) and pick Reelbox — it opens and loads straight away
 - Adds separate animation files (e.g. Mixamo) to a model; "in place" stops root motion walking off
 - Recent models: every model you open (with its textures, ZIPs and added animations) is kept on the phone with a thumbnail for one-tap reopening

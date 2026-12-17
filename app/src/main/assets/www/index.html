@@ -90,6 +90,18 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
 .lo small{font-size:11.5px;color:var(--mute);line-height:1.3}
 .lx{position:absolute;top:2px;right:2px;min-width:36px;height:36px;border-radius:10px;border:0;background:#000a;color:#fff;font-size:18px;padding:0 8px}
 .lx.sure{background:var(--acc);color:#1a0904;font-size:13px;font-weight:600}
+details.dl{border:1px solid var(--line);border-radius:14px;background:var(--card)}
+details.dl summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 14px;font-weight:600;cursor:pointer;list-style:none}
+details.dl summary::-webkit-details-marker{display:none}
+details.dl summary::after{content:'▾';color:var(--mute)}
+details.dl[open] summary::after{content:'▴'}
+#dlBody{padding:0 8px 8px;display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto}
+#dlBody .di{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel);text-align:left;width:100%}
+#dlBody .di b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#dlBody .di small{color:var(--mute);font-size:12px}
+#dlBody .di .ext{flex:none;width:44px;height:36px;border-radius:8px;display:grid;place-items:center;font:600 11px Inter,sans-serif;background:#ff6b5722;color:#ffb4a8;text-transform:uppercase}
+#dlBody .di .tx{flex:1;min-width:0}
+#dlBody .di.new{border-color:var(--acc)}
 #missing{font-size:13px;color:#ffb4a8;display:none}
 #clips{display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto}
 #clips button{text-align:left;min-height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;justify-content:space-between;gap:8px}
@@ -112,7 +124,11 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
   <div id="panes">
     <section class="pane on" data-pane="model">
       <div class="libwrap" style="display:none"><div class="lbl"><span>Recent models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
-      <div class="row"><button class="btn pri" id="mOpen">Open model, textures or ZIP</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
+      <div class="row"><button class="btn pri" id="mZip">Import ZIP</button><button class="btn" id="mOpen">Open files</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
+      <details class="dl" id="dlWrap" hidden>
+        <summary><span>From Downloads</span><span id="dlCount" class="note"></span></summary>
+        <div id="dlBody"></div>
+      </details>
       <div id="stats"></div>
       <p id="missing"></p>
       <div>
@@ -211,6 +227,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
   <p class="note" id="resMsg"></p>
 </div></div>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
+<input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
 <input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
 
 <script type="importmap">
@@ -565,6 +582,35 @@ async function sniffName(name,blob){
   if(t.trimStart().startsWith('{'))return base+'.gltf';
   return name;
 }
+// ---------- From Downloads (app only) ----------
+let dlItems=[];
+function dlRender(){
+  const body=$('dlBody');
+  if(!AND.downloadsAccess()){
+    $('dlCount').textContent='needs access';
+    body.innerHTML='<p class="note" style="padding:4px 6px">To list ZIPs and models in your Downloads folder, Android needs you to allow Reelbox “All files access”. Reelbox only lists model files there and opens the ones you tap.</p><button class="btn pri" id="dlAllow">Allow access</button>';
+    $('dlAllow').addEventListener('click',()=>AND.requestDownloadsAccess());return;
+  }
+  try{dlItems=JSON.parse(AND.listDownloads())}catch(e){dlItems=[]}
+  $('dlCount').textContent=dlItems.length?dlItems.length+' found':'none';
+  if(!dlItems.length){body.innerHTML='<p class="note" style="padding:4px 6px">No .zip, .blend, .fbx or .glb files in Downloads yet. Download one and it shows up here.</p>';return}
+  const known=new Set(libItems.map(x=>x.name.toLowerCase()));
+  body.innerHTML=dlItems.map(()=>'<button class="di"><span class="ext"></span><span class="tx"><b></b><small></small></span></button>').join('');
+  [...body.children].forEach((el,i)=>{
+    const it=dlItems[i];el.dataset.i=i;
+    el.querySelector('.ext').textContent=(it.name.split('.').pop()||'').slice(0,5);
+    el.querySelector('b').textContent=it.name;
+    const imported=known.has(it.name.toLowerCase());
+    el.querySelector('small').textContent=`${fmtSize(it.size)} · ${fmtWhen(it.mtime)}${it.folder&&it.folder!=='Download'?' · '+it.folder:''}${imported?' · in Recent':''}`;
+    el.classList.toggle('new',i===0&&Date.now()-it.mtime<864e5&&!imported);
+  });
+}
+window.reelDownloadsChanged=()=>{if(AND&&AND.listDownloads&&$('dlWrap').open)dlRender()};
+if(AND&&AND.listDownloads){
+  $('dlWrap').hidden=false;
+  $('dlWrap').addEventListener('toggle',()=>{if($('dlWrap').open)dlRender()});
+  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it)window.reelOpenUrls([{url:it.url,name:it.name}])});
+}
 window.reelOpenUrls=async list=>{
   busy(true);const fs=[];
   try{for(const it of list){const r=await fetch(it.url);if(!r.ok)continue;const b=await r.blob();fs.push(new File([b],await sniffName(it.name||'file',b)))}}
@@ -824,6 +870,8 @@ $('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min
 const pick=id=>()=>$(id).click();
 ['bOpen','eOpen','mOpen'].forEach(id=>$(id).addEventListener('click',pick('fModel')));
 $('mAnim').addEventListener('click',pick('fAnim'));
+$('mZip').addEventListener('click',pick('fZip'));
+$('fZip').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
 ['eDemo','mDemo'].forEach(id=>$(id).addEventListener('click',loadDemo));
 $('fModel').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
 $('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)addAnims(l)});

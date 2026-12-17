@@ -17,7 +17,11 @@ import android.provider.OpenableColumns;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -48,6 +52,7 @@ public class MainActivity extends Activity {
     WebView web;
     ValueCallback<Uri[]> fileCb;
     final Map<String, Uri> incoming = new HashMap<>();
+    final Map<String, File> localFiles = new HashMap<>();
     int incomingN = 0;
     String pendingOpen;
     boolean pageReady;
@@ -75,6 +80,14 @@ public class MainActivity extends Activity {
                     File f = new File(getFilesDir(), "rec_latest.mp4");
                     try {
                         if (f.exists()) return new WebResourceResponse("video/mp4", null, 200, "OK", new HashMap<>(), new FileInputStream(f));
+                    } catch (Exception ignored) { }
+                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
+                }
+                if (p.startsWith("/local/")) {
+                    String[] parts = p.split("/");
+                    File lf = parts.length > 2 ? localFiles.get(parts[2]) : null;
+                    try {
+                        if (lf != null && lf.canRead()) return new WebResourceResponse("application/octet-stream", null, 200, "OK", new HashMap<>(), new FileInputStream(lf));
                     } catch (Exception ignored) { }
                     return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", new HashMap<>(), null);
                 }
@@ -120,6 +133,13 @@ public class MainActivity extends Activity {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("*/*");
+                String[] acc = params.getAcceptTypes();
+                boolean zipOnly = acc != null && acc.length > 0;
+                if (acc != null) for (String a : acc) for (String part : a.split(",")) {
+                    String x = part.trim().toLowerCase();
+                    if (!x.isEmpty() && !x.equals(".zip") && !x.contains("zip")) zipOnly = false;
+                }
+                if (zipOnly) i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/x-zip", "multipart/x-zip"});
                 i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
                         params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
                 try {
@@ -317,6 +337,33 @@ public class MainActivity extends Activity {
         });
     }
 
+    boolean hasFilesAccess() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static void scan(File dir, int depth, ArrayList<File> out) {
+        File[] l = dir == null ? null : dir.listFiles();
+        if (l == null) return;
+        for (File f : l) {
+            if (f.getName().startsWith(".")) continue;
+            if (f.isDirectory()) { if (depth < 2) scan(f, depth + 1, out); }
+            else if (f.getName().toLowerCase().matches(".*\\.(zip|blend|fbx|glb|gltf)$")) out.add(f);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        web.evaluateJavascript("window.reelDownloadsChanged&&reelDownloadsChanged()", null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.evaluateJavascript("window.reelDownloadsChanged&&reelDownloadsChanged()", null);
+    }
+
     static void copy(File a, File b) throws IOException {
         try (FileInputStream in = new FileInputStream(a); FileOutputStream out = new FileOutputStream(b)) {
             byte[] buf = new byte[1 << 16];
@@ -456,6 +503,50 @@ public class MainActivity extends Activity {
                 saveToGallery(name, "video/mp4", data);
                 return "ok";
             } catch (Exception e) { return String.valueOf(e.getMessage()); }
+        }
+
+        @JavascriptInterface
+        public boolean downloadsAccess() { return hasFilesAccess(); }
+
+        @JavascriptInterface
+        public void requestDownloadsAccess() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName()));
+                        try { startActivity(i); } catch (Exception e) { startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); }
+                    } else {
+                        requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 7);
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Couldn't open the permission screen", Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String listDownloads() {
+            JSONArray arr = new JSONArray();
+            if (!hasFilesAccess()) return arr.toString();
+            ArrayList<File> found = new ArrayList<>();
+            scan(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), 0, found);
+            found.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+            synchronized (localFiles) {
+                localFiles.clear();
+                int n = 0;
+                for (File f : found) {
+                    if (n >= 150) break;
+                    String id = "d" + (n++);
+                    localFiles.put(id, f);
+                    try {
+                        String dir = f.getParentFile() == null ? "" : f.getParentFile().getName();
+                        arr.put(new JSONObject().put("id", id).put("name", f.getName()).put("folder", dir)
+                                .put("size", f.length()).put("mtime", f.lastModified())
+                                .put("url", "/local/" + id + "/" + Uri.encode(f.getName())));
+                    } catch (Exception ignored) { }
+                }
+            }
+            return arr.toString();
         }
 
         @JavascriptInterface
