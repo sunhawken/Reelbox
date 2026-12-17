@@ -176,7 +176,8 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
           <div id="keyBox" hidden>
             <div class="lbl">Anthropic API key</div>
             <input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-            <div class="row" style="margin-top:8px"><button class="btn pri" id="keySave">Save key</button><button class="btn" id="keyClear">Remove key</button></div>
+            <div class="row" style="margin-top:8px"><button class="btn pri" id="keySave">Save key</button><button class="btn" id="keyTest">Test connection</button><button class="btn" id="keyClear">Remove key</button></div>
+            <p class="note" id="keyTestOut" aria-live="polite" style="margin-top:6px;overflow-wrap:anywhere"></p>
             <p class="note" style="margin-top:6px">Stored only on this phone. Create one at console.anthropic.com › API keys; each pose uses a small amount of API credit.</p>
           </div>
           <div><div class="lbl">Model</div><select data-k="claudeModel"><option value="claude-sonnet-5-5">Sonnet — best balance</option><option value="claude-haiku-5-5">Haiku — fastest</option><option value="claude-opus-5-5">Opus — most careful</option></select></div>
@@ -629,7 +630,7 @@ function claudeUI(){
   $('keyBox').hidden=web;
   $('claudeHow').textContent=web?'Uses your Claude account. Each pose counts toward your Claude usage, and you’ll be asked to allow it the first time.':
     'The app talks to Claude with your own Anthropic API key.';
-  $('claudeState').textContent=web?'your Claude account':key?'key saved':'needs an API key';
+  $('claudeState').textContent=web?'your Claude account':key?'key …'+key.slice(-4):'needs an API key';
   if(!web&&!key&&$('claudeSet'))$('claudeSet').open=true;
 }
 function poseUI(){
@@ -685,7 +686,7 @@ async function askClaude(prompt,signal){
     body:JSON.stringify({model:S.claudeModel||'claude-sonnet-5-5',max_tokens:2000,messages:[{role:'user',content:prompt}]})})}
   catch(e){if(e&&e.name==='AbortError')throw {code:'cancelled'};throw {code:'network',message:'Couldn’t reach Claude. Check your internet connection.'}}
   let j=null;try{j=await r.json()}catch(e){}
-  if(!r.ok)throw {code:'api',message:(j&&j.error&&j.error.message)||('Claude API error '+r.status)};
+  if(!r.ok)throw {code:'api',message:((j&&j.error&&j.error.message)||('Claude API error '+r.status))+(j&&j.request_id?' (request ID '+j.request_id+')':'')};
   const text=(j.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('');
   const v=parseJSONLoose(text);if(!v)throw {code:'invalid_json',message:'Claude’s reply wasn’t a pose. Try rephrasing.'};
   return v;
@@ -750,6 +751,18 @@ $('poseStop').addEventListener('click',()=>poseCtl&&poseCtl.abort());
 $('poseReset').addEventListener('click',()=>{if(poser&&poser.ok){poser.reset();$('poseMsg').textContent='Back to the rest pose.';if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}});
 $('poseMirror').addEventListener('click',()=>{if(poser&&poser.active&&poser.spec){applyPose(mirrorSpec(poser.spec),'mirror');$('poseMsg').textContent='Mirrored.'}else $('poseMsg').textContent='Pose the model first, then mirror it.'});
 $('keySave').addEventListener('click',()=>{const k=$('apiKey').value.trim();if(!/^sk-/.test(k)){toast('That doesn’t look like an Anthropic API key');return}try{localStorage.setItem('reelbox_key',k)}catch(e){}$('apiKey').value='';claudeUI();toast('Key saved on this phone')});
+$('keyTest').addEventListener('click',async()=>{
+  const out=$('keyTestOut'),key=getKey();
+  if(!key){out.textContent='Save a key first.';return}
+  out.textContent='Testing key …'+key.slice(-4)+'…';
+  try{
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:S.claudeModel||'claude-sonnet-5-5',max_tokens:1,messages:[{role:'user',content:'hi'}]})});
+    let j=null;try{j=await r.json()}catch(e){}
+    if(r.ok)out.textContent=`Connected ✓ ${(j&&j.model)||S.claudeModel} answered using key …${key.slice(-4)}. Posing will work.`;
+    else out.textContent=`Key …${key.slice(-4)} · HTTP ${r.status} · ${(j&&j.error&&j.error.type)||'error'}: ${(j&&j.error&&j.error.message)||'no details'}${j&&j.request_id?' · request ID '+j.request_id:''}`;
+  }catch(e){out.textContent='Couldn’t reach api.anthropic.com from this phone (no internet, VPN or blocker?).'}
+});
 $('keyClear').addEventListener('click',()=>{try{localStorage.removeItem('reelbox_key')}catch(e){}claudeUI();toast('Key removed')});
 claudeUI();
 
