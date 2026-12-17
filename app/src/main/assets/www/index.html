@@ -37,6 +37,23 @@ h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
 #empty .row{justify-content:center}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#000c;border:1px solid var(--line);padding:10px 14px;border-radius:12px;font-size:14px;z-index:6;opacity:0;pointer-events:none;transition:opacity .25s;max-width:90%;text-align:center}
 #toast.on{opacity:1}
+#fxPanel{position:absolute;z-index:4;top:calc(max(10px,env(safe-area-inset-top)) + 54px);right:8px;width:min(440px,calc(100% - 16px));max-height:calc(100% - 74px);overflow-y:auto;background:#0c0e14e6;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;padding:10px}
+.fxh{display:flex;align-items:center;gap:6px;margin-bottom:8px}.fxh b{font:600 17px Sora,Inter,sans-serif;flex:1}
+.fxb{min-height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:13px;font-weight:600;touch-action:none;user-select:none}
+#fxMaster[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#1a0904}
+#fxCompare.on{background:#fff;color:#000}
+.fxlooks{display:flex;align-items:center;gap:8px;margin-bottom:8px;overflow-x:auto}.fxlooks>span{font-size:12px;color:var(--mute);flex:none}.fxlooks .chips{flex-wrap:nowrap}.fxlooks .chip{flex:none;min-height:34px;font-size:13px;white-space:nowrap}
+.fxgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.fxt{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 6px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:11.5px;font-weight:600;color:var(--ink)}
+.fxt svg{width:30px;height:30px}
+.fxt[aria-pressed=false]{filter:grayscale(1);opacity:.5}
+.fxt.sel{outline:2px solid var(--acc2);outline-offset:1px}
+.fxt small{font-size:10px;font-weight:600;color:var(--mute)}
+#fxPanel.off .fxt{filter:grayscale(1);opacity:.4}
+.fxdrawer{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.fxdrawer .lbl{margin-bottom:0}
+.fxdrawer .row .btn{min-height:40px}
+body.cine #fxPanel{display:none}
 #busy{position:absolute;z-index:4;background:#000b;padding:12px 16px;border-radius:12px;display:none}
 </style>
 <div id="app">
@@ -45,6 +62,7 @@ h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
     <h1>Reel<b>box</b></h1>
     <span id="fname">No model loaded</span>
     <button class="ib" id="bOpen" aria-label="Open files"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="ib" id="bFx" aria-label="Effects panel"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/></svg></button>
     <button class="ib" id="bShot" aria-label="Save snapshot"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib hot" id="bCine" aria-label="Start auto cinema"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg></button>
   </div>
@@ -52,6 +70,12 @@ h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
     <h2>Drop in a model</h2>
     <p>Open an FBX, GLB or Blender .blend — or a ZIP with the model and its textures inside. Loose texture images picked alongside attach automatically too.</p>
     <div class="row"><button class="btn pri" id="eOpen">Open files</button><button class="btn" id="eDemo">Try the demo dancer</button></div>
+  </div>
+  <div id="fxPanel" hidden>
+    <div class="fxh"><b>Effects</b><button class="fxb" id="fxMaster" aria-pressed="true">FX ON</button><button class="fxb" id="fxCompare">Hold to compare</button><button class="fxb" id="fxClose" aria-label="Close effects">✕</button></div>
+    <div class="fxlooks"><span>Looks</span><div class="chips" id="fxLooks"></div></div>
+    <div class="fxgrid" id="fxGrid"></div>
+    <div class="fxdrawer" id="fxDrawer"></div>
   </div>
   <div id="busy">Loading…</div>
   <div id="toast"></div>
@@ -191,6 +215,7 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
         <div><div class="lbl">Sky colour</div><input type="color" data-k="bgTop"></div>
         <div><div class="lbl">Ground colour</div><input type="color" data-k="bgBot"></div>
       </div>
+      <button class="btn pri" id="lookFx">Open effects panel</button>
       <div><div class="lbl">Texture size (Blender files)</div><select data-k="texMax"><option value="1024">1K — lightest</option><option value="2048">2K — phone friendly</option><option value="4096">4K — full detail</option></select><p class="note" style="margin-top:4px">Applies next time a .blend is opened. 4K textures can run phones out of graphics memory.</p></div>
       <div><div class="lbl"><span>Exposure</span><span id="vExposure"></span></div><input type="range" data-k="exposure" min="0.3" max="2.5" step="0.05"></div>
       <div><div class="lbl"><span>Key light angle</span><span id="vLightAz"></span></div><input type="range" data-k="lightAz" min="-3.14" max="3.14" step="0.02"></div>
@@ -257,6 +282,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
 </div></div>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
+<input type="file" id="fLut" accept=".cube,.png,image/png" hidden>
 <input type="file" id="fPose" multiple accept=".json,.txt,application/json,text/plain" hidden>
 <input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
 
@@ -273,6 +299,7 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
+import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -290,6 +317,7 @@ const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',clo
 const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
+{const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
 
 let toastT;
@@ -329,6 +357,7 @@ const canvas=renderer.domElement;
 const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(35,1,0.01,200);
 camera.position.set(0,1.2,5);
+const fx=new FX(renderer,scene,camera);
 const controls=new OrbitControls(camera,canvas);
 controls.enableDamping=true;controls.target.set(0,1,0);controls.autoRotateSpeed=1.6;
 const pmrem=new THREE.PMREMGenerator(renderer);
@@ -560,7 +589,7 @@ async function libAppend(kind,list){
 async function libThumb(id){
   if(curLib!==id||!model||cine.on)return;
   try{
-    renderer.clear();renderer.render(scene,camera);
+    renderFrame(0);
     const c=document.createElement('canvas');c.width=c.height=192;const x=c.getContext('2d');
     const w=canvas.width,h=canvas.height,m=Math.min(w,h);x.drawImage(canvas,(w-m)/2,(h-m)/2,m,m,0,0,192,192);
     const all=await libAll();const it=all.find(z=>z.id===id);if(!it)return;
@@ -619,6 +648,105 @@ async function sniffName(name,blob){
   if(t.trimStart().startsWith('{'))return base+'.gltf';
   return name;
 }
+// ---------- Effects panel ----------
+const IC={
+ lut1:'<rect x="4" y="4" width="7" height="7" rx="1.5" fill="#ff6b57"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="#ffc857"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="#4fb3e8"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="#8f7bff"/>',
+ lut2:'<rect x="4" y="4" width="7" height="7" rx="1.5" fill="#35d0a5"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="#ff8ac2"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="#ffb347"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="#5b8cff"/>',
+ tone:'<circle cx="12" cy="12" r="8" fill="none" stroke="#e8ecf5" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="#e8ecf5"/>',
+ bloom1:'<circle cx="12" cy="12" r="4.5" fill="#ffd166"/><g stroke="#ffd166" stroke-width="2" stroke-linecap="round"><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></g>',
+ bloom2:'<path d="M12 3l1.6 7.4L21 12l-7.4 1.6L12 21l-1.6-7.4L3 12l7.4-1.6z" fill="#9fd8ff"/><path d="M1 12h22" stroke="#9fd8ff" stroke-width="1.2" opacity=".7"/>',
+ bloom3:'<circle cx="12" cy="12" r="9" fill="#ff6a3d" opacity=".25"/><circle cx="12" cy="12" r="6" fill="#ff8a5c" opacity=".5"/><circle cx="12" cy="12" r="3" fill="#ffd2b8"/>',
+ dof:'<circle cx="12" cy="12" r="8.5" fill="none" stroke="#c7b6ff" stroke-width="2"/><path d="M12 3.5l3 6.5M20.5 12l-6.5 3M12 20.5l-3-6.5M3.5 12l6.5-3" stroke="#c7b6ff" stroke-width="1.8"/>',
+ vig:'<rect x="3" y="5" width="18" height="14" rx="3" fill="#1b1e28" stroke="#9aa3b5" stroke-width="1.5"/><ellipse cx="12" cy="12" rx="6" ry="4.5" fill="#cfd6e6"/>',
+ fxaa:'<path d="M3 18h3v-3h3v-3h3V9h3V6h3" fill="none" stroke="#9aa3b5" stroke-width="1.6"/><path d="M3 19C9 18 15 12 21 5" fill="none" stroke="#7cf0c5" stroke-width="2.2" stroke-linecap="round"/>',
+ sharpen:'<path d="M12 3l8 9-8 9-8-9z" fill="none" stroke="#7cf0c5" stroke-width="2"/><path d="M12 7l4.5 5-4.5 5" fill="none" stroke="#7cf0c5" stroke-width="1.5"/>',
+ pixel:'<g fill="#ff8ac2"><rect x="4" y="4" width="5" height="5"/><rect x="15" y="4" width="5" height="5"/><rect x="9.5" y="9.5" width="5" height="5"/><rect x="4" y="15" width="5" height="5"/><rect x="15" y="15" width="5" height="5"/></g>',
+ grain:'<g fill="#cfd6e6"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="5" r=".9"/><circle cx="18" cy="7" r="1.3"/><circle cx="8" cy="12" r="1"/><circle cx="15" cy="11" r="1.4"/><circle cx="5" cy="18" r="1.1"/><circle cx="12" cy="17" r="1.3"/><circle cx="19" cy="16" r=".9"/></g>'};
+const FXN={lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain'};
+const lookOpts=()=>[...Object.entries(LOOKS).map(([k,v])=>[k,v.name]),...Object.keys(fx.user).map(k=>[k,k.slice(5)+' (yours)'])];
+const FXS={
+ lut1:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
+ lut2:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
+ tone:[['exposure','rng',-2,2,.05,'Exposure (EV)'],['contrast','rng',.5,1.8,.02,'Contrast'],['saturation','rng',0,2,.02,'Saturation'],['vibrance','rng',-1,1,.02,'Vibrance'],['gamma','rng',.5,2,.02,'Gamma'],['temp','rng',-1,1,.02,'Temperature'],['tint','rng',-1,1,.02,'Tint'],['lift','rng',0,.3,.01,'Lift blacks']],
+ bloom1:[['threshold','rng',0,3,.01,'Threshold'],['strength','rng',0,3,.05,'Intensity'],['radius','rng',0,1,.02,'Radius']],
+ bloom2:[['threshold','rng',0,3,.01,'Threshold'],['strength','rng',0,3,.05,'Intensity'],['length','rng',5,150,1,'Streak length'],['angle','rng',-90,90,1,'Angle (°)'],['chroma','rng',0,1,.02,'Color fringe']],
+ bloom3:[['threshold','rng',0,3,.01,'Threshold'],['strength','rng',0,2,.02,'Intensity'],['radius','rng',.3,3,.05,'Spread'],['color','col','Halation color'],['halation','rng',0,1,.02,'Halation tint']],
+ dof:[['focus','sel',()=>[['face','Face (auto)'],['body','Body (auto)'],['manual','Manual']],'Focus on'],['dist','rng',.5,20,.1,'Manual distance'],['blur','rng',0,1,.02,'Blur amount'],['maxblur','rng',.002,.03,.001,'Max blur']],
+ vig:[['intensity','rng',0,1,.02,'Intensity'],['smooth','rng',0,1,.02,'Softness'],['round','rng',0,1,.02,'Roundness'],['color','col','Color'],['cx','rng',0,1,.01,'Center X'],['cy','rng',0,1,.01,'Center Y']],
+ fxaa:[['_note','note','Smooths jagged edges. No settings.']],
+ sharpen:[['strength','rng',0,1,.02,'Strength'],['clamp','rng',.01,.3,.01,'Limit']],
+ pixel:[['size','rng',2,24,1,'Pixel size'],['style','sel',()=>[['plain','Plain'],['8bit','8-bit color'],['dither','Dithered'],['gameboy','Game Boy']],'Style']],
+ grain:[['amount','rng',0,.5,.01,'Amount'],['size','rng',.5,4,.05,'Size'],['color','chk','Colored grain']]};
+const FX_LOOKS={
+ 'Clean':{},
+ 'Cinematic':{lut1:{on:true,look:'teal',strength:.7},tone:{on:true,contrast:1.08,saturation:1.05,vibrance:.15},bloom1:{on:true,strength:.3,threshold:1.15},vig:{on:true,intensity:.42},grain:{on:true,amount:.05},sharpen:{on:true,strength:.25}},
+ 'Dreamy':{lut1:{on:true,look:'pastel',strength:.55},bloom3:{on:true,threshold:.95,strength:.3,radius:1.6,color:'#ffb0c8',halation:.5},bloom1:{on:true,strength:.3,threshold:1.05,radius:.8},vig:{on:true,intensity:.28,color:'#2a1530'}},
+ 'Anamorphic':{lut1:{on:true,look:'night',strength:.45},bloom2:{on:true,threshold:1.2,strength:.55,length:90,angle:0,chroma:.7},bloom1:{on:true,strength:.25,threshold:1.2},vig:{on:true,intensity:.5},grain:{on:true,amount:.04}},
+ 'Noir film':{lut1:{on:true,look:'noir',strength:1},tone:{on:true,contrast:1.15,lift:.04,exposure:.15},vig:{on:true,intensity:.55},grain:{on:true,amount:.1,size:1.6},sharpen:{on:true,strength:.3}},
+ 'Neon nights':{lut1:{on:true,look:'neon',strength:.8},bloom1:{on:true,strength:.55,threshold:1.1,radius:.6},bloom2:{on:true,threshold:1.3,strength:.35,length:60,chroma:.8},vig:{on:true,intensity:.45,color:'#12001f'}},
+ 'Golden portrait':{lut1:{on:true,look:'golden',strength:.75},dof:{on:true,focus:'face',blur:.55},bloom3:{on:true,threshold:1,strength:.25},vig:{on:true,intensity:.35}},
+ 'Retro pixel':{pixel:{on:true,size:6,style:'8bit'},tone:{on:true,exposure:-.1,lift:.04},lut1:{on:true,look:'vintage',strength:.5}},
+ 'Game Boy':{pixel:{on:true,size:5,style:'gameboy'},tone:{on:true,exposure:.25}},
+ 'Vintage':{lut1:{on:true,look:'vintage',strength:1},tone:{on:true,contrast:.92,saturation:.85,temp:.25},grain:{on:true,amount:.12,color:true},vig:{on:true,intensity:.55,color:'#1a1208'}}};
+let fxSel='lut1';
+function fxSave(){persist();fx.apply(S.fx);fxTiles()}
+function fxTiles(){
+  $('fxPanel').classList.toggle('off',!S.fx.on);
+  $('fxMaster').setAttribute('aria-pressed',S.fx.on);$('fxMaster').textContent=S.fx.on?'FX ON':'FX OFF';
+  [...$('fxGrid').children].forEach(b=>{const k=b.dataset.k;b.setAttribute('aria-pressed',!!S.fx[k].on);b.classList.toggle('sel',k===fxSel);b.querySelector('small').textContent=S.fx[k].on?'ON':'OFF'});
+  $('bFx').classList.toggle('hot',S.fx.on&&Object.keys(FXN).some(k=>S.fx[k].on));
+}
+$('fxGrid').innerHTML=Object.keys(FXN).map(k=>`<button class="fxt" data-k="${k}"><svg viewBox="0 0 24 24">${IC[k]}</svg><span></span><small></small></button>`).join('');
+[...$('fxGrid').children].forEach(b=>b.querySelector('span').textContent=FXN[b.dataset.k]);
+$('fxLooks').innerHTML=Object.keys(FX_LOOKS).map(()=>'<button class="chip"></button>').join('');
+[...$('fxLooks').children].forEach((b,i)=>{const n=Object.keys(FX_LOOKS)[i];b.textContent=n;b.addEventListener('click',()=>{
+  const L=FX_LOOKS[n];for(const k of Object.keys(FXN))S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})};
+  S.fx.on=true;fxSave();fxDrawer();toast('Look: '+n)})});
+function fxDrawer(){
+  const k=fxSel,d=$('fxDrawer'),cfg=S.fx[k];d.innerHTML='';
+  const head=document.createElement('label');head.className='tog';head.innerHTML='<input type="checkbox"><span></span>';
+  head.querySelector('input').checked=!!cfg.on;head.querySelector('span').textContent=FXN[k]+' enabled';
+  head.querySelector('input').addEventListener('change',e=>{cfg.on=e.target.checked;fxSave()});d.append(head);
+  for(const it of FXS[k]){
+    const [key,type]=it;const wrap=document.createElement('div');
+    if(type==='rng'){const [, ,mn,mx,st,lab]=it;wrap.innerHTML='<div class="lbl"><span></span><span></span></div><input type="range">';
+      const [l,v]=wrap.querySelectorAll('.lbl span');l.textContent=lab;const r=wrap.querySelector('input');Object.assign(r,{min:mn,max:mx,step:st});r.value=cfg[key];
+      const show=()=>v.textContent=(+cfg[key]).toFixed(st<.01?3:st<1?2:0);show();
+      r.addEventListener('input',()=>{cfg[key]=+r.value;if(!cfg.on){cfg.on=true;head.querySelector('input').checked=true}show();fxSave()});}
+    else if(type==='sel'){const opts=it[2]();wrap.innerHTML='<div class="lbl"></div><select></select>';wrap.querySelector('.lbl').textContent=it[3];
+      const se=wrap.querySelector('select');for(const [v,n] of opts){const o=document.createElement('option');o.value=v;o.textContent=n;se.append(o)}se.value=cfg[key];
+      se.addEventListener('change',()=>{cfg[key]=se.value;cfg.on=true;head.querySelector('input').checked=true;fxSave()});}
+    else if(type==='col'){wrap.innerHTML='<div class="lbl"></div><input type="color">';wrap.querySelector('.lbl').textContent=it[2];const c=wrap.querySelector('input');c.value=cfg[key];c.addEventListener('input',()=>{cfg[key]=c.value;fxSave()});}
+    else if(type==='chk'){wrap.innerHTML='<label class="tog"><input type="checkbox"><span></span></label>';wrap.querySelector('span').textContent=it[2];const c=wrap.querySelector('input');c.checked=!!cfg[key];c.addEventListener('change',()=>{cfg[key]=c.checked;fxSave()});}
+    else if(type==='note'){wrap.innerHTML='<p class="note"></p>';wrap.firstChild.textContent=it[2];}
+    else if(type==='lutfile'){wrap.innerHTML='<div class="row"><button class="btn">Load your LUT (.cube / PNG strip)</button></div>';wrap.querySelector('button').addEventListener('click',()=>{lutTarget=k;$('fLut').click()});}
+    d.append(wrap);
+  }
+}
+let lutTarget='lut1';
+async function loadLutFile(f){
+  try{
+    let parsed;
+    if(/\.cube$/i.test(f.name))parsed=parseCube(await f.text());
+    else{const bmp=await createImageBitmap(f);parsed=parseStripImage(bmp)}
+    const key=fx.addUserLUT(f.name.replace(/\.\w+$/,''),parsed);
+    try{const st=JSON.parse(localStorage.getItem('reelbox_luts')||'{}');let b='';for(let i=0;i<parsed.data.length;i+=8192)b+=String.fromCharCode.apply(null,parsed.data.subarray(i,i+8192));st[key]={size:parsed.size,b64:btoa(b)};localStorage.setItem('reelbox_luts',JSON.stringify(st))}catch(e){toast('LUT loaded (too big to remember after closing)')}
+    S.fx[lutTarget].look=key;S.fx[lutTarget].on=true;if(!S.fx[lutTarget].strength)S.fx[lutTarget].strength=1;fxSave();fxDrawer();toast('LUT loaded: '+key.slice(5));
+  }catch(e){toast('Couldn’t read that LUT: '+(e.message||'unsupported'),4500)}
+}
+try{const st=JSON.parse(localStorage.getItem('reelbox_luts')||'{}');for(const [k,v] of Object.entries(st)){const s2=atob(v.b64),u=new Uint8Array(s2.length);for(let i=0;i<s2.length;i++)u[i]=s2.charCodeAt(i);fx.addUserLUT(k.slice(5),{data:u,size:v.size})}}catch(e){}
+for(const k of ['lut1','lut2'])if(S.fx[k].look.startsWith('user:')&&!fx.user[S.fx[k].look])S.fx[k].look=FX_DEFAULTS[k].look;
+$('fxGrid').addEventListener('click',e=>{const b=e.target.closest('.fxt');if(!b)return;const k=b.dataset.k;
+  if(fxSel===k||!S.fx[k].on){S.fx[k].on=!S.fx[k].on;if(S.fx[k].on)S.fx.on=true}
+  fxSel=k;fxSave();fxDrawer()});
+$('fxMaster').addEventListener('click',()=>{S.fx.on=!S.fx.on;fxSave()});
+const cmpOn=e=>{e.preventDefault();fx.bypass=true;$('fxCompare').classList.add('on')},cmpOff=()=>{fx.bypass=false;$('fxCompare').classList.remove('on')};
+$('fxCompare').addEventListener('pointerdown',cmpOn);['pointerup','pointerleave','pointercancel'].forEach(t=>$('fxCompare').addEventListener(t,cmpOff));
+const fxOpen=v=>{$('fxPanel').hidden=!v;if(v){fxTiles();fxDrawer()}};
+$('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').addEventListener('click',()=>fxOpen(false));$('lookFx').addEventListener('click',()=>fxOpen(true));
+$('fLut').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)loadLutFile(f)});
+fx.apply(S.fx);fxTiles();
+
 // ---------- Pose with Claude ----------
 let poser=null,SAMPLE=null,poseCtl=null;
 const posed=()=>!!(poser&&poser.active);
@@ -957,7 +1085,7 @@ async function nativeRecord(){
     const t=f*L/N;
     cinemaCam(t,L);if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);
     postMat.uniforms.uTime.value=f/fps;
-    renderer.clear();renderer.render(scene,camera);renderer.render(post,postCam);
+    renderFrame(1/fps);renderer.render(post,postCam);
     const b=await new Promise(r=>canvas.toBlob(r,'image/jpeg',0.92));
     if(!b){rec.err='couldn’t capture a frame';break}
     const u8=new Uint8Array(await b.arrayBuffer());let s='';
@@ -1012,12 +1140,20 @@ function showResult(blob,r){
 // ---------- resize & loop ----------
 function resize(){
   const w=stage.clientWidth||innerWidth,h=stage.clientHeight||innerHeight;
-  if(rec){renderer.setPixelRatio(1);renderer.setSize(rec.w,rec.h,false);const k=Math.min(w/rec.w,h/rec.h);canvas.style.width=rec.w*k+'px';canvas.style.height=rec.h*k+'px';camera.aspect=rec.w/rec.h;postMat.uniforms.uRes.value.set(rec.w,rec.h)}
-  else{renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*renderer.getPixelRatio(),h*renderer.getPixelRatio())}
+  if(rec){renderer.setPixelRatio(1);renderer.setSize(rec.w,rec.h,false);const k=Math.min(w/rec.w,h/rec.h);canvas.style.width=rec.w*k+'px';canvas.style.height=rec.h*k+'px';camera.aspect=rec.w/rec.h;postMat.uniforms.uRes.value.set(rec.w,rec.h);fx.setSize(rec.w,rec.h,1)}
+  else{renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*renderer.getPixelRatio(),h*renderer.getPixelRatio());fx.setSize(w,h,renderer.getPixelRatio())}
   camera.updateProjectionMatrix();
 }
 const ro=new ResizeObserver(resize);ro.observe(stage);
 
+const _fp=new THREE.Vector3();
+function renderFrame(dt){
+  if(fx.active()){
+    const d=S.fx.dof;
+    if(d.on){if(d.focus==='manual')fx.setFocus(+d.dist);else{_fp.set(0,d.focus==='face'?H*0.86:C.y,0);fx.setFocus(camera.position.distanceTo(_fp))}}
+    fx.render(dt);
+  }else{renderer.clear();renderer.render(scene,camera)}
+}
 const clock=new THREE.Clock();let uiTick=0;
 function tick(){
   requestAnimationFrame(tick);
@@ -1043,7 +1179,7 @@ function tick(){
     if(action&&(++uiTick%6===0)){const d=action.getClip().duration;const t=action.time%d;$('aScrub').value=Math.round(t/d*1000);$('aTime').textContent=`${t.toFixed(2)} / ${d.toFixed(2)} s`}
   }
   postMat.uniforms.uTime.value=performance.now()/1000;
-  renderer.clear();renderer.render(scene,camera);
+  renderFrame(dt);
   if(cine.on)renderer.render(post,postCam);
 }
 
@@ -1108,7 +1244,7 @@ document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&cine
 
 $('bShot').addEventListener('click',()=>{
   if(!model){toast('Open a model first');return}
-  renderer.clear();renderer.render(scene,camera);
+  renderFrame(0);
   canvas.toBlob(b=>{if(b)saveFile(`${(lastModel?.name||'reelbox').replace(/\.\w+$/,'')} snapshot.png`,b)},'image/png');
 });
 $('resSave').addEventListener('click',()=>{if(resNative){const r=AND.encSave(resName);$('resMsg').textContent=r==='ok'?'Saved to your gallery (Movies/Reelbox)':'Couldn’t save: '+r;return}if(resBlob)saveFile(resName,resBlob,$('resMsg'))});
