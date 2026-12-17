@@ -164,11 +164,11 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
     <section class="pane" data-pane="pose">
       <p class="note" id="poseStatus">Open a rigged model to pose it.</p>
       <textarea id="poseIn" rows="3" placeholder="Describe a pose, e.g. “waving hello with the right hand, head tilted”"></textarea>
-      <div class="row"><button class="btn pri" id="poseGo">Pose it</button><button class="btn" id="poseStop" hidden>Stop</button><button class="btn" id="poseMirror">Mirror</button><button class="btn" id="poseReset">Reset</button></div>
+      <div class="row"><button class="btn pri" id="poseGo">Pose it</button><button class="btn" id="poseStop" hidden>Stop</button><button class="btn" id="poseMirror">Mirror</button><button class="btn" id="poseReset">Reset</button><button class="btn" id="poseImport">Import poses</button></div>
       <p class="note" id="poseMsg" aria-live="polite"></p>
       <label class="tog"><input type="checkbox" id="poseRefine" checked>Build on the current pose</label>
       <div><div class="lbl">Quick ideas</div><div class="chips" id="posePresets"></div></div>
-      <div id="poseHistWrap" hidden><div class="lbl">Recent poses for this model</div><div id="poseHist" class="chips"></div></div>
+      <div id="poseHistWrap" hidden><div class="lbl"><span>Saved poses for this model</span><span id="poseCount"></span></div><div id="poseHist" class="chips"></div></div>
       <details class="dl" id="claudeSet">
         <summary><span>Claude connection</span><span class="note" id="claudeState"></span></summary>
         <div style="padding:0 12px 12px;display:flex;flex-direction:column;gap:10px">
@@ -257,6 +257,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
 </div></div>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
+<input type="file" id="fPose" multiple accept=".json,.txt,application/json,text/plain" hidden>
 <input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
 
 <script type="importmap">
@@ -508,6 +509,8 @@ async function expandZips(list){
   return out;
 }
 async function openFiles(list,libId){
+  const poseFiles=list.filter(f=>/\.(json|txt)$/i.test(f.name));
+  if(poseFiles.length){for(const f of poseFiles)await importPoseText(await f.text(),f.name);list=list.filter(f=>!poseFiles.includes(f));if(!list.length)return}
   const orig=list.slice();
   list=await expandZips(list);
   let modelFile=null;let tex=0;const extra=[];
@@ -605,10 +608,11 @@ function libClick(e){
   libOpenItem(id);
 }
 async function sniffName(name,blob){
-  if(/\.(zip|fbx|glb|gltf|blend|png|jpe?g|tga|bmp|webp|gif|bin)$/i.test(name))return name;
+  if(/\.(zip|fbx|glb|gltf|blend|png|jpe?g|tga|bmp|webp|gif|bin|json|txt)$/i.test(name))return name;
   const h=new Uint8Array(await blob.slice(0,20).arrayBuffer());const t=String.fromCharCode(...h);
   const base=name.replace(/\.[^.]*$/,'')||'model';
   if(t.startsWith('PK'))return base+'.zip';
+  if(/^\s*[\[{]/.test(t))return base+'.json';
   if(t.startsWith('BLENDER')||(h[0]===0x28&&h[1]===0xb5&&h[2]===0x2f&&h[3]===0xfd))return base+'.blend';
   if(t.startsWith('Kaydara FBX')||t.includes('FBX'))return base+'.fbx';
   if(t.startsWith('glTF'))return base+'.glb';
@@ -692,8 +696,28 @@ async function askClaude(prompt,signal){
   return v;
 }
 const POSE_ERR={not_granted:'Claude access wasn’t allowed for this page.',sampling_disabled:'Claude isn’t available for this account.',rate_limited:'Claude is busy or you’ve hit a usage limit. Try again in a bit.',refused:'Claude declined that request. Try describing it differently.',invalid_json:'Claude’s reply wasn’t a pose. Try rephrasing.',session_expired:'Sign in to Claude again.'};
+async function importPoseText(text,src){
+  const v=parseJSONLoose(String(text||''));
+  const list=!v?[]:Array.isArray(v)?v:Array.isArray(v.poses)?v.poses:[v];
+  if(!list.length){toast('No poses found in '+(src||'that text'));return 0}
+  if(!model){toast('Open a model first, then import poses',4000);return 0}
+  const P=getPoser();if(!P.ok){$('poseMsg').textContent=P.reason;return 0}
+  let n=0,first=null;
+  for(const it of list.slice().reverse()){
+    const sp=cleanSpec(it&&(it.pose||it.spec)||it);if(!sp)continue;
+    if(it.title&&!sp.title)sp.title=String(it.title).slice(0,40);
+    poseSave(lastModel.name,{title:sp.title||('Pose '+(list.length-n)),spec:sp,prompt:'imported'+(src?' from '+src:''),ts:Date.now()});
+    first=sp;n++;
+  }
+  if(!n){toast('No valid poses in '+(src||'that text'));return 0}
+  applyPose(first,'',false);
+  document.querySelector('[data-tab=pose]').click();
+  $('poseMsg').textContent=`Imported ${n} pose${n>1?'s':''}${src?' from '+src:''}. Tap any of them below.`;
+  return n;
+}
 async function doPose(){
   const req=$('poseIn').value.trim();if(!req){$('poseIn').focus();return}
+  if(/^[\[{]/.test(req)){if(await importPoseText(req,'pasted text'))$('poseIn').value='';return}
   if(!model){toast('Open a model first');return}
   const P=getPoser();if(!P.ok){$('poseMsg').textContent=P.reason;return}
   if(!SAMPLE&&!getKey()){$('poseMsg').textContent='Add your Anthropic API key under “Claude connection” first.';$('claudeSet').open=true;return}
@@ -722,10 +746,10 @@ function applyPose(spec,prompt,save=true){
 }
 const PK='reelbox_poses';
 const poseAll=()=>{try{return JSON.parse(localStorage.getItem(PK)||'{}')}catch(e){return {}}};
-function poseSave(name,item){const a=poseAll();const l=(a[name]||[]).filter(x=>JSON.stringify(x.spec)!==JSON.stringify(item.spec));l.unshift(item);a[name]=l.slice(0,20);try{localStorage.setItem(PK,JSON.stringify(a))}catch(e){}renderPoseHist()}
+function poseSave(name,item){const a=poseAll();const l=(a[name]||[]).filter(x=>JSON.stringify(x.spec)!==JSON.stringify(item.spec));l.unshift(item);a[name]=l.slice(0,60);try{localStorage.setItem(PK,JSON.stringify(a))}catch(e){}renderPoseHist()}
 function renderPoseHist(){
   const l=lastModel?(poseAll()[lastModel.name]||[]):[];
-  $('poseHistWrap').hidden=!l.length;
+  $('poseHistWrap').hidden=!l.length;$('poseCount').textContent=l.length?l.length+' saved':'';
   $('poseHist').innerHTML=l.map(()=>'<button class="chip"><span></span><i aria-label="Remove">×</i></button>').join('');
   [...$('poseHist').children].forEach((b,i)=>{b.firstChild.textContent=l[i].title;b.title=l[i].prompt||'';b.dataset.i=i});
 }
@@ -746,6 +770,8 @@ function mirrorSpec(sp){
   return o;
 }
 $('poseGo').addEventListener('click',doPose);
+$('poseImport').addEventListener('click',()=>$('fPose').click());
+$('fPose').addEventListener('change',async e=>{const l=[...e.target.files];e.target.value='';for(const f of l)await importPoseText(await f.text(),f.name)});
 $('poseIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))doPose()});
 $('poseStop').addEventListener('click',()=>poseCtl&&poseCtl.abort());
 $('poseReset').addEventListener('click',()=>{if(poser&&poser.ok){poser.reset();$('poseMsg').textContent='Back to the rest pose.';if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}});

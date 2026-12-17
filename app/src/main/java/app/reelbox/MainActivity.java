@@ -348,7 +348,7 @@ public class MainActivity extends Activity {
         for (File f : l) {
             if (f.getName().startsWith(".")) continue;
             if (f.isDirectory()) { if (depth < 2) scan(f, depth + 1, out); }
-            else if (f.getName().toLowerCase().matches(".*\\.(zip|blend|fbx|glb|gltf)$")) out.add(f);
+            else if (f.getName().toLowerCase().matches(".*\\.(zip|blend|fbx|glb|gltf)$") || f.getName().toLowerCase().matches(".*(pose|reelbox).*\\.(json|txt)$")) out.add(f);
         }
     }
 
