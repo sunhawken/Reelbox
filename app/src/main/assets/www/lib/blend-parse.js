@@ -1,0 +1,223 @@
+// Minimal .blend reader: SDNA-driven access to meshes, objects, materials and images.
+// No three.js dependency; works in browsers and Node.
+export function parseBlend(u8) {
+  const td = new TextDecoder('latin1');
+  const asc = (o, n) => td.decode(u8.subarray(o, o + n));
+  if (asc(0, 7) !== 'BLENDER') throw new Error('Not a .blend file');
+  const P = u8[7] === 95 ? 4 : 8, LE = u8[8] === 118, ver = +asc(9, 3);
+  if (!LE) throw new Error('Big-endian .blend files are not supported');
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const i32 = o => dv.getInt32(o, true), u32 = o => dv.getUint32(o, true), i16 = o => dv.getInt16(o, true), f32 = o => dv.getFloat32(o, true);
+  const ptr = o => P === 8 ? u32(o) + u32(o + 4) * 4294967296 : u32(o);
+  const cstr = (o, n) => { let e = o; while (e < o + n && u8[e]) e++; return new TextDecoder('utf-8').decode(u8.subarray(o, e)); };
+
+  // ---- file blocks ----
+  const blocks = [], byPtr = new Map();
+  let off = 12, dna = null;
+  const bh = 16 + P;
+  while (off + bh <= u8.length) {
+    const code = asc(off, 4).replace(/\0/g, ''), len = i32(off + 4), old = ptr(off + 8);
+    const sdna = i32(off + 8 + P), count = i32(off + 12 + P), data = off + bh;
+    if (code === 'ENDB') break;
+    const b = { code, len, old, sdna, count, data };
+    blocks.push(b); if (old) byPtr.set(old, b);
+    if (code === 'DNA1') dna = b;
+    off = data + len;
+  }
+  if (!dna) throw new Error('No DNA in .blend');
+
+  // ---- SDNA ----
+  let p = dna.data + 8; // 'SDNA' 'NAME'
+  const al = x => (x + 3) & ~3;
+  const readStrs = n => { const a = []; for (let i = 0; i < n; i++) { let e = p; while (u8[e]) e++; a.push(asc(p, e - p)); p = e + 1; } return a; };
+  const nN = i32(p); p += 4; const names = readStrs(nN); p = al(p);
+  p += 4; const nT = i32(p); p += 4; const types = readStrs(nT); p = al(p);
+  p += 4; const tlen = []; for (let i = 0; i < nT; i++) { tlen.push(i16(p)); p += 2; } p = al(p);
+  p += 4; const nS = i32(p); p += 4;
+  const structs = [], sByName = new Map();
+  for (let i = 0; i < nS; i++) {
+    const t = i16(p), nf = i16(p + 2); p += 4;
+    const fields = new Map(); let o = 0;
+    for (let k = 0; k < nf; k++) {
+      const ft = types[i16(p)], fn = names[i16(p + 2)]; p += 4;
+      const isPtr = fn.includes('*');
+      const dims = [...fn.matchAll(/\[(\d+)\]/g)].map(m => +m[1]);
+      const n = dims.reduce((a, b) => a * b, 1);
+      const clean = fn.replace(/[*()]/g, '').replace(/\[.*$/, '');
+      const esz = isPtr ? P : tlen[types.indexOf(ft)];
+      fields.set(clean, { off: o, type: ft, isPtr, dims, n, esz });
+      o += esz * n;
+    }
+    const s = { name: types[t], size: tlen[t], fields, index: i };
+    structs.push(s); sByName.set(s.name, s);
+  }
+
+  // ---- struct views ----
+  class V {
+    constructor(s, o) { this.s = typeof s === 'string' ? sByName.get(s) : s; this.o = o; }
+    has(f) { return this.s.fields.has(f); }
+    f(f) { const d = this.s.fields.get(f); if (!d) return undefined; return d; }
+    int(f) { const d = this.f(f); if (!d) return undefined; const o = this.o + d.off; return d.type === 'short' ? i16(o) : d.type === 'char' || d.type === 'uchar' ? u8[o] : i32(o); }
+    float(f) { const d = this.f(f); return d ? f32(this.o + d.off) : undefined; }
+    floats(f) { const d = this.f(f); if (!d) return null; const a = []; for (let i = 0; i < d.n; i++) a.push(f32(this.o + d.off + i * 4)); return a; }
+    p(f) { const d = this.f(f); return d ? ptr(this.o + d.off) : 0; }
+    str(f) { const d = this.f(f); return d ? cstr(this.o + d.off, d.n) : ''; }
+    sub(f) { const d = this.f(f); return d ? new V(d.type, this.o + d.off) : null; }
+    get name() { const id = this.sub('id'); return id ? id.str('name').slice(2) : ''; }
+  }
+  const block = pt => pt ? byPtr.get(pt) : null;
+  const view = pt => { const b = block(pt); return b ? new V(structs[b.sdna], b.data) : null; };
+  const viewAs = (pt, sname) => { const b = block(pt); return b ? new V(sname, b.data) : null; };
+  function list(lb, sname) { // ListBase -> views
+    const out = []; let pt = lb ? lb.p('first') : 0, guard = 0;
+    while (pt && guard++ < 100000) { const v = sname ? viewAs(pt, sname) : view(pt); if (!v) break; out.push(v); pt = v.p('next'); }
+    return out;
+  }
+  const ofCode = code => blocks.filter(b => b.code === code).map(b => new V(structs[b.sdna], b.data));
+  const rawF32 = (pt, n) => { const b = block(pt); if (!b) return null; const c = Math.min(n, b.len >> 2); const a = new Float32Array(c); for (let i = 0; i < c; i++) a[i] = f32(b.data + i * 4); return a; };
+  const rawI32 = (pt, n) => { const b = block(pt); if (!b) return null; const c = Math.min(n, b.len >> 2); const a = new Int32Array(c); for (let i = 0; i < c; i++) a[i] = i32(b.data + i * 4); return a; };
+  const rawPtrs = (pt, n) => { const b = block(pt); if (!b) return []; const a = []; for (let i = 0; i < n && i * P < b.len; i++) a.push(ptr(b.data + i * P)); return a; };
+  const bytes = (pt) => { const b = block(pt); return b ? u8.subarray(b.data, b.data + b.len) : null; };
+
+  // ---- CustomData layers ----
+  function layers(cd) {
+    if (!cd) return [];
+    const n = cd.int('totlayer'), b = block(cd.p('layers'));
+    if (!b || !n) return [];
+    const s = sByName.get('CustomDataLayer'), out = [];
+    for (let i = 0; i < n; i++) { const v = new V(s, b.data + i * s.size); out.push({ type: v.int('type'), name: v.str('name'), data: v.p('data'), v }); }
+    return out;
+  }
+
+  // ---- meshes ----
+  function readMesh(me) {
+    const nv = me.int('verts_num') ?? me.int('totvert');
+    const nf = me.int('faces_num') ?? me.int('totpoly');
+    const nc = me.int('corners_num') ?? me.int('totloop');
+    const vL = layers(me.sub('vert_data') || me.sub('vdata'));
+    const lL = layers(me.sub('corner_data') || me.sub('ldata'));
+    const fL = layers(me.sub('face_data') || me.sub('pdata'));
+    let pos = null, faceOff = null, corner = null, matIdx = null;
+    const pl = vL.find(l => l.name === 'position');
+    if (pl) pos = rawF32(pl.data, nv * 3);
+    else { const mv = vL.find(l => l.type === 0); if (mv) { const s = sByName.get('MVert'), b = block(mv.data); pos = new Float32Array(nv * 3); const co = s.fields.get('co').off; for (let i = 0; i < nv; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = f32(b.data + i * s.size + co + k * 4); } }
+    const fo = me.p('face_offset_indices') || me.p('poly_offset_indices');
+    if (fo) faceOff = rawI32(fo, nf + 1);
+    const cv = lL.find(l => l.name === '.corner_vert');
+    if (cv) corner = rawI32(cv.data, nc);
+    if (!faceOff || !corner) { // legacy MPoly/MLoop
+      const mp = fL.find(l => l.type === 25), ml = lL.find(l => l.type === 26);
+      if (mp && ml) {
+        const sp = sByName.get('MPoly'), bp = block(mp.data), sl = sByName.get('MLoop'), bl = block(ml.data);
+        faceOff = new Int32Array(nf + 1); matIdx = new Int32Array(nf);
+        for (let i = 0; i < nf; i++) { const v = new V(sp, bp.data + i * sp.size); faceOff[i] = v.int('loopstart'); matIdx[i] = v.int('mat_nr'); }
+        faceOff[nf] = nc; corner = new Int32Array(nc);
+        const vo = sl.fields.get('v').off; for (let i = 0; i < nc; i++) corner[i] = i32(bl.data + i * sl.size + vo);
+      }
+    }
+    if (!matIdx) { const mi = fL.find(l => l.name === 'material_index'); if (mi) matIdx = rawI32(mi.data, nf); }
+    let sharp = null; const sf = fL.find(l => l.name === 'sharp_face');
+    if (sf) { const b = block(sf.data); if (b) sharp = u8.subarray(b.data, b.data + Math.min(nf, b.len)); }
+    // UVs: active (or first) float2 corner layer that isn't internal
+    let uv = null, uvName = '';
+    const uvs = lL.filter(l => l.type === 49 && !l.name.startsWith('.'));
+    const legacy = lL.filter(l => l.type === 16);
+    if (uvs.length) { const act = uvs.find(l => (l.v.int('flag') & 0) === 0) || uvs[0]; uv = rawF32(uvs[0].data, nc * 2); uvName = uvs[0].name; }
+    else if (legacy.length) { const s = sByName.get('MLoopUV'), b = block(legacy[0].data); uv = new Float32Array(nc * 2); const o = s.fields.get('uv').off; for (let i = 0; i < nc; i++) { uv[i * 2] = f32(b.data + i * s.size + o); uv[i * 2 + 1] = f32(b.data + i * s.size + o + 4); } }
+    const mats = rawPtrs(me.p('mat'), me.int('totcol') || 0);
+    return { name: me.name, nv, nf, nc, pos, faceOff, corner, matIdx, uv, uvName, mats, sharp };
+  }
+
+  // ---- materials / images ----
+  const images = new Map();
+  function readImage(pt) {
+    if (!pt) return null; if (images.has(pt)) return images.get(pt);
+    const im = view(pt); if (!im) return null;
+    let packed = null;
+    const pf = viewAs(im.p('packedfile'), 'PackedFile');
+    if (pf) packed = bytes(pf.p('data'));
+    else { // 3.0+: packedfiles ListBase of ImagePackedFile
+      const ipf = list(im.sub('packedfiles'), 'ImagePackedFile');
+      if (ipf.length) { const pf2 = viewAs(ipf[0].p('packedfile'), 'PackedFile'); if (pf2) packed = bytes(pf2.p('data')); }
+    }
+    const r = { name: im.name, path: im.str('filepath') || im.str('name'), source: im.int('source'), packed };
+    images.set(pt, r); return r;
+  }
+  function readMaterial(pt) {
+    const m = view(pt); if (!m) return null;
+    const out = { name: m.name, color: [m.float('r') ?? 0.8, m.float('g') ?? 0.8, m.float('b') ?? 0.8], alpha: m.float('a') ?? 1, rough: m.float('roughness'), metal: m.float('metallic'), tex: [] };
+    const nt = view(m.p('nodetree'));
+    if (nt) {
+      const nodes = list(nt.sub('nodes'), 'bNode');
+      const links = list(nt.sub('links'), 'bNodeLink');
+      const byP = new Map(nodes.map(n => [n.o, n]));
+      const nodeOf = pt2 => { const b = block(pt2); return b ? new V('bNode', b.data) : null; };
+      const sockName = pt2 => { const b = block(pt2); return b ? new V('bNodeSocket', b.data).str('name') : ''; };
+      const outLinks = n => links.filter(l => { const b = block(l.p('fromnode')); return b && b.data === n.o; });
+      // Principled base values
+      for (const n of nodes) {
+        if (n.str('idname') !== 'ShaderNodeTexImage') continue;
+        const img = readImage(n.p('id')); if (!img) continue;
+        // walk downstream up to 4 hops to see what this image feeds
+        let role = '', frontier = [n], hops = 0, viaNormal = false;
+        while (frontier.length && hops++ < 4 && !role) {
+          const nx = [];
+          for (const f of frontier) for (const l of outLinks(f)) {
+            const to = nodeOf(l.p('tonode')); if (!to) continue;
+            const idn = to.str('idname'), sn = sockName(l.p('tosock'));
+            if (idn === 'ShaderNodeNormalMap') viaNormal = true;
+            if (idn === 'ShaderNodeBsdfPrincipled') {
+              if (/^base color$|^color$/i.test(sn)) role = 'map';
+              else if (/^normal$/i.test(sn)) role = viaNormal ? 'normalMap' : 'bumpMap';
+              else if (/^roughness$/i.test(sn)) role = 'roughnessMap';
+              else if (/^metallic$/i.test(sn)) role = 'metalnessMap';
+              else if (/^alpha$/i.test(sn)) role = 'alphaMap';
+              else if (/emission/i.test(sn)) role = 'emissiveMap';
+              else role = 'other:' + sn;
+            } else if (idn === 'ShaderNodeOutputMaterial') role = /displacement/i.test(sn) ? 'displacement' : 'map';
+            else nx.push(to);
+          }
+          frontier = nx;
+        }
+        out.tex.push({ role: role || (viaNormal ? 'normalMap' : ''), img, node: n.str('name') });
+      }
+    }
+    return out;
+  }
+
+  // ---- objects ----
+  const objectsRestrict = new Map();
+  const objects = ofCode('OB').map(ob => {
+    objectsRestrict.set(ob.o, ob.int('restrictflag') || 0);
+    let mat = ob.floats('object_to_world') || ob.floats('obmat');
+    return {
+      name: ob.name, type: ob.int('type'), data: ob.p('data'), parent: ob.p('parent'), self: ob.o,
+      matrix: mat, loc: ob.floats('loc'), rot: ob.floats('rot'), quat: ob.floats('quat'), size: ob.floats('scale') || ob.floats('size'),
+      rotmode: ob.int('rotmode'), parentinv: ob.floats('parentinv'), hidden: !!((ob.int('visibility_flag') || 0) & 1),
+      matbits: ob.p('matbits') ? bytes(ob.p('matbits')) : null, obmats: rawPtrs(ob.p('mat'), ob.int('totcol') || 0),
+      modifiers: list(ob.sub('modifiers')).map(md => { const base = md.sub('modifier'); return { type: base ? base.int('type') : -1, name: base ? base.str('name') : '', v: md }; })
+    };
+  });
+  // ---- render visibility from the scene's collections & view layer ----
+  function visibleObjects() {
+    const sc = ofCode('SC')[0];
+    if (!sc || !sc.p('master_collection')) return null;
+    const lcFlags = new Map();
+    const vl = list(sc.sub('view_layers'), 'ViewLayer')[0];
+    const walkLC = lc => { lcFlags.set(lc.p('collection'), lc.int('flag')); for (const ch of list(lc.sub('layer_collections'), 'LayerCollection')) walkLC(ch); };
+    if (vl) for (const lc of list(vl.sub('layer_collections'), 'LayerCollection')) walkLC(lc);
+    const vis = new Set(), seen = new Set();
+    const walk = (cp, isRoot) => {
+      if (!cp || seen.has(cp)) return; seen.add(cp);
+      const c = view(cp); if (!c) return;
+      if (!isRoot) { if ((c.int('flag') & 8) || ((lcFlags.get(cp) || 0) & 16)) return; }   // hidden from render / excluded
+      for (const co of list(c.sub('gobject'), 'CollectionObject')) { const b = block(co.p('ob')); if (b) vis.add(b.data); }
+      for (const ch of list(c.sub('children'), 'CollectionChild')) walk(ch.p('collection'), false);
+    };
+    walk(sc.p('master_collection'), true);
+    return vis;
+  }
+  const visSet = visibleObjects();
+  for (const o of objects) o.renders = (!visSet || visSet.has(o.self)) && !(((objectsRestrict.get(o.self)) || 0) & 4);
+  return { version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
+}

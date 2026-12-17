@@ -50,7 +50,7 @@ h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
   </div>
   <div id="empty">
     <h2>Drop in a model</h2>
-    <p>Open an FBX or GLB — or a ZIP with the model and its textures inside. Loose texture images picked alongside attach automatically too.</p>
+    <p>Open an FBX, GLB or Blender .blend — or a ZIP with the model and its textures inside. Loose texture images picked alongside attach automatically too.</p>
     <div class="row"><button class="btn pri" id="eOpen">Open files</button><button class="btn" id="eDemo">Try the demo dancer</button></div>
   </div>
   <div id="busy">Loading…</div>
@@ -146,6 +146,7 @@ input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-rad
         <div><div class="lbl">Sky colour</div><input type="color" data-k="bgTop"></div>
         <div><div class="lbl">Ground colour</div><input type="color" data-k="bgBot"></div>
       </div>
+      <div><div class="lbl">Texture size (Blender files)</div><select data-k="texMax"><option value="1024">1K — lightest</option><option value="2048">2K — phone friendly</option><option value="4096">4K — full detail</option></select><p class="note" style="margin-top:4px">Applies next time a .blend is opened. 4K textures can run phones out of graphics memory.</p></div>
       <div><div class="lbl"><span>Exposure</span><span id="vExposure"></span></div><input type="range" data-k="exposure" min="0.3" max="2.5" step="0.05"></div>
       <div><div class="lbl"><span>Key light angle</span><span id="vLightAz"></span></div><input type="range" data-k="lightAz" min="-3.14" max="3.14" step="0.02"></div>
       <div><div class="lbl"><span>Reflections</span><span id="vEnv"></span></div><input type="range" data-k="env" min="0" max="2" step="0.05"></div>
@@ -209,11 +210,11 @@ body.rec #cineHit,body.rec #cineHint{display:none}
   <div class="row"><button class="btn pri" id="resWall" hidden>Set as live wallpaper</button><button class="btn pri" id="resSave">Save video</button><button class="btn" id="resClose">Close</button></div>
   <p class="note" id="resMsg"></p>
 </div></div>
-<input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
+<input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
 
 <script type="importmap">
-{"imports":{"three":"./three/three.module.js","three/addons/":"./three/jsm/"}}
+{"imports":{"three":"./three/three.module.js","three/addons/":"./three/jsm/","fzstd":"./lib/fzstd.mjs"}}
 </script>
 <script type="module">
 import * as THREE from 'three';
@@ -223,6 +224,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {loadBlend} from './lib/blend-three.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -237,7 +239,7 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
@@ -337,6 +339,13 @@ function cleanTextures(){
 function busy(on){$('busy').style.display=on?'block':'none'}
 
 async function parseModel(buf,name){
+  if(/\.blend$/i.test(name)){
+    $('busy').textContent='Reading Blender file…';await new Promise(r=>setTimeout(r,30));
+    const o=await loadBlend(buf,{resolve:n=>files.get(n.toLowerCase())||null,missing:n=>failed.add(n),maxTex:+S.texMax||2048});
+    $('busy').textContent='Loading…';
+    o.userData.texturesReady.then(()=>{cleanTextures();if(model===o)toast(failed.size?'Some textures are missing — see the Model tab':'Textures loaded')});
+    return {obj:o,anims:[]};
+  }
   if(/\.fbx$/i.test(name)){const o=fbxL.parse(buf,'');return {obj:o,anims:o.animations||[]}}
   const g=await new Promise((res,rej)=>gltfL.parse(buf,'',res,rej));
   return {obj:g.scene,anims:g.animations||[]};
@@ -433,7 +442,7 @@ async function addAnims(list,quiet,noRecord){
   rebuildClips();renderStats(lastStats);if(n){playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`)}else if(!quiet)toast('No animations found in those files');
 }
 
-const KEEP=/\.(fbx|glb|gltf|bin|png|jpe?g|tga|bmp|webp|gif)$/i;
+const KEEP=/\.(fbx|glb|gltf|blend|bin|png|jpe?g|tga|bmp|webp|gif)$/i;
 async function expandZips(list){
   const out=[];
   for(const f of list){
@@ -452,16 +461,16 @@ async function openFiles(list,libId){
   const orig=list.slice();
   list=await expandZips(list);
   let modelFile=null;let tex=0;const extra=[];
-  const models=list.filter(f=>/\.(fbx|glb|gltf)$/i.test(f.name)).sort((a,b)=>b.size-a.size);
+  const models=list.filter(f=>/\.(fbx|glb|gltf|blend)$/i.test(f.name)).sort((a,b)=>b.size-a.size);
   modelFile=models[0]||null;
   for(const f of list){
-    if(/\.(fbx|glb|gltf)$/i.test(f.name)){if(f!==modelFile)extra.push(f)}
+    if(/\.(fbx|glb|gltf|blend)$/i.test(f.name)){if(f!==modelFile)extra.push(f)}
     else{files.set(f.name.toLowerCase(),URL.createObjectURL(f));tex++}
   }
   if(modelFile){
     const ok=await loadModel(await modelFile.arrayBuffer(),modelFile.name);
     if(ok&&extra.length)await addAnims(extra,true);
-    if(ok)libRecord(orig,modelFile,libId);
+    if(ok){const so=orig.reduce((x,f)=>x+f.size,0),se=list.reduce((x,f)=>x+f.size,0);libRecord(orig,modelFile,libId,se<so?list:orig)}
   }
   else if(tex&&lastModel){toast(`Attaching ${tex} texture${tex>1?'s':''}…`);if(curLib)libAppend('files',orig);await loadModel(lastModel.buf,lastModel.name)}
   else if(tex)toast('Textures added — now open the model');
@@ -477,14 +486,14 @@ const libPut=it=>libDo('readwrite',st=>st.put(it));
 const libDel=id=>libDo('readwrite',st=>st.delete(id));
 const packFiles=l=>l.map(f=>({name:f.name,blob:f.blob||f}));
 const sizeOf=it=>[...it.files,...it.anims].reduce((a,f)=>a+(f.blob.size||0),0);
-async function libRecord(orig,modelFile,libId){
+async function libRecord(orig,modelFile,libId,store){
   try{
     const all=await libAll();
     const zip=orig.find(f=>/\.zip$/i.test(f.name));
     const name=(zip||modelFile).name;
     const key=name+'|'+orig.reduce((a,f)=>a+f.size,0);
     let it=(libId&&all.find(x=>x.id===libId))||all.find(x=>x.key===key);
-    if(!it)it={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key,name,files:packFiles(orig),anims:[],added:Date.now()};
+    if(!it)it={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key,name,files:packFiles(store||orig),anims:[],added:Date.now()};
     it.ts=Date.now();curLib=it.id;
     await libPut(it);await libTrim();renderLib();
     setTimeout(()=>libThumb(it.id),900);
@@ -520,7 +529,7 @@ async function renderLib(){
     [...el.children].forEach((card,i)=>{
       const it=libItems[i];card.dataset.id=it.id;card.classList.toggle('cur',it.id===curLib);
       const th=card.querySelector('.th');if(it.thumb&&it.thumb.startsWith('data:image/'))th.style.backgroundImage=`url("${it.thumb}")`;else th.textContent='3D';
-      card.querySelector('b').textContent=it.name.replace(/\.(zip|fbx|glb|gltf)$/i,'');
+      card.querySelector('b').textContent=it.name.replace(/\.(zip|fbx|glb|gltf|blend)$/i,'');
       const extra=it.anims.length?` · +${it.anims.length} anim`:'';
       card.querySelector('small').textContent=`${fmtSize(sizeOf(it))}${extra} · ${fmtWhen(it.ts)}`;
       card.querySelector('.lx').setAttribute('aria-label','Remove '+it.name+' from recent');
@@ -546,10 +555,11 @@ function libClick(e){
   libOpenItem(id);
 }
 async function sniffName(name,blob){
-  if(/\.(zip|fbx|glb|gltf|png|jpe?g|tga|bmp|webp|gif|bin)$/i.test(name))return name;
+  if(/\.(zip|fbx|glb|gltf|blend|png|jpe?g|tga|bmp|webp|gif|bin)$/i.test(name))return name;
   const h=new Uint8Array(await blob.slice(0,20).arrayBuffer());const t=String.fromCharCode(...h);
   const base=name.replace(/\.[^.]*$/,'')||'model';
   if(t.startsWith('PK'))return base+'.zip';
+  if(t.startsWith('BLENDER')||(h[0]===0x28&&h[1]===0xb5&&h[2]===0x2f&&h[3]===0xfd))return base+'.blend';
   if(t.startsWith('Kaydara FBX')||t.includes('FBX'))return base+'.fbx';
   if(t.startsWith('glTF'))return base+'.glb';
   if(t.trimStart().startsWith('{'))return base+'.gltf';

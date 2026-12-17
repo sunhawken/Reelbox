@@ -28,6 +28,7 @@
                 <data android:mimeType="model/gltf-binary" />
                 <data android:mimeType="model/gltf+json" />
                 <data android:mimeType="application/vnd.autodesk.fbx" />
+                <data android:mimeType="application/x-blender" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -40,6 +41,7 @@
                 <data android:mimeType="model/gltf-binary" />
                 <data android:mimeType="model/gltf+json" />
                 <data android:mimeType="application/vnd.autodesk.fbx" />
+                <data android:mimeType="application/x-blender" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -52,6 +54,7 @@
                 <data android:mimeType="model/gltf-binary" />
                 <data android:mimeType="model/gltf+json" />
                 <data android:mimeType="application/vnd.autodesk.fbx" />
+                <data android:mimeType="application/x-blender" />
             </intent-filter>
         </activity>
         <service
