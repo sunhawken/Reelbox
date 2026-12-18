@@ -96,7 +96,7 @@ export class BodySolver {
     const s0 = this.root.userData.s0 || (this.root.userData.s0 = this.root.scale.x);
     this.root.scale.setScalar(1); this.root.updateMatrixWorld(true);
     const unit = this.obj.matrixWorld.getMaxScaleOnAxis();
-    this.root.scale.setScalar(Math.max(0.05, eyeY * size / (this.eyeRestY * unit)));
+    this.root.scale.setScalar(Math.max(0.000001, eyeY * size / (this.eyeRestY * unit)));
     this.root.updateMatrixWorld(true);
     return s0;
   }
@@ -202,7 +202,7 @@ export class BodySolver {
         } else if (h.curl && h.dir) {
           const c = f === 'index' ? h.curl.trigger : f === 'thumb' ? Math.max(h.curl.grip, h.curl.trigger) * 0.6 : h.curl.grip;
           const palm = h.palm || new V(0, -1, 0), axis = new V().crossVectors(h.dir, palm).normalize();
-          dirs = items.map((it, i) => { const ang = c * (f === 'thumb' ? 0.5 : 1.35) * (i + 1) / items.length * 1.2; return h.dir.clone().applyAxisAngle(axis, sd === 'L' ? ang : -ang); });
+          dirs = items.map((it, i) => { const ang = c * (f === 'thumb' ? 0.5 : 1.35) * (i + 1) / items.length * 1.2; return h.dir.clone().applyAxisAngle(axis, ang); });
           if (f === 'thumb') dirs = null;
         }
         if (!dirs) continue;
@@ -228,21 +228,23 @@ export class VRSession {
   static async supported() { try { return !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-vr')); } catch (e) { return false; } }
   async start(opts, hooks) {
     this.opts = opts; this.hooks = hooks;
-    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
+    const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures:['local-floor'], optionalFeatures: [ 'hand-tracking'] });
     this.session = session;
+    session.addEventListener('end', () => this.cleanup(),{once:true});
+    this.renderer.xr.setFramebufferScaleFactor(0.9);
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
     await this.renderer.xr.setSession(session);
     this.base = this.renderer.xr.getReferenceSpace();
     this.move.identity(); this.eyeY = null; this.calT = 0;
     this.near0 = this.camera.near; this.camera.near = opts.hideHead ? 0.11 : 0.02;
-    session.addEventListener('end', () => this.cleanup());
+
     return session;
   }
   setMirror(on, dist) {
     if (this.mirror) { this.scene.remove(this.mirror); this.mirror.dispose(); this.mirror = null; }
     if (!on) return;
-    const m = new Reflector(new THREE.PlaneGeometry(1.4, 2.3), { textureWidth: 1024, textureHeight: 1680, color: 0xc8ccd4, clipBias: 0.003 });
+    const m = new Reflector(new THREE.PlaneGeometry(1.4, 2.3), { textureWidth: 640, textureHeight: 1056, color: 0xc8ccd4, clipBias: 0.003 });
     m.position.set(0, 1.15, -dist); this.scene.add(m); this.mirror = m;
   }
   placeMirror(headPos, yaw, dist) { if (!this.mirror) return; this.mirror.position.set(headPos.x - Math.sin(yaw) * dist, 1.15, headPos.z - Math.cos(yaw) * dist); this.mirror.rotation.set(0, yaw, 0); }
@@ -276,7 +278,7 @@ export class VRSession {
     return inp;
   }
   frame(frame, dt, solver) {
-    const inp = this.read(frame); if (!inp) return;
+    const inp = this.input = this.read(frame); if (!inp) return;
     const o = this.opts;
     // calibrate the model to the player's standing eye height during the first second
     if (this.eyeY == null) { this.calT += dt; if (this.calT > 0.6) { this.eyeY = clamp(inp.head.pos.y, 1.0, 2.1); solver.fit(this.eyeY, o.size); const hf = new V(0, 0, -1).applyQuaternion(inp.head.quat); this.placeMirror(inp.head.pos, yawOf(new V(-hf.x, 0, -hf.z)), o.mirrorDist); } else return; }
@@ -287,15 +289,15 @@ export class VRSession {
       const d = hf.multiplyScalar(-L.y).addScaledVector(hr, L.x).multiplyScalar(1.6 * dt);
       this.move.premultiply(new M().makeTranslation(d.x, 0, d.z)); this.applyMove();
     }
-    this.snapCool -= dt;
-    if (o.move && R && Math.abs(R.x) > 0.7 && this.snapCool <= 0) {
+    if(!R||Math.abs(R.x)<0.35)this.latched=false; this.snapCool -= dt;
+    if (o.move && R && Math.abs(R.x) > 0.7 && !this.latched && this.snapCool <= 0) {
       const a = -Math.sign(R.x) * Math.PI / 6, h = inp.head.pos;
       this.move.premultiply(new M().makeTranslation(-h.x, 0, -h.z)).premultiply(new M().makeRotationY(a)).premultiply(new M().makeTranslation(h.x, 0, h.z));
-      this.applyMove(); this.snapCool = 0.35;
+      this.applyMove(); this.latched=true; this.snapCool = 0.35;
     }
     const pressed = k => (L && L[k]) || (R && R[k]);
     if (pressed('a') && !this.aDown && this.mirror) { const hf = new V(0, 0, -1).applyQuaternion(inp.head.quat); this.placeMirror(inp.head.pos, yawOf(new V(-hf.x, 0, -hf.z)), o.mirrorDist); }
-    if (pressed('b') && !this.bDown) { this.eyeY = null; this.calT = 0.4; solver.feet = null; solver.yaw = null; solver.hipsXZ = null; }
+    if (!o.view && pressed('b') && !this.bDown) { this.eyeY = null; this.calT = 0.4; solver.step=null; solver.feet = null; solver.yaw = null; solver.hipsXZ = null; }
     this.aDown = pressed('a'); this.bDown = pressed('b');
     solver.drive(inp, dt);
   }
