@@ -30,7 +30,10 @@ function openPaths(list) {
   if (!files.length || !win) return;
   win.webContents.send('open-files', files.map(p => ({ name: path.basename(p), data: fs.readFileSync(p) })));
 }
-app.on('second-instance', (e, argv) => { showMain(); openPaths(argv.slice(1)); });
+app.on('second-instance', (e, argv) => {   // e.g. the Start-menu icon while only the background wallpaper is running
+  if (!win) { createMain(); win.webContents.once('did-finish-load', () => setTimeout(() => openPaths(argv.slice(1)), 600)); }
+  else { showMain(); openPaths(argv.slice(1)); }
+});
 function showMain() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 
 // ---------- phone link ----------
@@ -189,14 +192,16 @@ ipcMain.handle('wallpaper-set', async (e, name, buf, kind) => {
     const dir = path.join(app.getPath('userData'), 'wallpapers'); fs.mkdirSync(dir, { recursive: true });
     const safe = String(name || 'wallpaper').replace(/[^\w.\- ]+/g, '_').slice(-80);
     const file = path.join(dir, Date.now() + '_' + safe); fs.writeFileSync(file, Buffer.from(buf));
-    for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (p !== file && !/\.html$/.test(f) && (Date.now() - fs.statSync(p).mtimeMs) > 864e5 * 3 && p !== cfg.live) try { fs.unlinkSync(p); } catch (x) { } }
-    if (kind === 'image' || /\.(png|jpe?g|bmp)$/i.test(file)) { stopLive(false); return setStill(file); }
+    for (const f of fs.readdirSync(dir)) { const p = path.join(dir, f); if (p !== file && !/\.html$/.test(f) && (Date.now() - fs.statSync(p).mtimeMs) > 864e5 * 3 && p !== cfg.live && p !== cfg.still) try { fs.unlinkSync(p); } catch (x) { } }
+    if (kind === 'image' || /\.(png|jpe?g|bmp)$/i.test(file)) { stopLive(false); const r = setStill(file); if (r === 'ok') { cfg.still = file; saveCfg(); } return r; }
     return startLive(file);
   } catch (err) { return String(err.message || err); }
 });
 ipcMain.handle('wallpaper-stop', () => { stopLive(); return 'ok'; });
-ipcMain.handle('wallpaper-status', () => ({ live: !!wp.win, file: wp.file ? path.basename(wp.file) : '', startup: app.getLoginItemSettings().openAtLogin }));
-ipcMain.handle('wallpaper-startup', (e, on) => { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--background'] }); return app.getLoginItemSettings().openAtLogin; });
+// the portable exe unpacks itself to a temp folder on every run: register the .exe the user actually has
+const LOGIN = { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--background'] };
+ipcMain.handle('wallpaper-status', () => ({ live: !!wp.win, file: wp.file ? path.basename(wp.file) : '', startup: app.getLoginItemSettings(LOGIN).openAtLogin }));
+ipcMain.handle('wallpaper-startup', (e, on) => { app.setLoginItemSettings({ ...LOGIN, openAtLogin: !!on }); return app.getLoginItemSettings(LOGIN).openAtLogin; });
 
 // ---------- tray: keeps the live wallpaper running when the window is closed ----------
 function updateTray() {
@@ -259,8 +264,14 @@ app.whenReady().then(() => {
   startLink();
   if (process.env.REELBOX_SMOKE) console.log('LINKCODE', link.code);
   const bg = process.argv.includes('--background');
-  if (cfg.live && fs.existsSync(cfg.live) && process.platform === 'win32') startLive(cfg.live);
-  if (!bg || !wp.win) createMain();
+  const resume = cfg.live && fs.existsSync(cfg.live) && process.platform === 'win32' ? cfg.live : null;
+  if (resume) {   // at login Explorer's desktop may not be up yet: keep trying for ~1 minute
+    let tries = 0;
+    const go = () => { if (startLive(resume) === 'ok') return; if (++tries < 20) setTimeout(go, 3000); else if (!win) createMain(); };
+    go();
+  }
+  if (!bg) createMain();
+  else if (!resume) app.quit();   // started with Windows but there is no live wallpaper to play
 });
 app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => { if (!wp.win) app.quit(); });

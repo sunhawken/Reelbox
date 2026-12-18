@@ -1118,7 +1118,7 @@ const linkSaved=()=>{try{return JSON.parse(localStorage.getItem(LK)||'null')}cat
 const deviceKeys=['texMax','live','vr','link','_ts'];
 let linkSetT=null,linkLastOpenKey=null;
 const link=new Link({
-  peer:(on,name)=>{linkUI();if(on){linkMsg(`Connected${name?' to '+name:''}.`);if(!link.isPC)link.send({t:'state?',ts:S._ts||0})}else linkMsg('Disconnected.')},
+  peer:(on,name)=>{linkUI();if(on){linkMsg(`Connected${name?' to '+name:''}.`);if(!link.isPC){link.send({t:'state?',ts:S._ts||0});linkAnnounceOpen()}}else{linkMsg('Disconnected.');if(!link.isPC&&!linkManualDrop){clearTimeout(linkRetryT);linkRetryT=setTimeout(linkAuto,2000)}}},
   status:()=>linkUI(),
   msg:m=>linkRx(()=>linkOnMsg(m)),
   fileStart:meta=>linkMsg(`Receiving ${meta.name||'file'}…`),
@@ -1147,12 +1147,16 @@ async function linkSendItem(it,why){
   try{await link.sendFile({kind:'model',name:it.name,key:it.key,why},await libZip(it),p=>linkMsg(`Sending ${it.name}… ${Math.round(p*100)}%`));linkMsg(`Sent ${it.name}.`)}
   catch(e){linkMsg('Couldn’t send: '+(e.message||e))}
 }
+function linkAnnounceOpen(){const it=model&&libItems.find(x=>x.id===curLib);if(it&&S.link.follow)link.send({t:'open',key:it.key,name:it.name,at:it.ts||1})}
 function linkModelOpened(it){if(!link.connected||!S.link.follow||window.__linkRx)return;if(it.key===linkLastOpenKey)return;linkLastOpenKey=it.key;link.send({t:'open',key:it.key,name:it.name})}
 async function linkOnMsg(m){
-  if(m.t==='settings'&&S.link.sync){applyRemoteSettings(m.S);return}
-  if(m.t==='state?'){if((S._ts||0)>=(m.ts||0)){link.send({t:'settings',S:syncedSettings(),ts:S._ts});const it=libItems.find(x=>x.id===curLib);if(it&&S.link.follow)link.send({t:'open',key:it.key,name:it.name})}else link.send({t:'push'});return}
-  if(m.t==='push'){link.send({t:'settings',S:syncedSettings(),ts:S._ts});const it=libItems.find(x=>x.id===curLib);if(it&&S.link.follow)link.send({t:'open',key:it.key,name:it.name});return}
-  if(m.t==='open'){if(!S.link.follow)return;await renderLib();const it=libItems.find(x=>x.key===m.key);linkLastOpenKey=m.key;
+  if(m.t==='settings'&&S.link.sync){applyRemoteSettings(m.S);if(m.ts){S._ts=m.ts;persist()}return}   // take the sender's time so both sides agree
+  // on connect: newer settings win; separately, each side announces its open model and the more recently opened one wins
+  if(m.t==='state?'){if((S._ts||0)>=(m.ts||0))link.send({t:'settings',S:syncedSettings(),ts:S._ts});else link.send({t:'push'});linkAnnounceOpen();return}
+  if(m.t==='push'){link.send({t:'settings',S:syncedSettings(),ts:S._ts});return}
+  if(m.t==='open'){if(!S.link.follow)return;await renderLib();const it=libItems.find(x=>x.key===m.key);
+    if(m.at){const mine=libItems.find(x=>x.id===curLib);if(mine&&mine.key!==m.key&&model&&(mine.ts||0)>m.at)return}   // ours is newer: they follow us
+    linkLastOpenKey=m.key;
     if(it){if(it.id!==curLib){linkMsg(`Opening ${it.name} (from the other side)…`);window.__linkRx=true;try{await libOpenItem(it.id)}finally{window.__linkRx=false}}}
     else{linkMsg(`Getting ${m.name} from the other side…`);link.send({t:'need',key:m.key})}return}
   if(m.t==='need'){await renderLib();const it=libItems.find(x=>x.key===m.key);if(it)linkSendItem(it,'need');else link.send({t:'nope',key:m.key});return}
@@ -1171,6 +1175,7 @@ async function linkOnFile(meta,blob){
       const it={id:old?old.id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key:mj.key,name:mj.name,added:Date.now(),ts:Date.now(),thumb:mj.thumb,clip:mj.clip,files:pack('files',mj.files),anims:pack('anims',mj.anims)};
       await libPut(it);await renderLib();linkMsg(`Got ${it.name}. Opening…`);linkLastOpenKey=it.key;
       window.__linkRx=true;try{await libOpenItem(it.id)}finally{window.__linkRx=false}
+      linkMsg(`Got ${it.name} from your ${link.isPC?'phone':'PC'}.`);
     }catch(e){linkMsg('Couldn’t open the received model: '+(e.message||e))}
     return;
   }
@@ -1178,7 +1183,7 @@ async function linkOnFile(meta,blob){
     resNative=false;resBlob=blob;resName=meta.name||'wallpaper loop.mp4';
     const v=$('resVid');if(v.src&&v.src.startsWith('blob:'))URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(blob);
     $('resInfo').textContent=`Loop from your ${link.isPC?'phone':'PC'} · ${(blob.size/1048576).toFixed(1)} MB`;
-    $('resMsg').textContent=link.isPC?'Tap “Set as desktop wallpaper” to play it behind your icons.':'Tap “Set as live wallpaper”, or save it.';
+    $('resMsg').textContent=link.isPC?'Click “Set as desktop wallpaper” to play it behind your icons.':'Tap “Set as live wallpaper”, or save it.';
     $('result').classList.add('on');linkUI();linkMsg('Loop received.');
   }
 }
@@ -1207,8 +1212,9 @@ function linkUI(){
   }
 }
 async function linkConnect(ip,port,code){
-  const sv=linkSaved();linkMsg(`Connecting to ${ip}…`);
-  try{const w=await link.connect(ip,port,code,sv&&sv.ip===ip?sv.token:undefined);localStorage.setItem(LK,JSON.stringify({ip,port:port||47800,token:w.token,name:w.name}));$('linkPin').value='';$('linkFound').innerHTML=''}
+  const sv=linkSaved();linkMsg(`Connecting to ${ip}…`);linkManualDrop=false;clearTimeout(linkRetryT);
+  // always offer the saved token: the PC checks code OR token, and its address changes between Wi-Fi and tethering
+  try{const w=await link.connect(ip,port,code,sv?sv.token:undefined);localStorage.setItem(LK,JSON.stringify({ip,port:port||47800,token:w.token,name:w.name}));$('linkPin').value='';$('linkFound').innerHTML=''}
   catch(e){linkMsg(e.message||String(e))}
   linkUI();
 }
@@ -1219,11 +1225,11 @@ $('linkFind').addEventListener('click',()=>{
     const el=$('linkFound');el.innerHTML='';
     if(!Array.isArray(r)||!r.length){linkMsg('No PC found. Check that Reelbox is open on the PC and both are on the same network (Wi-Fi, USB or Bluetooth tethering). You can also type its address.');return}
     linkMsg(`Found ${r.length} PC${r.length>1?'s':''}. Tap one, then enter its code if asked.`);
-    for(const pc of r){const b=document.createElement('button');b.className='btn';b.textContent=`💻 ${pc.name||'PC'}  ·  ${pc.ip}`;b.addEventListener('click',()=>{$('linkIP').value=pc.ip;const sv=linkSaved();if(sv&&sv.ip===pc.ip&&sv.token)linkConnect(pc.ip,pc.port);else{$('linkPin').focus();linkMsg('Enter the 6-digit code shown on the PC, then Connect.')}});el.append(b)}
+    for(const pc of r){const b=document.createElement('button');b.className='btn';b.textContent=`💻 ${pc.name||'PC'}  ·  ${pc.ip}`;b.addEventListener('click',()=>{$('linkIP').value=pc.ip;const sv=linkSaved();if(sv&&sv.token&&(sv.ip===pc.ip||sv.name===pc.name))linkConnect(pc.ip,pc.port);else{$('linkPin').focus();linkMsg('Enter the 6-digit code shown on the PC, then Connect.')}});el.append(b)}
   },60);
 });
 $('linkGo').addEventListener('click',()=>{const ip=$('linkIP').value.trim().replace(/^ws:\/\//,'').replace(/:\d+$/,'');if(!ip){linkMsg('Enter the PC address');return}linkConnect(ip,47800,$('linkPin').value.replace(/\D/g,''))});
-$('linkDrop').addEventListener('click',()=>{link.close();linkUI()});
+$('linkDrop').addEventListener('click',()=>{linkManualDrop=true;clearTimeout(linkRetryT);link.close();linkUI()});
 $('linkNewCode').addEventListener('click',async()=>{if(link.desk){link.status=await link.desk.linkNewCode();linkUI();linkMsg('New code made. Paired phones need to pair again.')}});
 $('linkSync').addEventListener('change',e=>{S.link.sync=e.target.checked;persist()});
 $('linkFollow').addEventListener('change',e=>{S.link.follow=e.target.checked;persist()});
@@ -1237,9 +1243,25 @@ $('resLink').addEventListener('click',async()=>{
     $('resMsg').textContent=link.isPC?'Sent to your phone.':'Sent to your PC — set it as the desktop wallpaper there.'}
   catch(e){$('resMsg').textContent='Couldn’t send: '+(e.message||e)}
 });
-// keep the phone connected: reconnect to the last PC when the app comes back
-function linkAuto(){if(link.isPC||link.connected)return;const sv=linkSaved();if(sv&&sv.token)link.connect(sv.ip,sv.port,undefined,sv.token).then(()=>linkUI()).catch(()=>linkUI())}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)linkAuto()});
+// keep the phone connected: reconnect to the last PC when the app comes back, and keep retrying while it's open
+// (PC restarted, Wi-Fi blip…). If the saved address no longer answers (USB tethering vs Wi-Fi give the PC different
+// addresses), look for the same PC on the network now and then. A refused token (PC made a new code) stops it.
+let linkRetryT=null,linkTries=0,linkManualDrop=false,linkBusy=false;
+function linkAuto(){
+  clearTimeout(linkRetryT);if(link.isPC||link.connected||linkBusy||linkManualDrop)return;
+  const sv=linkSaved();if(!sv||!sv.token)return;
+  linkBusy=true;
+  link.connect(sv.ip,sv.port,undefined,sv.token).then(()=>{linkTries=0;linkUI()}).catch(e=>{
+    linkUI();if(e&&e.denied){linkMsg('The PC no longer knows this phone (it made a new code). Find my PC and enter the code again.');return}
+    if(++linkTries%3===0&&AND&&AND.discover){   // every ~3rd try: is the same PC somewhere else now?
+      let r=[];try{r=JSON.parse(AND.discover())}catch(x){}
+      const pc=Array.isArray(r)&&r.find(p=>p.name===sv.name);
+      if(pc&&pc.ip!==sv.ip)localStorage.setItem(LK,JSON.stringify({...sv,ip:pc.ip,port:pc.port||sv.port}));
+    }
+    if(!document.hidden)linkRetryT=setTimeout(linkAuto,linkTries<6?3000:10000);
+  }).finally(()=>{linkBusy=false});
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){linkTries=0;linkAuto()}});
 setTimeout(linkAuto,1500);
 linkUI();
 // ---------- Windows wallpaper controls ----------
@@ -1411,7 +1433,8 @@ const posed=()=>!!(poser&&poser.active);
 if(window.claude&&window.claude.use)window.claude.use('sample').then(f=>{SAMPLE=f;claudeUI()}).catch(()=>{});
 function getPoser(){
   if(!model)return null;
-  if(!poser){poser=new Poser(model);if(poser.ok){const sp=poser.setPose.bind(poser);poser.setPose=(spec,sec)=>{const r=sp(spec,sec);if(link.connected&&S.link.follow&&!window.__linkRx)link.send({t:'pose',spec});return r}}}
+  if(!poser){poser=new Poser(model);if(poser.ok){const sp=poser.setPose.bind(poser);poser.setPose=(spec,sec)=>{const r=sp(spec,sec);if(link.connected&&S.link.follow&&!window.__linkRx)link.send({t:'pose',spec});return r};
+    const rs=poser.reset.bind(poser);poser.reset=()=>{rs();if(link.connected&&S.link.follow&&!window.__linkRx)link.send({t:'pose'})}}}
   return poser;
 }
 const getKey=()=>{try{return localStorage.getItem('reelbox_key')||''}catch(e){return ''}};

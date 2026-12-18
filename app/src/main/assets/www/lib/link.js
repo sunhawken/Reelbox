@@ -30,7 +30,7 @@ export class Link {
         if (!this.authed && typeof e.data === 'string') {
           const m = JSON.parse(e.data);
           if (m.t === 'welcome') { clearTimeout(to); this.authed = true; this.peer = true; this.pcName = m.name; res(m); this.h.peer && this.h.peer(true, m.name); return; }
-          if (m.t === 'denied') { clearTimeout(to); rej(new Error(m.why || 'Pairing refused')); return; }
+          if (m.t === 'denied') { clearTimeout(to); const err = new Error(m.why || 'Pairing refused'); err.denied = true; rej(err); return; }
         }
         this.recv(e.data);
       };
