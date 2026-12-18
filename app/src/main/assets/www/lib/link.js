@@ -23,10 +23,17 @@ export class Link {
     return new Promise((res, rej) => {
       let ws;
       try { ws = new WebSocket(`ws://${ip}:${port || 47800}`); } catch (e) { rej(e); return; }
-      ws.binaryType = 'arraybuffer'; this.ws = ws; this.authed = false;
+      ws.binaryType = 'arraybuffer'; this.ws = ws; this.authed = false; this.lastRx = Date.now();
+      // the PC sends {t:'hb'} every 8 s; nothing at all for 25 s means the network is gone (no close ever arrives)
+      clearInterval(this.hbT);
+      this.hbT = setInterval(() => {
+        if (this.ws !== ws) { clearInterval(this.hbT); return; }
+        if (this.authed && Date.now() - this.lastRx > 25000) { clearInterval(this.hbT); this.drop(ws); }
+      }, 5000);
       const to = setTimeout(() => { try { ws.close(); } catch (e) { } rej(new Error('No answer from ' + ip + '. Is Reelbox open on the PC, and on the same network?')); }, 6000);
       ws.onopen = () => ws.send(JSON.stringify({ t: 'hello', code, token, device: (navigator.userAgentData && navigator.userAgentData.platform) || 'Android phone' }));
       ws.onmessage = e => {
+        this.lastRx = Date.now();
         if (!this.authed && typeof e.data === 'string') {
           const m = JSON.parse(e.data);
           if (m.t === 'welcome') { clearTimeout(to); this.authed = true; this.peer = true; this.pcName = m.name; res(m); this.h.peer && this.h.peer(true, m.name); return; }
@@ -34,9 +41,16 @@ export class Link {
         }
         this.recv(e.data);
       };
-      ws.onclose = () => { clearTimeout(to); const was = this.authed; this.authed = false; this.peer = false; if (this.ws === ws) this.ws = null; if (was) this.h.peer && this.h.peer(false); };
+      ws.onclose = () => { clearTimeout(to); this.drop(ws); };
       ws.onerror = () => { };
     });
+  }
+  /** phone side: forget a socket (closed, or silently dead) and report the disconnect once */
+  drop(ws) {
+    if (this.ws !== ws) return;
+    const was = this.authed; this.authed = false; this.peer = false; this.ws = null; this.inbox.clear();
+    try { ws.close(); } catch (e) { }
+    if (was) this.h.peer && this.h.peer(false);
   }
   close(quiet) { if (this.ws) { const w = this.ws; this.ws = null; try { w.close(); } catch (e) { } } this.authed = false; if (!this.isPC) this.peer = false; if (!quiet) this.h.peer && this.h.peer(false); }
   raw(d) { if (this.isPC) this.desk.linkSend(d); else if (this.ws && this.ws.readyState === 1) this.ws.send(d); }
@@ -63,6 +77,7 @@ export class Link {
   recv(d) {
     if (typeof d === 'string') {
       let m; try { m = JSON.parse(d); } catch (e) { return; }
+      if (m.t === 'hb') return;
       if (m.t === 'peer' && this.isPC) { this.peer = !!m.on; this.h.peer && this.h.peer(this.peer, m.device); return; }
       this.h.msg && this.h.msg(m); return;
     }

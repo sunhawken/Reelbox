@@ -59,9 +59,19 @@ function startLink() {
     link.wss = new WebSocketServer({ port: LINK_PORT, maxPayload: 64 * 1024 * 1024 });
     link.wss.on('error', e => { link.error = String(e.message || e); link.wss = null; linkStatus(); });
   } catch (e) { link.error = String(e.message || e); return; }
+  // heartbeat: a phone that drops off the network (hotspot off, cable out) never sends a close, so ping it and
+  // drop it when it stops answering; the {t:'hb'} text lets the phone notice a vanished PC the same way
+  setInterval(() => {
+    for (const c of link.wss ? link.wss.clients : []) {
+      if (c.alive === false) { c.terminate(); continue; }
+      c.alive = false; try { c.ping(); if (c.authed) c.send('{"t":"hb"}'); } catch (e) { }
+    }
+  }, 8000);
   link.wss.on('connection', (ws, req) => {
-    ws.authed = false; ws.addr = req.socket.remoteAddress;
+    ws.authed = false; ws.addr = req.socket.remoteAddress; ws.alive = true;
+    ws.on('pong', () => { ws.alive = true; });
     ws.on('message', (data, isBinary) => {
+      ws.alive = true;
       if (!ws.authed) {
         if (isBinary) return ws.close();
         let m; try { m = JSON.parse(data.toString()); } catch (e) { return ws.close(); }
