@@ -37,13 +37,17 @@ h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
 #empty .row{justify-content:center}
 #toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#000c;border:1px solid var(--line);padding:10px 14px;border-radius:12px;font-size:14px;z-index:6;opacity:0;pointer-events:none;transition:opacity .25s;max-width:90%;text-align:center}
 #toast.on{opacity:1}
-#fxPanel{position:absolute;z-index:4;top:calc(max(10px,env(safe-area-inset-top)) + 54px);right:8px;width:min(440px,calc(100% - 16px));max-height:calc(100% - 74px);overflow-y:auto;background:#0c0e14e6;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:16px;padding:10px}
-.fxh{display:flex;align-items:center;gap:6px;margin-bottom:8px}.fxh b{font:600 17px Sora,Inter,sans-serif;flex:1}
+#fxPanel{flex:none;max-height:44dvh;overflow-y:auto;background:var(--panel);border-top:1px solid var(--line);padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+#fxPanel[hidden]{display:none}
+@media (min-width:900px){#fxPanel{width:380px;max-height:none;border-top:0;border-left:1px solid var(--line)}}
+.fxh{display:flex;align-items:center;gap:6px;margin-bottom:6px;position:sticky;top:-8px;background:var(--panel);z-index:1;padding-top:2px}.fxh b{font:600 17px Sora,Inter,sans-serif;flex:1}
 .fxb{min-height:36px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:13px;font-weight:600;touch-action:none;user-select:none}
 #fxMaster[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#1a0904}
 #fxCompare.on{background:#fff;color:#000}
 .fxlooks{display:flex;align-items:center;gap:8px;margin-bottom:8px;overflow-x:auto}.fxlooks>span{font-size:12px;color:var(--mute);flex:none}.fxlooks .chips{flex-wrap:nowrap}.fxlooks .chip{flex:none;min-height:34px;font-size:13px;white-space:nowrap}
-.fxgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.fxgrid{display:grid;grid-auto-flow:column;grid-auto-columns:74px;gap:6px;overflow-x:auto;padding-bottom:4px;scroll-snap-type:x proximity}
+.fxgrid .fxt{scroll-snap-align:start}
+@media (min-width:900px){.fxgrid{grid-auto-flow:row;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-columns:auto}}
 .fxt{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 6px;border-radius:12px;border:1px solid var(--line);background:var(--card);font-size:11.5px;font-weight:600;color:var(--ink)}
 .fxt svg{width:30px;height:30px}
 .fxt[aria-pressed=false]{filter:grayscale(1);opacity:.5}
@@ -72,7 +76,7 @@ body.cine #fxPanel{display:none}
     <div class="row"><button class="btn pri" id="eOpen">Open files</button><button class="btn" id="eDemo">Try the demo dancer</button></div>
   </div>
   <div id="fxPanel" hidden>
-    <div class="fxh"><b>Effects</b><button class="fxb" id="fxMaster" aria-pressed="true">FX ON</button><button class="fxb" id="fxCompare">Hold to compare</button><button class="fxb" id="fxClose" aria-label="Close effects">✕</button></div>
+    <div class="fxh"><b>Effects</b><button class="fxb" id="fxMaster" aria-pressed="true">FX ON</button><button class="fxb" id="fxCompare">Hold to compare</button><button class="fxb" id="fxClose" aria-label="Back to the main panel">Done</button></div>
     <div class="fxlooks"><span>Looks</span><div class="chips" id="fxLooks"></div></div>
     <div class="fxgrid" id="fxGrid"></div>
     <div class="fxdrawer" id="fxDrawer"></div>
@@ -82,7 +86,7 @@ body.cine #fxPanel{display:none}
 </div>
 
 <style>
-#sheet{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:50dvh;padding-bottom:env(safe-area-inset-bottom)}
+#sheet{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:44dvh;padding-bottom:env(safe-area-inset-bottom)}
 #sheet.min #panes{display:none}
 #tabs{display:flex;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);overflow-x:auto}
 #tabs button{flex:1;min-height:44px;border:0;background:none;border-radius:10px;color:var(--mute);font-weight:600;white-space:nowrap;padding:0 10px}
@@ -834,7 +838,8 @@ $('fxGrid').addEventListener('click',e=>{const b=e.target.closest('.fxt');if(!b)
 $('fxMaster').addEventListener('click',()=>{S.fx.on=!S.fx.on;fxSave()});
 const cmpOn=e=>{e.preventDefault();fx.bypass=true;$('fxCompare').classList.add('on')},cmpOff=()=>{fx.bypass=false;$('fxCompare').classList.remove('on')};
 $('fxCompare').addEventListener('pointerdown',cmpOn);['pointerup','pointerleave','pointercancel'].forEach(t=>$('fxCompare').addEventListener(t,cmpOff));
-const fxOpen=v=>{$('fxPanel').hidden=!v;if(v){fxTiles();fxDrawer()}};
+$('app').insertBefore($('fxPanel'),$('sheet'));
+const fxOpen=v=>{$('fxPanel').hidden=!v;$('sheet').style.display=v?'none':'';$('bFx').setAttribute('aria-expanded',v);if(v){fxTiles();fxDrawer()}};
 $('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').addEventListener('click',()=>fxOpen(false));$('lookFx').addEventListener('click',()=>fxOpen(true));
 $('fLut').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)loadLutFile(f)});
 fx.apply(S.fx);fxTiles();applyEnv();
