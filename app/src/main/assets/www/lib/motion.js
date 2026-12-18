@@ -40,7 +40,7 @@ function torso(rest, out, o) {
 }
 
 export const MOTIONS = {
-  walk: { name: 'Walk', period: 1.1, gen(rest, t) {
+  walk: { name: 'Walk', period: 1.1, lift: t => 0.014 * Math.abs(s(2 * t + 0.12)), gen(rest, t) {
     const o = {}; legs(rest, o, t, { hip: 24, hipBias: 2, knee0: 4, knee: 48, kneePhase: 0.33, ank: 10 });
     arms(rest, o, t, { arm: 20, elbow0: 8, elbow: 14 });
     torso(rest, o, { lean: 3, pyaw: 7 * s(t), proll: 4 * c(2 * t), cyaw: -6 * s(t), croll: -2 * c(2 * t), nod: 1.5 * s(2 * t) });
@@ -50,7 +50,7 @@ export const MOTIONS = {
     arms(rest, o, t, { arm: 38, elbow0: 75, elbow: 15, armLift: -6 });
     torso(rest, o, { lean: 12, pyaw: 9 * s(t), proll: 3 * c(2 * t), cyaw: -11 * s(t), nod: 3 * s(2 * t) });
     return o; } },
-  catwalk: { name: 'Catwalk', period: 1.2, gen(rest, t) {
+  catwalk: { name: 'Catwalk', period: 1.2, lift: t => 0.016 * Math.abs(s(2 * t + 0.12)), gen(rest, t) {
     const o = {}; legs(rest, o, t, { hip: 22, hipBias: 1, knee0: 3, knee: 40, kneePhase: 0.33, ank: 12, cross: 9 });
     arms(rest, o, t, { arm: 12, elbow0: 10, elbow: 8 });
     torso(rest, o, { lean: -2, pyaw: 12 * s(t), proll: 8 * c(2 * t), cyaw: -9 * s(t), croll: -4 * c(2 * t), tilt: 2 * s(t) });
@@ -60,7 +60,7 @@ export const MOTIONS = {
     arms(rest, o, t, { arm: 26, elbow0: 80, elbow: 10, armLift: -5 });
     torso(rest, o, { lean: 5, pyaw: 5 * s(t), cyaw: -7 * s(t), nod: 2 * s(2 * t) });
     return o; } },
-  idle: { name: 'Idle sway', period: 4, gen(rest, t) {
+  idle: { name: 'Idle sway', period: 4, lift: t => 0.004 * s(3 * t), gen(rest, t) {
     const o = {}; const w = s(t);
     for (const [side, sg] of [['L', 1], ['R', -1]]) {
       const bend = 4 + 6 * pos(-sg * w);

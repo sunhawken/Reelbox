@@ -4,12 +4,12 @@
 import * as THREE from 'three';
 
 export const JIGGLE_GROUPS = {
-  chest: { name: 'Chest', re: /breast|boob|bust|(^|[^a-z])(bob|tit)s?([^a-z]|$)|pec_?soft/i, stiff: 1, len: 1 },
-  glutes: { name: 'Glutes', re: /glute|butt|buttock|booty|(^|[^a-z])ass([^a-z]|_|$)|hip_?fat/i, stiff: 1.1, len: 1 },
-  belly: { name: 'Belly', re: /belly|tummy|stomach_?soft|paunch/i, stiff: 1.3, len: 1 },
-  hair: { name: 'Hair', re: /hair|pony|braid|(^|[^a-z])bangs?([^a-z]|$)/i, stiff: 0.6, len: 1 },
-  tail: { name: 'Tail', re: /tail/i, stiff: 0.7, len: 1 },
-  ears: { name: 'Ears', re: /(^|[^a-z])(c_)?ears?([^a-z]|_|\d|$)/i, stiff: 1.5, len: 1 },
+  chest: { name: 'Chest', re: /breast|boob|bust|(^|[^a-z])(bob|tit)s?([^a-z]|$)|pec_?soft/i, stiff: 0.85, len: 1, max: 0.6 },
+  glutes: { name: 'Glutes', re: /glute|butt|buttock|booty|(^|[^a-z])ass([^a-z]|_|$)|hip_?fat/i, stiff: 0.6, len: 1, boost: 1.6, max: 0.5 },
+  belly: { name: 'Belly', re: /belly|tummy|stomach_?soft|paunch/i, stiff: 1, len: 1, max: 0.35 },
+  hair: { name: 'Hair', re: /hair|pony|braid|(^|[^a-z])bangs?([^a-z]|$)/i, stiff: 0.6, len: 1, max: 1.1 },
+  tail: { name: 'Tail', re: /tail/i, stiff: 0.7, len: 1, max: 1.1 },
+  ears: { name: 'Ears', re: /(^|[^a-z])(c_)?ears?([^a-z]|_|\d|$)/i, stiff: 1.5, len: 1, max: 0.6 },
 };
 const SKIP = /(_ref|[._-]ik|[._-]fk|(^|[^a-z])(mch|cnt|ctrl|ctl|wgt|org)[._-]|master|_end$|end$|nub$|pole|target)/i;
 
@@ -84,8 +84,8 @@ export class Jiggle {
       const len = it.len * _s.y;
       _t.copy(it.axis).applyQuaternion(_q).multiplyScalar(len).add(_h);           // where the animation puts the tail
       if (!it.init) { it.p.copy(_t); it.pp.copy(_t); it.init = true; }
-      const k = Math.min(0.9, (0.02 + (1 - soft) * 0.32) * G.stiff * (1 + it.depth * 0.15));
-      const damp = 0.04 + (1 - bounce) * 0.36;
+      const k = Math.min(0.6, (0.006 + Math.pow(1 - soft, 2) * 0.11) * G.stiff * (1 + it.depth * 0.25));
+      const damp = 0.025 + (1 - bounce) * 0.22;
       for (let s = 0; s < n; s++) {
         _p.copy(it.p);
         it.p.addScaledVector(_d.subVectors(it.p, it.pp), 1 - damp);
@@ -98,8 +98,11 @@ export class Jiggle {
       // aim the bone at the simulated tail, limited to a sane angle
       const a = _d.subVectors(_t, _h).normalize(), c = new V().subVectors(it.p, _h).normalize();
       _q2.setFromUnitVectors(a, c);
-      const ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w))), maxA = 0.9;
-      if (ang > maxA) _q2.slerp(new Q(), 1 - maxA / ang);
+      let ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w)));
+      const amt = (cfg.amount != null ? cfg.amount : 1.2) * (G.boost || 1), maxA = G.max || 0.8;
+      if (ang > 1e-5 && amt !== 1) { const target = ang * amt; _q2.slerp(new Q(), 0); const axis = new V(_q2.x, _q2.y, _q2.z).normalize(); _q2.setFromAxisAngle(axis, target); ang = target; }
+      it.dev = ang;
+      if (ang > 1e-5) { const lim = maxA * Math.tanh(ang / maxA); if (lim < ang) { const ax = new V(_q2.x, _q2.y, _q2.z).normalize(); _q2.setFromAxisAngle(ax, lim); it.dev = lim; } }
       const pw = b.parent.getWorldQuaternion(new Q());
       _q.premultiply(_q2);
       b.quaternion.copy(pw.invert().multiply(_q));
