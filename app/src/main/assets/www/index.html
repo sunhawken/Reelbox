@@ -207,15 +207,6 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
         <div class="chips" id="motionChips"></div>
         <div class="row" style="margin-top:8px"><button class="btn" id="motionStop">Stop motion</button><button class="btn" id="motionImport">Import motion file</button></div>
       </div>
-      <div class="help" id="eyeBox">
-        <b>Eyes</b>
-        <p class="note" id="eyeStatus" style="margin:4px 0 8px">Natural blinking and glances.</p>
-        <div class="grid2"><label class="tog"><input type="checkbox" id="eyeOn">Eye life</label><label class="tog"><input type="checkbox" id="eyeBlink">Blinking</label>
-        <label class="tog"><input type="checkbox" id="eyeCam">Look at camera</label><button class="btn" id="eyeNow">Blink now</button></div>
-        <div style="margin-top:8px"><div class="lbl"><span>Blink rate</span><span id="vRate"></span></div><input type="range" id="eyeRate" min="0.2" max="3" step="0.05"></div>
-        <div><div class="lbl"><span>Blink depth (°)</span><span id="vDepth"></span></div><input type="range" id="eyeDepth" min="5" max="45" step="1"></div>
-        <div><div class="lbl"><span>Look around</span><span id="vLook"></span></div><input type="range" id="eyeLook" min="0" max="1" step="0.05"></div>
-      </div>
       <div class="help" id="physBox">
         <b>Jiggle physics</b>
         <p class="note" id="physStatus" style="margin:4px 0 8px">Soft parts react to animation, poses and bounces.</p>
@@ -369,7 +360,6 @@ import {applySkin,updateSkinLight} from './lib/skin.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
 import {MOTIONS} from './lib/motion.js';
-import {Eyes} from './lib/eyes.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -384,10 +374,10 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',eyes:{on:true,blink:true,rate:1,depth:26,look:.6,camera:false},soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
-S.eyes={...DEF.eyes,...(S.eyes||{})};
+delete S.eyes;
 S.soft={...DEF.soft,...(S.soft||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
@@ -552,7 +542,7 @@ async function parseModel(buf,name){
 }
 
 function disposeModel(){
-  poser=null;jiggle=null;motion=null;eyes=null;soft=null;handB=null;glassBuilt=false;
+  poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
   root.traverse(o=>{if(o.isMesh){o.geometry.dispose();mats(o).forEach(m=>m&&m.dispose())}});
@@ -1001,18 +991,6 @@ $('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').
 $('fLut').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)loadLutFile(f)});
 fx.apply(S.fx);fxTiles();applyEnv();
 
-// ---------- Eyes UI ----------
-function eyeUI(){
-  const E=model?getEyes():null;
-  $('eyeOn').checked=S.eyes.on;$('eyeBlink').checked=S.eyes.blink;$('eyeCam').checked=S.eyes.camera;
-  $('eyeRate').value=S.eyes.rate;$('vRate').textContent=(+S.eyes.rate).toFixed(2)+'×';$('eyeDepth').value=S.eyes.depth;$('vDepth').textContent=S.eyes.depth+'°';$('eyeLook').value=S.eyes.look;$('vLook').textContent=Math.round(S.eyes.look*100)+'%';
-  $('eyeStatus').textContent=!model?'Open a model to animate its eyes.':E&&E.ok?`Found ${E.summary}.${E.top.length?'':' No eyelid bones, so no blinking on this rig.'}`:'No eye bones found on this rig (needs bones named like eye.L / LeftEye and eyelid_top).';
-}
-$('eyeOn').addEventListener('change',e=>{S.eyes.on=e.target.checked;if(!S.eyes.on&&eyes)eyes.reset();persist();eyeUI()});
-$('eyeBlink').addEventListener('change',e=>{S.eyes.blink=e.target.checked;persist()});
-$('eyeCam').addEventListener('change',e=>{S.eyes.camera=e.target.checked;persist()});
-$('eyeNow').addEventListener('click',()=>{const E=getEyes();if(E){if(!S.eyes.on){S.eyes.on=true;persist();eyeUI()}E.blinkNow()}});
-for(const [id,k] of [['eyeRate','rate'],['eyeDepth','depth'],['eyeLook','look']])$(id).addEventListener('input',e=>{S.eyes[k]=+e.target.value;persist();eyeUI()});
 
 // ---------- Showcase motions ----------
 const MK='reelbox_motions';
@@ -1067,11 +1045,8 @@ motionUI();
 // ---------- Jiggle physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
-let eyes=null;
-function getEyes(){if(!model)return null;if(!eyes){const P=getPoser();eyes=new Eyes(model,P&&P.ok?P.basis:null)}return eyes}
-function physPre(){if(jiggle&&S.phys.on)jiggle.restore();if(eyes&&S.eyes.on)eyes.restore()}
+function physPre(){if(jiggle&&S.phys.on)jiggle.restore()}
 function physPost(dt){
-  if(model&&S.eyes.on){const E=getEyes();if(E&&E.ok){E.capture();E.step(dt,S.eyes,camera)}}
   if(jiggle&&S.phys.on){
     jiggle.capture();
     if(S.phys.idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
@@ -1604,7 +1579,7 @@ document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('cli
   $('sheet').classList.remove('min');$('bMin').textContent='▾';
   document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.tab));
-  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}if(b.dataset.tab==='anim'){physUI();eyeUI()}
+  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}if(b.dataset.tab==='anim'){physUI();softUI()}
 }));
 $('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min');$('bMin').textContent=m?'▴':'▾'});
 
