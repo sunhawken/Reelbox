@@ -239,6 +239,18 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
     </section>
 
     <section class="pane" data-pane="pose">
+      <div class="help" id="liveBox" style="margin-bottom:10px">
+        <b>Live body (camera)</b>
+        <p class="note" id="liveStatus" style="margin:4px 0 8px">Move in front of your phone camera and the model copies you live. Prop the phone up and step back so your whole body is in view.</p>
+        <div class="row"><button class="btn pri" id="liveGo">Start live body</button><button class="btn" id="liveRec" disabled>Record take</button></div>
+        <div class="grid2" style="margin-top:8px">
+          <div><div class="lbl">Camera</div><select id="liveFacing"><option value="front">Front (selfie)</option><option value="back">Back</option></select></div>
+          <div><div class="lbl">Tracking</div><select id="liveAcc"><option value="fast">Fast</option><option value="better">More accurate</option></select></div>
+          <label class="tog"><input type="checkbox" id="liveMirror">Mirror me</label><label class="tog"><input type="checkbox" id="liveUpper">Upper body only</label>
+          <label class="tog"><input type="checkbox" id="liveHead">Copy head</label><label class="tog"><input type="checkbox" id="livePrev">Camera preview</label>
+        </div>
+        <div style="margin-top:6px"><div class="lbl"><span>Smoothing</span><span id="vLiveSmooth"></span></div><input type="range" id="liveSmooth" min="0" max="0.9" step="0.05"></div>
+      </div>
       <p class="note" id="poseStatus">Open a rigged model to pose it.</p>
       <textarea id="poseIn" rows="3" placeholder="Describe a pose, e.g. “waving hello with the right hand, head tilted”"></textarea>
       <div class="row"><button class="btn pri" id="poseGo">Pose it</button><button class="btn" id="poseStop" hidden>Stop</button><button class="btn" id="poseMirror">Mirror</button><button class="btn" id="poseReset">Reset</button><button class="btn" id="poseImport">Import poses</button></div>
@@ -306,6 +318,8 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
 
 <style>
 #cineHit{position:fixed;inset:0;z-index:8;display:none}
+#livePip{position:fixed;right:10px;top:64px;width:108px;height:144px;border-radius:12px;border:1px solid #fff4;z-index:8;display:none;background:#000;box-shadow:0 4px 18px #0008}
+body.live #livePip.show{display:block}
 #cineHint{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#000a;padding:8px 14px;border-radius:999px;font-size:13px;z-index:9;display:none;transition:opacity 1s}
 body.cine #sheet,body.cine #top,body.cine #empty{display:none}
 body.cine #cineHit,body.cine #cineHint{display:block}
@@ -335,6 +349,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
 </div></div>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
+<canvas id="livePip" width="216" height="288" aria-label="Camera preview"></canvas>
 <input type="file" id="fBk" accept=".zip,application/zip,application/x-zip-compressed" hidden>
 <input type="file" id="fLut" accept=".cube,.png,image/png" hidden>
 <input type="file" id="fPose" multiple accept=".json,.txt,application/json,text/plain" hidden>
@@ -353,6 +368,7 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'three/addons/libs/fflate.module.js';
 import {Soft} from './lib/soft.js';
 import {Glass} from './lib/glass.js';
+import {LiveCapture} from './lib/live.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
@@ -374,11 +390,12 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
 S.soft={...DEF.soft,...(S.soft||{})};
+S.live={...DEF.live,...(S.live||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
@@ -542,6 +559,7 @@ async function parseModel(buf,name){
 }
 
 function disposeModel(){
+  if(typeof live!=='undefined'&&live.on)liveStop();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
@@ -1041,6 +1059,56 @@ function importMotions(list,src){
   return ok.length;
 }
 motionUI();
+
+
+// ---------- Live body capture (phone camera → model) ----------
+const live=new LiveCapture('./mp/');
+let liveRecT=null,liveKeys=[],liveLastK=0,livePipT=0,liveTakes=0;
+function liveUI(){
+  const L=S.live;$('liveFacing').value=L.facing;$('liveAcc').value=L.acc;$('liveMirror').checked=L.mirror;$('liveUpper').checked=L.upper;$('liveHead').checked=L.head;$('livePrev').checked=L.preview;
+  $('liveSmooth').value=L.smooth;$('vLiveSmooth').textContent=Math.round(L.smooth*100)+'%';
+  $('liveGo').textContent=live.on?'Stop live body':'Start live body';$('liveGo').classList.toggle('pri',!live.on);
+  $('liveRec').disabled=!live.on;$('liveRec').textContent=liveRecT!=null?'Stop & save take':'Record take';
+  $('livePip').classList.toggle('show',live.on&&L.preview);document.body.classList.toggle('live',live.on);
+}
+function liveOpts(){live.opt={...live.opt,facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth}}
+function liveDrive(dt){
+  const P=getPoser();if(!P||!P.ok)return;
+  const sp=live.spec({upper:S.live.upper,head:S.live.head});
+  if(sp){P.drive(sp);
+    if(liveRecT!=null){const t=(performance.now()-liveRecT)/1000;if(t-liveLastK>=1/15||!liveKeys.length){liveKeys.push({t:+t.toFixed(3),pose:sp});liveLastK=t}if(t>60)liveRecStop()}}
+  const now=performance.now();if(now-livePipT>66){livePipT=now;if(S.live.preview)live.draw($('livePip'));
+    $('liveStatus').textContent=(liveRecT!=null?'● Recording '+((now-liveRecT)/1000).toFixed(1)+' s · ':'')+live.status+(live.fps?` · ${live.fps} fps`:'')}
+}
+async function liveStart(){
+  if(!model){toast('Open a model first');return}
+  const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
+  stopMotion(false);if(mixer){mixer.stopAllAction();action=null;paused=true;$('aPlay').textContent='Play'}
+  $('liveGo').disabled=true;$('liveStatus').textContent='Loading body tracker…';
+  try{
+    await live.start({facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth});
+    toast('Live body on — step back so your whole body is in view',4000);
+  }catch(e){
+    live.stop();const n=e&&e.name;
+    $('liveStatus').textContent=n==='NotAllowedError'||n==='SecurityError'?'Camera access was blocked. Allow camera for Reelbox and try again.':n==='NotFoundError'?'No camera found.':'Couldn’t start live body: '+(e&&e.message||e);
+  }
+  $('liveGo').disabled=false;liveUI();
+}
+function liveStop(){if(liveRecT!=null)liveRecStop();live.stop();if(poser&&poser.ok)poser.reset();$('liveStatus').textContent='Live body stopped.';liveUI()}
+function liveRecStop(){
+  const keys=liveKeys;liveRecT=null;liveKeys=[];liveUI();
+  if(keys.length<3){toast('Take too short');return}
+  const dur=keys[keys.length-1].t+1/15;liveTakes++;
+  live.stop();liveUI();
+  importMotions([{title:'Live take '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),duration:dur,keys}],'live camera');
+}
+$('liveGo').addEventListener('click',()=>live.on?liveStop():liveStart());
+$('liveRec').addEventListener('click',()=>{if(!live.on)return;if(liveRecT!=null)liveRecStop();else{liveKeys=[];liveLastK=0;liveRecT=performance.now();liveUI()}});
+for(const [id,k] of [['liveFacing','facing'],['liveAcc','acc']])$(id).addEventListener('change',async e=>{S.live[k]=e.target.value;persist();if(live.on){live.stop();await liveStart()}});
+for(const [id,k] of [['liveMirror','mirror'],['liveUpper','upper'],['liveHead','head'],['livePrev','preview']])$(id).addEventListener('change',e=>{S.live[k]=e.target.checked;persist();liveOpts();liveUI()});
+$('liveSmooth').addEventListener('input',e=>{S.live.smooth=+e.target.value;persist();liveOpts();liveUI()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&live.on)liveStop()});
+liveUI();
 
 // ---------- Jiggle physics ----------
 let jiggle=null,idleT=0;
@@ -1556,6 +1624,7 @@ function tick(){
     controls.update();
     if(action&&(++uiTick%6===0)){const d=action.getClip().duration;const t=action.time%d;$('aScrub').value=Math.round(t/d*1000);$('aTime').textContent=`${t.toFixed(2)} / ${d.toFixed(2)} s`}
   }
+  if(live.on&&model)liveDrive(dt);
   postMat.uniforms.uTime.value=performance.now()/1000;
   physPost(dt);
   renderFrame(dt);

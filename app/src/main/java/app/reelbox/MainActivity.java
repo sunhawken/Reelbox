@@ -28,6 +28,7 @@ import android.util.Base64;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -126,6 +127,16 @@ public class MainActivity extends Activity {
         });
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest r) {
+                runOnUiThread(() -> {
+                    boolean cam = false;
+                    for (String res : r.getResources()) if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) cam = true;
+                    if (!cam) { r.deny(); return; }
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) r.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    else { if (camReq != null) camReq.deny(); camReq = r; requestPermissions(new String[]{Manifest.permission.CAMERA}, 9); }
+                });
+            }
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
                 if (fileCb != null) fileCb.onReceiveValue(null);
@@ -229,6 +240,8 @@ public class MainActivity extends Activity {
         if (l.endsWith(".css")) return "text/css";
         if (l.endsWith(".png")) return "image/png";
         if (l.endsWith(".svg")) return "image/svg+xml";
+        if (l.endsWith(".wasm")) return "application/wasm";
+        if (l.endsWith(".tflite") || l.endsWith(".data") || l.endsWith(".binarypb")) return "application/octet-stream";
         return "text/plain";
     }
 
@@ -352,9 +365,19 @@ public class MainActivity extends Activity {
         }
     }
 
+    PermissionRequest camReq;
+
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
+        if (code == 9) {
+            if (camReq != null) {
+                if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) camReq.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                else camReq.deny();
+                camReq = null;
+            }
+            return;
+        }
         web.evaluateJavascript("window.reelDownloadsChanged&&reelDownloadsChanged()", null);
     }
 

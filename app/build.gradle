@@ -28,7 +28,7 @@ android {
         release { minifyEnabled false; signingConfig signingConfigs.release }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    androidResources { noCompress += ['txt', 'js', 'html'] }
+    androidResources { noCompress += ['txt', 'js', 'html', 'wasm', 'tflite', 'data', 'binarypb'] }
     lint { checkReleaseBuilds false; abortOnError false }
 }
 
