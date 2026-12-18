@@ -175,6 +175,10 @@ export class Poser {
       for (const s of segList) { const d = dist(p, s) / s.rad; if (d < bd) { bd = d; best = s; } }
       this.assign.set(b, best);
     }
+    // everything under the head bone (jaw, mouth, lips, eyes, brows, ears…) moves with the head
+    const headB = found.head && order.find(b => b.name === found.head), headSeg = this.segs.get('head') || this.segs.get('neck');
+    if (headB && headSeg) for (const b of order) { let p = b.parent; while (p && p.isBone && p !== headB) p = p.parent; if (p === headB) this.assign.set(b, headSeg); }
+    if (headB && this.segs.get('head')) this.assign.set(headB, this.segs.get('head'));
     // hinge planes: elbows bend toward the front of the upper arm, knees toward the back of the thigh
     this.hinge = new Map();
     for (const sd of ['L', 'R']) for (const [up, lo, def] of [['upperArm_', 'forearm_', this.basis.fwd], ['thigh_', 'shin_', this.basis.fwd.clone().negate()]]) {
@@ -318,8 +322,8 @@ export class Poser {
     this.applyRot(R, off);
     this.cur = { R, offset: off }; this.anim = null; this.active = true;
   }
-  compileKeys(list, dur) {
-    const keys = list.map(k => { const g = this.solve(k.pose); return { t: +k.t || 0, R: g.R, offset: g.offset, ground: g.ground }; }).sort((x, y) => x.t - y.t);
+  compileKeys(list, dur, rigidHead = true) {
+    const keys = list.map(k => { const pose = { ...(k.pose || {}) }; if (rigidHead) { delete pose.head; delete pose.neck; } const g = this.solve(pose); return { t: +k.t || 0, R: g.R, offset: g.offset, ground: g.ground }; }).sort((x, y) => x.t - y.t);
     keys.dur = dur || Math.max(0.1, (keys[keys.length - 1].t || 1) * 1.0001);
     return keys;
   }

@@ -373,8 +373,8 @@ const PRESETS={
   noir:{name:'Noir',bgTop:'#1c1c1c',bgBot:'#000000',key:['#ffffff',3.8],fill:['#ffffff',0.08],rim:['#dfe6ff',2.4],hemi:0.12},
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
-const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
@@ -1370,6 +1370,14 @@ function frameView(v){
 }
 const ss=x=>x*x*(3-2*x);
 const lerp=(a,b,t)=>a+(b-a)*t;
+// where the glutes are right now (follows the walk), and which way is behind the model
+const _gp=new THREE.Vector3();let _gpOk=false;
+function gluteAim(){
+  const T=soft&&soft.ok?soft:(model&&S.soft.on?getSoft():null);
+  if(T&&T.ok){const U=T.U;_gp.copy(U.uCenL.value).add(U.uCenR.value).multiplyScalar(.5);if(_gp.lengthSq()>0){_gpOk=true;return}}
+  _gp.set(0,0.5*H,0);_gpOk=false;
+}
+function backAngle(){const P=poser&&poser.ok?poser:null;if(P){const f=P.basis.fwd.clone().transformDirection(model.matrixWorld);return Math.atan2(-f.x,-f.z)}return Math.PI}
 function shotPose(type,p,i){
   const base=Math.sin(i*2.1+0.4)*0.9,D=+S.camDist||1,Z=S.zoomIns,q=Math.min(Math.max(p,0),1);
   // "often": every wide shot also slowly pushes in toward 70% distance
@@ -1383,6 +1391,9 @@ function shotPose(type,p,i){
     case 'close':
       if(Z==='off'){a=base*0.7+p*0.45;d=2.5*R*D;pos=[Math.sin(a)*d,C.y+0.2*R,Math.cos(a)*d];tgt=[0,C.y+0.15*H,0];fov=30;break}
       a=base*0.7+p*0.45;d=Math.max((Z==='often'?0.95:1.15)*R*D,1.05*R);pos=[Math.sin(a)*d,0.87*H,Math.cos(a)*d];tgt=[0,0.83*H,0];fov=26;break;
+    case 'gOrbit':{gluteAim();const b=backAngle();a=b+lerp(-0.75,0.75,ss(q))+Math.sin(i)*0.1;d=Math.max(0.95*R*D*push,0.6*R);pos=[_gp.x+Math.sin(a)*d,_gp.y+0.04*H,_gp.z+Math.cos(a)*d];tgt=[_gp.x,_gp.y-0.01*H,_gp.z];fov=30;break}
+    case 'gLow':{gluteAim();const b=backAngle()+Math.sin(i*1.7)*0.35;a=b+p*0.25;const far=1.5*R*D,near=Z==='off'?1.2*R*D:0.75*R*D;d=Math.max(lerp(far,near,ss(q)),0.55*R);pos=[_gp.x+Math.sin(a)*d,lerp(0.08*H,_gp.y-0.12*H,ss(q)),_gp.z+Math.cos(a)*d];tgt=[_gp.x,_gp.y,_gp.z];fov=34;break}
+    case 'gFollow':{gluteAim();const b=backAngle()+0.35*Math.sin(i*2.3+0.7);a=b+Math.sin(p*3.1)*0.12;d=Math.max(1.1*R*D*push,0.6*R);const w=Math.sin(p*6.3)*0.03*R*D,u=Math.sin(p*9.7+1)*0.02*R*D;pos=[_gp.x+Math.sin(a)*d+w,_gp.y+0.03*H+u,_gp.z+Math.cos(a)*d];tgt=[_gp.x+w*0.3,_gp.y+u*0.5,_gp.z];fov=28;break}
     default:{a=base*0.5;d=Math.max(2.3*R*D*push,1.2*R);const w=Math.sin(p*6.3)*0.07*R*D,u=Math.sin(p*9.7+1)*0.04*R*D;pos=[Math.sin(a)*d+w,C.y+0.15*R+u,Math.cos(a)*d];tgt=[w*0.3,C.y+u*0.5,0];fov=32}
   }return {pos,tgt,fov};
 }

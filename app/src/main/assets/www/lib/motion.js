@@ -36,7 +36,7 @@ function torso(rest, out, o) {
   out.pelvis = { dir: rot(P, o.lean || 0, o.pyaw || 0, o.proll || 0), face: rot([0, 0, 1], 0, o.pyaw || 0, 0) };
   if (Sp) out.spine = { dir: rot(Sp, (o.lean || 0) * 1.1, (o.pyaw || 0) * 0.3, (o.proll || 0) * 0.3) };
   out.chest = { dir: rot(Ch, (o.lean || 0) * 1.2 + (o.breath || 0), o.cyaw || 0, o.croll || 0), face: rot([0, 0, 1], 0, o.cyaw || 0, 0) };
-  out.head = { dir: rot(Hd, o.nod || 0, 0, o.tilt || 0), face: rot([0, 0, 1], o.nod || 0, o.look || 0, 0) };
+  // head and neck ride rigidly on the chest: no separate head motion, so the face never deforms
 }
 
 export const MOTIONS = {
