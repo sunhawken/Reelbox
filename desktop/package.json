@@ -1,0 +1,27 @@
+{
+  "name": "reelbox",
+  "productName": "Reelbox",
+  "version": "1.0.0",
+  "description": "FBX / GLB / Blender model viewer with auto cinema, physics, effects and live body capture",
+  "main": "main.js",
+  "author": "Reelbox",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": { "start": "electron .", "dist": "electron-builder --win --x64 --publish never" },
+  "devDependencies": { "electron": "33.2.1", "electron-builder": "25.1.8" },
+  "build": {
+    "appId": "app.reelbox.desktop",
+    "productName": "Reelbox",
+    "files": ["main.js", "preload.js", "icon.png", "www/**/*"],
+    "asar": true,
+    "directories": { "output": "dist" },
+    "win": { "target": ["nsis", "portable"], "icon": "icon.png" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "shortcutName": "Reelbox", "artifactName": "Reelbox-Setup-${version}.exe" },
+    "portable": { "artifactName": "Reelbox-Portable-${version}.exe" },
+    "fileAssociations": [
+      { "ext": "fbx", "name": "FBX model", "role": "Viewer" },
+      { "ext": "glb", "name": "GLB model", "role": "Viewer" },
+      { "ext": "blend", "name": "Blender file", "role": "Viewer" }
+    ]
+  }
+}

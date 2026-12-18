@@ -307,6 +307,7 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
           <li>Save the video (MP4 where your browser supports it, otherwise WebM).</li>
           <li>Samsung: open it in Gallery › ⋮ › <i>Set as wallpaper</i>. Lock-screen videos are short, so keep the loop around 15 s or less.</li>
           <li>Other Android phones: use any “video live wallpaper” app from Google Play and pick the saved file.</li>
+          <li>Windows: save the video, then set it as an animated desktop background with a free wallpaper app such as Lively Wallpaper (Microsoft Store).</li>
         </ol>
         <p class="note" id="wpStatus" style="margin-top:8px"></p>
         <p class="note" style="margin-top:8px">Watch mode also works as a standalone ambient screen: it goes full screen and keeps the display awake. Tap to exit.</p>
@@ -407,6 +408,7 @@ function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('on
 let DL=null;
 if(window.claude&&window.claude.use){window.claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}
 const AND=window.Android||null;
+const DESK=window.Desktop||null;if(DESK)document.documentElement.classList.add('desk');
 async function sendToAndroid(blob,name,action){
   const buf=new Uint8Array(await blob.arrayBuffer());AND.begin(name,blob.type||'application/octet-stream');
   const CH=786432;for(let i=0;i<buf.length;i+=CH){let s='';const sub=buf.subarray(i,i+CH);for(let j=0;j<sub.length;j+=8192)s+=String.fromCharCode.apply(null,sub.subarray(j,j+8192));AND.chunk(btoa(s))}
@@ -414,6 +416,7 @@ async function sendToAndroid(blob,name,action){
 }
 async function saveFile(name,blob,msgEl){
   const say=m=>{if(msgEl)msgEl.textContent=m;toast(m,4000)};
+  if(DESK){try{const r=await DESK.save(name,await blob.arrayBuffer());if(r==='cancel')return;say(r==='ok'?'Saved '+name:'Couldn’t save: '+r)}catch(e){say('Couldn’t save the file')}return}
   if(AND){try{const r=await sendToAndroid(blob,name,'save');say(r==='ok'?'Saved to your gallery (Reelbox folder)':'Couldn’t save: '+r)}catch(e){say('Couldn’t save the file')}return}
   if(!DL){say('Saving isn’t available in this view. Open this page in Chrome or on a computer to save files.');return}
   try{await DL.save({filename:name,data:blob});say('Saved '+name)}
@@ -793,7 +796,7 @@ async function openFiles(list,libId){
 
 // ---------- recent models library (IndexedDB, on this device) ----------
 let curLib=null,libDB=null,libItems=[];
-const LIB_MAX=24,LIB_BYTES=(AND?800:300)*1048576;
+const LIB_MAX=24,LIB_BYTES=(AND||DESK?800:300)*1048576;
 function libOpen(){if(libDB)return Promise.resolve(libDB);return new Promise((res,rej)=>{let r;try{r=indexedDB.open('reelbox',1)}catch(e){rej(e);return}r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});r.onsuccess=()=>res(libDB=r.result);r.onerror=()=>rej(r.error)})}
 async function libDo(mode,fn){const db=await libOpen();return new Promise((res,rej)=>{const t=db.transaction('items',mode);const req=fn(t.objectStore('items'));t.oncomplete=()=>res(req&&'result' in req?req.result:undefined);t.onerror=t.onabort=()=>rej(t.error)})}
 const libAll=()=>libDo('readonly',st=>st.getAll()).then(a=>(a||[]).sort((x,y)=>y.ts-x.ts));
@@ -1672,6 +1675,7 @@ $('fZip').addEventListener('change',e=>{const l=[...e.target.files];e.target.val
 $('fModel').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
 $('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)addAnims(l)});
 stage.addEventListener('dragover',e=>e.preventDefault());
+if(DESK)DESK.onOpenFiles(list=>openFiles(list.map(f=>new File([f.data],f.name))));
 stage.addEventListener('drop',e=>{e.preventDefault();const l=[...(e.dataTransfer?.files||[])];if(l.length)openFiles(l)});
 canvas.addEventListener('dblclick',()=>{if(!cine.on&&model)frameView('fit')});
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{if(model)frameView(b.dataset.view)}));

@@ -59,17 +59,58 @@ jobs:
           name: Reelbox-apk
           path: Reelbox.apk
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Bundle the app files
+        shell: bash
+        run: |
+          rm -rf desktop/www && cp -r app/src/main/assets/www desktop/www
+      - name: Build Windows installer and portable exe
+        shell: bash
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm install --no-audit --no-fund
+          npm version 1.0.${{ github.run_number }} --no-git-tag-version --allow-same-version
+          npx electron-builder --win --x64 --publish never
+          ls dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Reelbox-windows
+          path: |
+            desktop/dist/*.exe
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: ls -la out
       - name: Publish release
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Reelbox 1.0.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           make_latest: true
-          files: Reelbox.apk
+          files: |
+            out/Reelbox.apk
+            out/Reelbox-Setup-1.0.${{ github.run_number }}.exe
+            out/Reelbox-Portable-1.0.${{ github.run_number }}.exe
           body: |
-            **Install on your phone:** tap `Reelbox.apk` below, open it, and allow installs from this source when Android asks.
+            **Android:** tap `Reelbox.apk` below, open it, and allow installs from this source when Android asks.
+
+            **Windows 10/11:** download `Reelbox-Setup-….exe` (installs, keeps your data across updates) or `Reelbox-Portable-….exe` (runs without installing). Windows SmartScreen may warn because the app isn’t code-signed: choose *More info › Run anyway*.
 
             - FBX / GLB viewer with animation tools, lighting presets, skeleton & wireframe views
             - Auto cinema: full-screen cinematic camera that keeps the screen awake
