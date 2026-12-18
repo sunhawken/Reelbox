@@ -68,6 +68,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setTextZoom(Math.min(s.getTextZoom(), 115));
         s.setAllowFileAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);   // local PC link (ws:// on your own network)
         s.setAllowContentAccess(true);
         web.setBackgroundColor(0xFF0B0D12);
 
@@ -527,6 +528,43 @@ public class MainActivity extends Activity {
                 saveToGallery(name, "video/mp4", data);
                 return "ok";
             } catch (Exception e) { return String.valueOf(e.getMessage()); }
+        }
+
+        /** Listen ~2.5 s for Reelbox PCs announcing themselves on the local network (Wi-Fi, USB or Bluetooth tethering). */
+        @JavascriptInterface
+        public String discover() {
+            JSONArray out = new JSONArray();
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
+            android.net.wifi.WifiManager.MulticastLock lock = null;
+            java.net.DatagramSocket sock = null;
+            try {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                if (wm != null) { lock = wm.createMulticastLock("reelbox-link"); lock.setReferenceCounted(false); lock.acquire(); }
+                sock = new java.net.DatagramSocket(null);
+                sock.setReuseAddress(true); sock.setBroadcast(true);
+                sock.bind(new java.net.InetSocketAddress(47801));
+                sock.setSoTimeout(400);
+                long end = System.currentTimeMillis() + 2600;
+                byte[] buf = new byte[1024];
+                while (System.currentTimeMillis() < end) {
+                    java.net.DatagramPacket pk = new java.net.DatagramPacket(buf, buf.length);
+                    try { sock.receive(pk); } catch (java.net.SocketTimeoutException t) { continue; }
+                    String txt = new String(pk.getData(), 0, pk.getLength(), "UTF-8");
+                    try {
+                        JSONObject o = new JSONObject(txt);
+                        if (!"reelbox".equals(o.optString("app"))) continue;
+                        String ip = pk.getAddress().getHostAddress();
+                        if (!seen.add(ip + ":" + o.optInt("port"))) continue;
+                        o.put("ip", ip); out.put(o);
+                    } catch (Exception ignored) { }
+                }
+            } catch (Exception e) {
+                return "{\"err\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+            } finally {
+                if (sock != null) sock.close();
+                if (lock != null) try { lock.release(); } catch (Exception ignored) { }
+            }
+            return out.toString();
         }
 
         @JavascriptInterface

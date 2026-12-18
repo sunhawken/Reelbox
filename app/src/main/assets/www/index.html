@@ -143,6 +143,9 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
 #clips button[aria-current=true]{border-color:var(--acc);background:#ff6b5718}
 .note{font-size:13px;color:var(--mute);margin:0}
 .bklist{display:flex;flex-direction:column;gap:2px;max-height:220px;overflow:auto}.bklist label{display:flex;gap:8px;align-items:center;font-size:14px;padding:4px 2px}.bklist small{margin-left:auto;opacity:.7}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}.stat b{display:block;font-size:20px;letter-spacing:.06em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stat small{color:var(--mute);font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#linkWrap input:not([type]){width:100%;box-sizing:border-box;min-height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 10px;font:inherit}
+.bklist button.btn{width:100%;text-align:left}
 .help{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14px}
 .help ol{margin:6px 0 0;padding-left:20px}
 .help li{margin:3px 0}
@@ -176,6 +179,26 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
           <div class="row" style="margin-top:8px"><button class="btn pri" id="bkExport">Export backup</button><button class="btn" id="bkImport">Import backup</button></div>
           <div id="bkRestore" hidden></div>
           <p class="note" id="bkMsg" aria-live="polite"></p>
+        </div>
+      </details>
+      <details class="dl" id="linkWrap">
+        <summary><span id="linkTitle">Phone ↔ PC link</span><span class="note" id="linkBadge">not connected</span></summary>
+        <div style="padding:4px 2px 2px">
+          <p class="note" id="linkHelp" style="margin:0 0 8px"></p>
+          <div id="linkPC" hidden>
+            <div class="grid2"><div class="stat"><b id="linkCode">——</b><small>Pairing code</small></div><div class="stat"><b id="linkName">—</b><small id="linkAddr">PC address</small></div></div>
+            <div class="row" style="margin-top:8px"><button class="btn" id="linkNewCode">New code (unpair all)</button></div>
+          </div>
+          <div id="linkPhone" hidden>
+            <div class="row"><button class="btn pri" id="linkFind">Find my PC</button><button class="btn" id="linkDrop" hidden>Disconnect</button></div>
+            <div id="linkFound" class="bklist" style="margin-top:6px"></div>
+            <div class="grid2" style="margin-top:6px"><input id="linkIP" placeholder="PC address, e.g. 192.168.1.20" inputmode="decimal" autocomplete="off"><input id="linkPin" placeholder="6-digit code" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+            <div class="row" style="margin-top:6px"><button class="btn" id="linkGo">Connect</button></div>
+          </div>
+          <div class="grid2" style="margin-top:8px"><label class="tog"><input type="checkbox" id="linkSync">Live sync settings &amp; effects</label><label class="tog"><input type="checkbox" id="linkFollow">Follow model, pose &amp; motion</label></div>
+          <div class="row" style="margin-top:8px"><button class="btn" id="linkSendModel" disabled>Send this model</button><button class="btn" id="linkBrowse" disabled>Browse other side</button></div>
+          <div id="linkLib" class="bklist" style="margin-top:6px"></div>
+          <p class="note" id="linkMsg" aria-live="polite"></p>
         </div>
       </details>
       <div id="stats"></div>
@@ -314,6 +337,11 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
       </div>
       <div><div class="lbl"><span>Vignette</span><span id="vVig"></span></div><input type="range" data-k="vig" min="0" max="1" step="0.05"></div>
       <div><div class="lbl"><span>Film grain</span><span id="vGrain"></span></div><input type="range" data-k="grain" min="0" max="0.5" step="0.01"></div>
+      <div class="help" id="winWp" hidden style="margin-bottom:10px"><b>Windows desktop wallpaper</b>
+        <p class="note" id="winWpStatus" style="margin:4px 0 8px"></p>
+        <div class="row"><button class="btn" id="winWpStill">Use this view as wallpaper (still)</button><button class="btn" id="winWpStop">Stop live wallpaper</button></div>
+        <label class="tog" style="margin-top:6px"><input type="checkbox" id="winWpBoot">Start with Windows (keeps the live wallpaper after a restart)</label>
+      </div>
       <div class="row"><button class="btn pri" id="cWatch">Watch auto cinema</button><button class="btn" id="cRec">Record wallpaper loop</button></div>
       <div class="help"><b>Make it your live wallpaper</b>
         <ol>
@@ -359,7 +387,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
   <h2>Your loop is ready</h2>
   <video id="resVid" loop muted playsinline autoplay></video>
   <p class="note" id="resInfo"></p>
-  <div class="row"><button class="btn pri" id="resWall" hidden>Set as live wallpaper</button><button class="btn pri" id="resSave">Save video</button><button class="btn" id="resClose">Close</button></div>
+  <div class="row"><button class="btn pri" id="resWall" hidden>Set as live wallpaper</button><button class="btn" id="resLink" hidden>Send to PC</button><button class="btn pri" id="resSave">Save video</button><button class="btn" id="resClose">Close</button></div>
   <p class="note" id="resMsg"></p>
 </div></div>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
@@ -385,6 +413,7 @@ import {Soft} from './lib/soft.js';
 import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
 import {BodySolver,VRSession} from './lib/vr.js';
+import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
@@ -406,16 +435,17 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
 S.soft={...DEF.soft,...(S.soft||{})};
 S.live={...DEF.live,...(S.live||{})};
 S.vr={...DEF.vr,...(S.vr||{})};
+S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
-const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
+const persist=()=>{if(!window.__linkRx)S._ts=Date.now();try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){};if(!window.__linkRx&&window.__linkSettings)window.__linkSettings()};
 
 let toastT;
 function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),ms)}
@@ -828,7 +858,7 @@ async function libRecord(orig,modelFile,libId,store){
     const key=name+'|'+orig.reduce((a,f)=>a+f.size,0);
     let it=(libId&&all.find(x=>x.id===libId))||all.find(x=>x.key===key);
     if(!it)it={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key,name,files:packFiles(store||orig),anims:[],added:Date.now()};
-    it.ts=Date.now();curLib=it.id;
+    it.ts=Date.now();curLib=it.id;setTimeout(()=>linkModelOpened(it),50);
     await libPut(it);await libTrim();renderLib();
     setTimeout(()=>libThumb(it.id),900);
     if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
@@ -1081,6 +1111,150 @@ motionUI();
 
 
 
+
+// ---------- Phone ↔ PC link ----------
+const LK='reelbox_link';
+const linkSaved=()=>{try{return JSON.parse(localStorage.getItem(LK)||'null')}catch(e){return null}};
+const deviceKeys=['texMax','live','vr','link','_ts'];
+let linkSetT=null,linkLastOpenKey=null;
+const link=new Link({
+  peer:(on,name)=>{linkUI();if(on){linkMsg(`Connected${name?' to '+name:''}.`);if(!link.isPC)link.send({t:'state?',ts:S._ts||0})}else linkMsg('Disconnected.')},
+  status:()=>linkUI(),
+  msg:m=>linkRx(()=>linkOnMsg(m)),
+  fileStart:meta=>linkMsg(`Receiving ${meta.name||'file'}…`),
+  fileProg:(meta,p)=>linkMsg(`Receiving ${meta.name||'file'}… ${Math.round(p*100)}%`),
+  file:(meta,blob)=>linkOnFile(meta,blob),
+});
+{const sm=startMotion;startMotion=function(m){sm(m);if(link.connected&&S.link.follow&&!window.__linkRx&&model&&motion){if(m.kind==='proc')link.send({t:'motion',kind:'proc',key:m.key});else if(m.src)link.send({t:'motion',kind:'keys',src:m.src})}};
+ const st=stopMotion;stopMotion=function(reset=true){const had=!!motion;st(reset);if(had&&link.connected&&S.link.follow&&!window.__linkRx)link.send({t:'motion',stop:true})}}
+function linkRx(fn){window.__linkRx=true;try{fn()}finally{window.__linkRx=false}}
+function linkMsg(t){$('linkMsg').textContent=t}
+function syncedSettings(){const o=JSON.parse(JSON.stringify(S));for(const k of deviceKeys)delete o[k];return o}
+window.__linkSettings=()=>{if(!link.connected||!S.link.sync)return;clearTimeout(linkSetT);linkSetT=setTimeout(()=>link.send({t:'settings',S:syncedSettings(),ts:S._ts}),120)};
+function applyRemoteSettings(R){
+  for(const [k,v] of Object.entries(R))if(!deviceKeys.includes(k))S[k]=v;
+  persist();
+  document.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;if(el.type==='checkbox')el.checked=!!S[k];else if(S[k]!=null)el.value=S[k]});
+  applyAll();applyEnv();fx.apply(S.fx);fxTiles();fxDrawer();syncChips();physUI();softUI();try{glass.apply(S.fx.glass)}catch(e){}
+}
+async function libZip(it){
+  const z={'meta.json':strToU8(JSON.stringify({name:it.name,key:it.key,thumb:it.thumb,clip:it.clip,files:it.files.map(f=>f.name),anims:it.anims.map(f=>f.name)}))};
+  for(const kind of ['files','anims'])for(let i=0;i<it[kind].length;i++)z[`${kind}/${i}`]=[new Uint8Array(await it[kind][i].blob.arrayBuffer()),{level:0}];
+  return new Blob([zipSync(z)]);
+}
+async function linkSendItem(it,why){
+  if(!it)return;linkMsg(`Sending ${it.name}…`);
+  try{await link.sendFile({kind:'model',name:it.name,key:it.key,why},await libZip(it),p=>linkMsg(`Sending ${it.name}… ${Math.round(p*100)}%`));linkMsg(`Sent ${it.name}.`)}
+  catch(e){linkMsg('Couldn’t send: '+(e.message||e))}
+}
+function linkModelOpened(it){if(!link.connected||!S.link.follow||window.__linkRx)return;if(it.key===linkLastOpenKey)return;linkLastOpenKey=it.key;link.send({t:'open',key:it.key,name:it.name})}
+async function linkOnMsg(m){
+  if(m.t==='settings'&&S.link.sync){applyRemoteSettings(m.S);return}
+  if(m.t==='state?'){if((S._ts||0)>=(m.ts||0)){link.send({t:'settings',S:syncedSettings(),ts:S._ts});const it=libItems.find(x=>x.id===curLib);if(it&&S.link.follow)link.send({t:'open',key:it.key,name:it.name})}else link.send({t:'push'});return}
+  if(m.t==='push'){link.send({t:'settings',S:syncedSettings(),ts:S._ts});const it=libItems.find(x=>x.id===curLib);if(it&&S.link.follow)link.send({t:'open',key:it.key,name:it.name});return}
+  if(m.t==='open'){if(!S.link.follow)return;await renderLib();const it=libItems.find(x=>x.key===m.key);linkLastOpenKey=m.key;
+    if(it){if(it.id!==curLib){linkMsg(`Opening ${it.name} (from the other side)…`);window.__linkRx=true;try{await libOpenItem(it.id)}finally{window.__linkRx=false}}}
+    else{linkMsg(`Getting ${m.name} from the other side…`);link.send({t:'need',key:m.key})}return}
+  if(m.t==='need'){await renderLib();const it=libItems.find(x=>x.key===m.key);if(it)linkSendItem(it,'need');else link.send({t:'nope',key:m.key});return}
+  if(m.t==='nope'){linkMsg('That model isn’t in the other side’s Recent list any more.');return}
+  if(m.t==='lib?'){await renderLib();link.send({t:'lib',items:libItems.map(x=>({key:x.key,name:x.name,size:sizeOf(x),thumb:x.thumb}))});return}
+  if(m.t==='lib'){linkShowLib(m.items);return}
+  if(m.t==='motion'&&S.link.follow){if(!model)return;if(m.stop){stopMotion();return}if(m.kind==='proc'&&MOTIONS[m.key])startMotion({kind:'proc',key:m.key});else if(m.src)startMotion({kind:'keys',idx:-1,title:m.src.title,dur:+m.src.duration||1,src:m.src});return}
+  if(m.t==='pose'&&S.link.follow){const P=model&&getPoser();if(!P||!P.ok)return;if(m.spec)P.setPose(m.spec,0.4);else P.reset();return}
+}
+async function linkOnFile(meta,blob){
+  if(meta.kind==='model'){
+    try{
+      const ents=unzipSync(new Uint8Array(await blob.arrayBuffer()));const mj=JSON.parse(strFromU8(ents['meta.json']));
+      await renderLib();const old=libItems.find(x=>x.key===mj.key);
+      const pack=(kind,names)=>names.map((n,i)=>({name:n,blob:new Blob([ents[`${kind}/${i}`]])}));
+      const it={id:old?old.id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key:mj.key,name:mj.name,added:Date.now(),ts:Date.now(),thumb:mj.thumb,clip:mj.clip,files:pack('files',mj.files),anims:pack('anims',mj.anims)};
+      await libPut(it);await renderLib();linkMsg(`Got ${it.name}. Opening…`);linkLastOpenKey=it.key;
+      window.__linkRx=true;try{await libOpenItem(it.id)}finally{window.__linkRx=false}
+    }catch(e){linkMsg('Couldn’t open the received model: '+(e.message||e))}
+    return;
+  }
+  if(meta.kind==='loop'){
+    resNative=false;resBlob=blob;resName=meta.name||'wallpaper loop.mp4';
+    const v=$('resVid');if(v.src&&v.src.startsWith('blob:'))URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(blob);
+    $('resInfo').textContent=`Loop from your ${link.isPC?'phone':'PC'} · ${(blob.size/1048576).toFixed(1)} MB`;
+    $('resMsg').textContent=link.isPC?'Tap “Set as desktop wallpaper” to play it behind your icons.':'Tap “Set as live wallpaper”, or save it.';
+    $('result').classList.add('on');linkUI();linkMsg('Loop received.');
+  }
+}
+function linkShowLib(items){
+  const el=$('linkLib');el.innerHTML='';
+  if(!items.length){el.innerHTML='<p class="note">Nothing in the other side’s Recent list.</p>';return}
+  for(const it of items){const b=document.createElement('button');b.className='btn';b.textContent=`⬇ ${it.name}  ·  ${fmtSize(it.size)}`;
+    b.addEventListener('click',()=>{linkMsg(`Getting ${it.name}…`);link.send({t:'need',key:it.key})});el.append(b)}
+}
+function linkUI(){
+  const pc=link.isPC,on=link.connected,st=link.status||{};
+  $('linkPC').hidden=!pc;$('linkPhone').hidden=pc;
+  $('linkTitle').textContent=pc?'Phone ↔ PC link':'PC ↔ phone link';
+  $('linkBadge').textContent=on?'connected':'not connected';$('linkBadge').style.color=on?'var(--acc)':'';
+  $('linkSync').checked=S.link.sync;$('linkFollow').checked=S.link.follow;
+  $('linkSendModel').disabled=!on||!curLib;$('linkBrowse').disabled=!on;
+  $('resLink').hidden=!on;$('resLink').textContent=pc?'Send to phone':'Send to PC';
+  if(pc){
+    $('linkCode').textContent=st.code?st.code.replace(/(\d{3})(\d{3})/,'$1 $2'):'——';$('linkName').textContent=st.name||'This PC';
+    const a=(st.addresses||[]).map(x=>x.ip);$('linkAddr').textContent=a.length?a.join(' · '):'No network found';
+    $('linkHelp').textContent=st.error?'The link couldn’t start: '+st.error:on?`Connected: ${(st.clients||[]).join(', ')}.`:'On your phone: Model › PC ↔ phone link › Find my PC, then enter this code. Connect the phone by USB tethering, Bluetooth tethering, or the same Wi-Fi. If Windows asks, allow Reelbox on private networks.';
+  }else{
+    const sv=linkSaved();$('linkDrop').hidden=!on;$('linkFind').hidden=on;
+    if(sv&&!$('linkIP').value)$('linkIP').value=sv.ip;
+    $('linkHelp').textContent=on?`Connected to ${link.pcName||'your PC'}. Changes on either side show up on the other.`:'Open Reelbox on your Windows PC. Join the same Wi-Fi, or turn on USB tethering (phone plugged in) or Bluetooth tethering in your phone’s Hotspot & tethering settings. Then tap Find my PC.';
+  }
+}
+async function linkConnect(ip,port,code){
+  const sv=linkSaved();linkMsg(`Connecting to ${ip}…`);
+  try{const w=await link.connect(ip,port,code,sv&&sv.ip===ip?sv.token:undefined);localStorage.setItem(LK,JSON.stringify({ip,port:port||47800,token:w.token,name:w.name}));$('linkPin').value='';$('linkFound').innerHTML=''}
+  catch(e){linkMsg(e.message||String(e))}
+  linkUI();
+}
+$('linkFind').addEventListener('click',()=>{
+  if(!AND||!AND.discover){linkMsg('Searching needs the Android app. Type the PC address shown in Reelbox on the PC instead.');return}
+  linkMsg('Searching for Reelbox on your network…');$('linkFind').disabled=true;
+  setTimeout(()=>{let r=[];try{r=JSON.parse(AND.discover())}catch(e){}$('linkFind').disabled=false;
+    const el=$('linkFound');el.innerHTML='';
+    if(!Array.isArray(r)||!r.length){linkMsg('No PC found. Check that Reelbox is open on the PC and both are on the same network (Wi-Fi, USB or Bluetooth tethering). You can also type its address.');return}
+    linkMsg(`Found ${r.length} PC${r.length>1?'s':''}. Tap one, then enter its code if asked.`);
+    for(const pc of r){const b=document.createElement('button');b.className='btn';b.textContent=`💻 ${pc.name||'PC'}  ·  ${pc.ip}`;b.addEventListener('click',()=>{$('linkIP').value=pc.ip;const sv=linkSaved();if(sv&&sv.ip===pc.ip&&sv.token)linkConnect(pc.ip,pc.port);else{$('linkPin').focus();linkMsg('Enter the 6-digit code shown on the PC, then Connect.')}});el.append(b)}
+  },60);
+});
+$('linkGo').addEventListener('click',()=>{const ip=$('linkIP').value.trim().replace(/^ws:\/\//,'').replace(/:\d+$/,'');if(!ip){linkMsg('Enter the PC address');return}linkConnect(ip,47800,$('linkPin').value.replace(/\D/g,''))});
+$('linkDrop').addEventListener('click',()=>{link.close();linkUI()});
+$('linkNewCode').addEventListener('click',async()=>{if(link.desk){link.status=await link.desk.linkNewCode();linkUI();linkMsg('New code made. Paired phones need to pair again.')}});
+$('linkSync').addEventListener('change',e=>{S.link.sync=e.target.checked;persist()});
+$('linkFollow').addEventListener('change',e=>{S.link.follow=e.target.checked;persist()});
+$('linkSendModel').addEventListener('click',async()=>{await renderLib();linkSendItem(libItems.find(x=>x.id===curLib),'push')});
+$('linkBrowse').addEventListener('click',()=>{$('linkLib').innerHTML='<p class="note">Asking…</p>';link.send({t:'lib?'})});
+$('resLink').addEventListener('click',async()=>{
+  let blob=resBlob;
+  try{if(!blob&&resNative)blob=await (await fetch('/encoded/latest.mp4?'+Date.now())).blob();
+    if(!blob){$('resMsg').textContent='Nothing to send';return}
+    await link.sendFile({kind:'loop',name:resName},blob,p=>$('resMsg').textContent=`Sending… ${Math.round(p*100)}%`);
+    $('resMsg').textContent=link.isPC?'Sent to your phone.':'Sent to your PC — set it as the desktop wallpaper there.'}
+  catch(e){$('resMsg').textContent='Couldn’t send: '+(e.message||e)}
+});
+// keep the phone connected: reconnect to the last PC when the app comes back
+function linkAuto(){if(link.isPC||link.connected)return;const sv=linkSaved();if(sv&&sv.token)link.connect(sv.ip,sv.port,undefined,sv.token).then(()=>linkUI()).catch(()=>linkUI())}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)linkAuto()});
+setTimeout(linkAuto,1500);
+linkUI();
+// ---------- Windows wallpaper controls ----------
+async function winWpUI(){
+  if(!DESK)return;$('winWp').hidden=false;
+  const st=await DESK.wallpaperStatus();$('winWpStatus').textContent=st.live?`Live wallpaper playing: ${st.file.replace(/^\d+_/,'')}. It keeps running from the tray when you close Reelbox.`:'Record a loop below, then choose “Set as desktop wallpaper”. Loops sent from your phone can be set here too.';
+  $('winWpStop').disabled=!st.live;$('winWpBoot').checked=!!st.startup;
+}
+if(DESK){
+  $('winWpStop').addEventListener('click',async()=>{await DESK.stopWallpaper();winWpUI()});
+  $('winWpBoot').addEventListener('change',async e=>{await DESK.wallpaperStartup(e.target.checked);winWpUI()});
+  $('winWpStill').addEventListener('click',async()=>{if(!model){toast('Open a model first');return}renderFrame(0);canvas.toBlob(async b=>{const r=await DESK.setWallpaper('reelbox still.png',await b.arrayBuffer(),'image');toast(r==='ok'?'Desktop wallpaper set':'Couldn’t set it: '+r,4000);winWpUI()},'image/png')});
+  winWpUI();
+}
+
 // ---------- VR skin suit (WebXR, Meta Quest) ----------
 const vrs=new VRSession(renderer,scene,camera);let vrSolver=null,vrSaved=null,vrLast=0;
 function vrUI(){
@@ -1237,7 +1411,7 @@ const posed=()=>!!(poser&&poser.active);
 if(window.claude&&window.claude.use)window.claude.use('sample').then(f=>{SAMPLE=f;claudeUI()}).catch(()=>{});
 function getPoser(){
   if(!model)return null;
-  if(!poser)poser=new Poser(model);
+  if(!poser){poser=new Poser(model);if(poser.ok){const sp=poser.setPose.bind(poser);poser.setPose=(spec,sec)=>{const r=sp(spec,sec);if(link.connected&&S.link.follow&&!window.__linkRx)link.send({t:'pose',spec});return r}}}
   return poser;
 }
 const getKey=()=>{try{return localStorage.getItem('reelbox_key')||''}catch(e){return ''}};
@@ -1759,8 +1933,8 @@ $('bShot').addEventListener('click',()=>{
   canvas.toBlob(b=>{if(b)saveFile(`${(lastModel?.name||'reelbox').replace(/\.\w+$/,'')} snapshot.png`,b)},'image/png');
 });
 $('resSave').addEventListener('click',()=>{if(resNative){const r=AND.encSave(resName);$('resMsg').textContent=r==='ok'?'Saved to your gallery (Movies/Reelbox)':'Couldn’t save: '+r;return}if(resBlob)saveFile(resName,resBlob,$('resMsg'))});
-if(AND){$('resWall').hidden=false;$('resSave').classList.remove('pri')}
-$('resWall').addEventListener('click',async()=>{if(resNative){const r=AND.encWallpaper();$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r;setTimeout(wpStatus,4000);return}if(!resBlob)return;$('resMsg').textContent='Preparing…';try{const r=await sendToAndroid(resBlob,resName,'wallpaper');$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r}catch(e){$('resMsg').textContent='Couldn’t set the wallpaper'}});
+if(AND||DESK){$('resWall').hidden=false;$('resSave').classList.remove('pri')}if(DESK)$('resWall').textContent='Set as desktop wallpaper';
+$('resWall').addEventListener('click',async()=>{if(DESK){if(!resBlob)return;$('resMsg').textContent='Setting your desktop wallpaper…';const r=await DESK.setWallpaper(resName,await resBlob.arrayBuffer(),'video');$('resMsg').textContent=r==='ok'?'Done — it now plays behind your desktop icons. Close Reelbox and it keeps running from the tray.':'Couldn’t set it: '+r;winWpUI();return}if(resNative){const r=AND.encWallpaper();$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r;setTimeout(wpStatus,4000);return}if(!resBlob)return;$('resMsg').textContent='Preparing…';try{const r=await sendToAndroid(resBlob,resName,'wallpaper');$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r}catch(e){$('resMsg').textContent='Couldn’t set the wallpaper'}});
 function wpStatus(){if(AND&&AND.wallpaperStatus)try{$('wpStatus').textContent='Wallpaper status: '+AND.wallpaperStatus()}catch(e){}}
 wpStatus();document.addEventListener('visibilitychange',()=>{if(!document.hidden)wpStatus()});
 window.reelBack=()=>{if($('result').classList.contains('on')){$('result').classList.remove('on');return true}if(cine.on){if(rec)finishRec(true);else stopCinema();return true}return false};
