@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        s.setTextZoom(Math.min(s.getTextZoom(), 115));
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         web.setBackgroundColor(0xFF0B0D12);

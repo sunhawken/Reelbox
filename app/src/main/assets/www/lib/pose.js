@@ -11,7 +11,7 @@ export const PARTS = ['pelvis', 'spine', 'chest', 'neck', 'head',
   'upperArm_L', 'forearm_L', 'hand_L', 'upperArm_R', 'forearm_R', 'hand_R',
   'thigh_L', 'shin_L', 'foot_L', 'thigh_R', 'shin_R', 'foot_R'];
 
-function sideOf(n) {
+export function sideOf(n) {
   const s = n.toLowerCase().replace(/^mixamorig\d*[:_]?/, '');
   if (/^left|left$|[._\- ]left|left[._\- ]/.test(s)) return 'L';
   if (/^right|right$|[._\- ]right|right[._\- ]/.test(s)) return 'R';

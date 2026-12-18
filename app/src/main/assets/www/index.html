@@ -86,12 +86,14 @@ body.cine #fxPanel{display:none}
 </div>
 
 <style>
-#sheet{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:44dvh;padding-bottom:env(safe-area-inset-bottom)}
+#sheet{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:44dvh;padding-bottom:env(safe-area-inset-bottom);overflow:hidden;min-width:0}
 #sheet.min #panes{display:none}
-#tabs{display:flex;gap:4px;padding:6px 8px;border-bottom:1px solid var(--line);overflow-x:auto}
-#tabs button{flex:1;min-height:44px;border:0;background:none;border-radius:10px;color:var(--mute);font-weight:600;white-space:nowrap;padding:0 10px}
+#tabs{display:flex;gap:2px;padding:6px 6px;border-bottom:1px solid var(--line);overflow:hidden;flex:none;position:relative;z-index:2;background:var(--panel);container-type:inline-size}
+#tabs button{flex:1 1 0;min-width:0;min-height:44px;border:0;background:none;border-radius:10px;color:var(--mute);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px;font-size:clamp(10px,3.55cqi,15px);letter-spacing:-.01em;touch-action:manipulation}
 #tabs button[aria-selected=true]{background:var(--card);color:var(--ink)}
-#tabs #bMin{flex:none;width:44px}
+#tabs #bMin{flex:none;width:40px;padding:0}
+#tabs [data-tab=anim]{flex-grow:1.35}#tabs [data-tab=cine]{flex-grow:1.2}#tabs [data-tab=pose],#tabs [data-tab=look]{flex-grow:.8}
+#panes{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 #panes{overflow-y:auto;padding:12px 14px 18px}
 .pane{display:none;gap:14px;flex-direction:column}
 .pane.on{display:flex}
@@ -102,7 +104,7 @@ body.cine #fxPanel{display:none}
 .tog{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:14px}
 .tog input{width:20px;height:20px;accent-color:var(--acc)}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-input[type=range]{width:100%;height:32px;accent-color:var(--acc)}
+input[type=range]{width:100%;max-width:100%;box-sizing:border-box;height:32px;accent-color:var(--acc);touch-action:pan-y}
 select{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 10px;font-size:16px}
 input[type=color]{width:100%;height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:4px}
 #stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -239,6 +241,18 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
     </section>
 
     <section class="pane" data-pane="pose">
+      <div class="help" id="vrBox" style="margin-bottom:10px" hidden>
+        <b>VR skin suit (Meta Quest)</b>
+        <p class="note" id="vrStatus" style="margin:4px 0 8px">Wear the model in VR: it follows your head and hands, copies your fingers, and its legs step as you move.</p>
+        <div class="row"><button class="btn pri" id="vrGo" disabled>Enter VR</button></div>
+        <div class="grid2" style="margin-top:8px">
+          <label class="tog"><input type="checkbox" id="vrMirror">Mirror wall</label><label class="tog"><input type="checkbox" id="vrHide">Hide my own head</label>
+          <label class="tog"><input type="checkbox" id="vrMove">Stick movement</label>
+        </div>
+        <div style="margin-top:6px"><div class="lbl"><span>Mirror distance</span><span id="vVrDist"></span></div><input type="range" id="vrDist" min="0.8" max="3" step="0.1"></div>
+        <div><div class="lbl"><span>Body size</span><span id="vVrSize"></span></div><input type="range" id="vrSize" min="0.8" max="1.3" step="0.01"></div>
+        <p class="note" style="margin-top:6px">In VR: hands or controllers both work. Left stick moves, right stick turns, A/X moves the mirror in front of you, B/Y re-fits the body (stand up straight).</p>
+      </div>
       <div class="help" id="liveBox" style="margin-bottom:10px">
         <b>Live body (camera)</b>
         <p class="note" id="liveStatus" style="margin:4px 0 8px">Move in front of your phone camera and the model copies you live. Prop the phone up and step back so your whole body is in view.</p>
@@ -370,6 +384,7 @@ import {unzipSync,zipSync,strToU8,strFromU8} from 'three/addons/libs/fflate.modu
 import {Soft} from './lib/soft.js';
 import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
+import {BodySolver,VRSession} from './lib/vr.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
@@ -391,12 +406,13 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
 S.soft={...DEF.soft,...(S.soft||{})};
 S.live={...DEF.live,...(S.live||{})};
+S.vr={...DEF.vr,...(S.vr||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
@@ -1064,6 +1080,48 @@ function importMotions(list,src){
 motionUI();
 
 
+
+// ---------- VR skin suit (WebXR, Meta Quest) ----------
+const vrs=new VRSession(renderer,scene,camera);let vrSolver=null,vrSaved=null,vrLast=0;
+function vrUI(){
+  const V=S.vr;$('vrMirror').checked=V.mirror;$('vrHide').checked=V.hideHead;$('vrMove').checked=V.move;
+  $('vrDist').value=V.mirrorDist;$('vVrDist').textContent=(+V.mirrorDist).toFixed(1)+' m';$('vrSize').value=V.size;$('vVrSize').textContent=Math.round(V.size*100)+'%';
+  $('vrGo').textContent=vrs.session?'Exit VR':'Enter VR';
+}
+VRSession.supported().then(ok=>{$('vrGo').disabled=!ok;if(!ok)$('vrStatus').textContent='Open Reelbox in the Meta Quest Browser to enter VR (this device has no VR headset). Load your model there first.'});
+function vrTick(time,frame){
+  const t=time/1000,dt=Math.min(0.05,vrLast?t-vrLast:1/72);vrLast=t;
+  if(!frame||!model||!vrSolver)return;
+  physPre();
+  vrs.frame(frame,dt,vrSolver);
+  physPost(dt);
+  renderer.render(scene,camera);
+}
+async function vrStart(){
+  if(!model){toast('Open a model first');return}
+  const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
+  if(live.on)liveStop();stopMotion(false);if(mixer){mixer.stopAllAction();action=null;paused=true;$('aPlay').textContent='Play'}
+  vrSaved={pos:root.position.clone(),quat:root.quaternion.clone(),scale:root.scale.clone()};
+  vrSolver=new BodySolver(root,model,P);
+  try{
+    await vrs.start({...S.vr},{onEnd:vrEnd});
+    vrs.setMirror(S.vr.mirror,S.vr.mirrorDist);
+    vrLast=0;renderer.setAnimationLoop(vrTick);
+    $('vrStatus').textContent=`In VR. Stand up straight for a moment so the body fits you.${vrSolver.fingerCount?` ${vrSolver.fingerCount} fingers follow your hands.`:' (No finger bones found on this rig.)'}`;
+  }catch(e){vrSolver=null;$('vrStatus').textContent='Couldn’t start VR: '+(e&&e.message||e)}
+  vrUI();
+}
+function vrEnd(){
+  renderer.setAnimationLoop(null);renderer.xr.enabled=false;
+  if(vrSaved&&root){root.position.copy(vrSaved.pos);root.quaternion.copy(vrSaved.quat);root.scale.copy(vrSaved.scale);root.updateMatrixWorld(true)}
+  vrSolver=null;if(poser&&poser.ok)poser.reset();resize();frameView('front');
+  $('vrStatus').textContent='Left VR.';vrUI();
+}
+$('vrGo').addEventListener('click',()=>vrs.session?vrs.end():vrStart());
+for(const [id,k] of [['vrMirror','mirror'],['vrHide','hideHead'],['vrMove','move']])$(id).addEventListener('change',e=>{S.vr[k]=e.target.checked;persist();if(vrs.opts)vrs.opts[k]=S.vr[k];vrUI()});
+for(const [id,k] of [['vrDist','mirrorDist'],['vrSize','size']])$(id).addEventListener('input',e=>{S.vr[k]=+e.target.value;persist();if(vrs.opts)vrs.opts[k]=S.vr[k];vrUI()});
+vrUI();
+
 // ---------- Live body capture (phone camera → model) ----------
 const live=new LiveCapture('./mp/');
 let liveRecT=null,liveKeys=[],liveLastK=0,livePipT=0,liveTakes=0;
@@ -1604,6 +1662,7 @@ function renderFrame(dt){
 const clock=new THREE.Clock();let uiTick=0;
 function tick(){
   requestAnimationFrame(tick);
+  if(renderer.xr.isPresenting)return;
   const dt=Math.min(clock.getDelta(),0.1);
   if(rec&&rec.native)return;
   physPre();
