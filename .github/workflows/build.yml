@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      debug:
+        description: 'Build a debuggable APK (for testing with chrome://inspect; never released)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -50,9 +55,15 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: ${{ format('1.0.{0}', github.run_number) }}
+          DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
-          gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk Reelbox.apk
+          if [ "$DEBUG_APK" = "true" ]; then
+            gradle --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk Reelbox.apk
+          else
+            gradle --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk Reelbox.apk
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
