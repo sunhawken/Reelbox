@@ -8,7 +8,6 @@ const fs = require('fs');
 const os = require('os');
 const dgram = require('dgram');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 
@@ -105,6 +104,7 @@ function win32() {
   try {
     const koffi = require('koffi'), u = koffi.load('user32.dll');
     const EnumProc = koffi.proto('bool __stdcall EnumWindowsProc(intptr_t hwnd, intptr_t lp)');
+    koffi.struct('RECT', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' });
     W32 = {
       koffi, EnumProc,
       FindWindowW: u.func('intptr_t __stdcall FindWindowW(str16 cls, str16 name)'),
@@ -114,18 +114,29 @@ function win32() {
       SetParent: u.func('intptr_t __stdcall SetParent(intptr_t child, intptr_t parent)'),
       SystemParametersInfoW: u.func('bool __stdcall SystemParametersInfoW(uint32_t action, uint32_t param, str16 pv, uint32_t ini)'),
       ShowWindow: u.func('bool __stdcall ShowWindow(intptr_t hwnd, int cmd)'),
+      RedrawWindow: u.func('bool __stdcall RedrawWindow(intptr_t hwnd, void *rect, intptr_t rgn, uint32_t flags)'),
+      GetParent: u.func('intptr_t __stdcall GetParent(intptr_t hwnd)'),
+      GetWindowLongPtrW: u.func('intptr_t __stdcall GetWindowLongPtrW(intptr_t hwnd, int idx)'),
+      SetWindowLongPtrW: u.func('intptr_t __stdcall SetWindowLongPtrW(intptr_t hwnd, int idx, intptr_t v)'),
+      SetWindowPos: u.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
+      GetWindowRect: u.func('bool __stdcall GetWindowRect(intptr_t hwnd, _Out_ RECT *r)'),
     };
   } catch (e) { console.warn('win32 unavailable', e); W32 = false; }
   return W32;
 }
 const hwndOf = bw => { const b = bw.getNativeWindowHandle(); return b.length >= 8 ? b.readBigInt64LE(0) : BigInt(b.readInt32LE(0)); };
 const nz = h => h !== 0 && h !== 0n && h != null;
-/** the desktop layer window that sits behind the icons */
+/** where to put the wallpaper window: { parent, below } — `below` is the icon view to sit under (24H2+), or 0 */
 function desktopLayer() {
   const w = win32(); if (!w) return null;
   const progman = w.FindWindowW('Progman', null); if (!nz(progman)) return null;
   w.SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, 0, 1000, [0]);   // ask Explorer to spawn the WorkerW layer
   w.SendMessageTimeoutW(progman, 0x052C, 0, 0, 0, 1000, [0]);
+  // Windows 11 24H2 and later: the icons (SHELLDLL_DefView) live inside Progman, with the wallpaper WorkerW
+  // as a child of Progman under them. We become a child of Progman, between the two.
+  const innerView = w.FindWindowExW(progman, 0, 'SHELLDLL_DefView', null);
+  if (nz(innerView)) return { parent: progman, below: innerView };
+  // Windows 10 / older 11: the icons live in a top-level WorkerW; the wallpaper WorkerW is the next one after it
   let worker = 0;
   const cb = w.koffi.register((hwnd) => {
     const view = w.FindWindowExW(hwnd, 0, 'SHELLDLL_DefView', null);
@@ -133,11 +144,20 @@ function desktopLayer() {
     return true;
   }, w.koffi.pointer(w.EnumProc));
   try { w.EnumWindows(cb, 0); } finally { w.koffi.unregister(cb); }
-  if (!nz(worker)) { const inner = w.FindWindowExW(progman, 0, 'WorkerW', null); worker = nz(inner) ? inner : progman; }   // Windows 11 24H2 layout
-  return worker;
+  return nz(worker) ? { parent: worker, below: 0 } : null;
 }
-function readRegWallpaper() {
-  return new Promise(res => execFile('reg', ['query', 'HKCU\\Control Panel\\Desktop', '/v', 'WallPaper'], (e, out) => { const m = !e && /WallPaper\s+REG_SZ\s+(.*)/i.exec(out || ''); res(m ? m[1].trim() : ''); }));
+/** pin a window into the desktop layer, covering the primary screen (physical pixels, so any DPI scaling works) */
+function pinToDesktop(bw, layer) {
+  const w = win32(), h = Number(hwndOf(bw));
+  const GWL_STYLE = -16, WS_CHILD = 0x40000000, WS_POPUP = 0x80000000;
+  const style = BigInt(w.GetWindowLongPtrW(h, GWL_STYLE));
+  w.SetWindowLongPtrW(h, GWL_STYLE, Number((style & ~BigInt(WS_POPUP)) | BigInt(WS_CHILD)));
+  w.SetParent(h, layer.parent);
+  const pr = {}; w.GetWindowRect(layer.parent, pr);
+  const r = screen.dipToScreenRect(null, screen.getPrimaryDisplay().bounds);   // physical pixels
+  // SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED (+ SWP_NOZORDER when there is nothing to sit under)
+  w.SetWindowPos(h, layer.below || 0, r.x - pr.left, r.y - pr.top, r.width, r.height, 0x0010 | 0x0040 | 0x0020 | (layer.below ? 0 : 0x0004));
+  bw.showInactive();   // Chromium only paints once Electron itself has shown the window (else it stays blank white)
 }
 function setStill(file) {
   const w = win32(); if (!w) return 'Windows wallpaper control isn’t available';
@@ -146,24 +166,22 @@ function setStill(file) {
 function stopLive(refresh = true) {
   if (wp.win) { try { wp.win.destroy(); } catch (e) { } wp.win = null; }
   cfg.live = null; saveCfg(); updateTray();
-  if (refresh) readRegWallpaper().then(f => { if (f) setStill(f); });   // repaint the normal wallpaper
+  // repaint the normal wallpaper. (Not by re-applying the registry file: that would turn Spotlight / slideshow into a fixed picture.)
+  if (refresh && wp.layer) try { win32().RedrawWindow(wp.layer.parent, null, 0, 0x1 | 0x4 | 0x80 | 0x100); } catch (e) { }   // INVALIDATE|ERASE|ALLCHILDREN|UPDATENOW
+  // the window was only kept (hidden) for the wallpaper: with no wallpaper and no tray icon, really quit
+  if (refresh && (!win || !win.isVisible())) { quitting = true; app.quit(); }
 }
 function startLive(file) {
   if (process.platform !== 'win32') return 'Live wallpapers only work on Windows';
-  const layer = desktopLayer(); if (!nz(layer)) return 'Couldn’t find the Windows desktop layer';
+  const layer = desktopLayer(); if (!layer) return 'Couldn’t find the Windows desktop layer';
   if (wp.win) try { wp.win.destroy(); } catch (e) { }
-  const all = screen.getAllDisplays(), minX = Math.min(...all.map(d => d.bounds.x)), minY = Math.min(...all.map(d => d.bounds.y));
   const pb = screen.getPrimaryDisplay().bounds;
   const html = path.join(path.dirname(file), 'wallpaper.html');
   fs.writeFileSync(html, `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:cover}</style><video src="${encodeURIComponent(path.basename(file))}" autoplay loop muted playsinline></video>`);
   const bw = new BrowserWindow({ x: pb.x, y: pb.y, width: pb.width, height: pb.height, frame: false, show: false, skipTaskbar: true, focusable: false, resizable: false, hasShadow: false, backgroundColor: '#000000', webPreferences: { backgroundThrottling: false } });
   bw.setMenu(null); bw.loadFile(html);
-  bw.once('ready-to-show', () => {
-    const w = win32(); w.SetParent(Number(hwndOf(bw)), layer);
-    bw.setBounds({ x: pb.x - minX, y: pb.y - minY, width: pb.width, height: pb.height });
-    bw.showInactive();
-  });
-  wp.win = bw; wp.file = file; cfg.live = file; saveCfg(); updateTray();
+  bw.once('ready-to-show', () => { try { pinToDesktop(bw, layer); } catch (e) { console.warn('wallpaper pin failed', e); } });
+  wp.win = bw; wp.file = file; wp.layer = layer; cfg.live = file; saveCfg(); updateTray();
   return 'ok';
 }
 ipcMain.handle('wallpaper-set', async (e, name, buf, kind) => {

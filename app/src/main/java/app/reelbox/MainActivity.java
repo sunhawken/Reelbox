@@ -69,6 +69,8 @@ public class MainActivity extends Activity {
         s.setTextZoom(Math.min(s.getTextZoom(), 115));
         s.setAllowFileAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);   // local PC link (ws:// on your own network)
+        // debug builds only (CI "debug" run): lets chrome://inspect reach the page over USB. Release builds stay closed.
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
         s.setAllowContentAccess(true);
         web.setBackgroundColor(0xFF0B0D12);
 
