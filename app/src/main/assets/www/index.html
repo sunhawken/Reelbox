@@ -1164,7 +1164,9 @@ async function linkOnMsg(m){
   if(m.t==='lib?'){await renderLib();link.send({t:'lib',items:libItems.map(x=>({key:x.key,name:x.name,size:sizeOf(x),thumb:x.thumb}))});return}
   if(m.t==='lib'){linkShowLib(m.items);return}
   if(m.t==='motion'&&S.link.follow){if(!model)return;if(m.stop){stopMotion();return}if(m.kind==='proc'&&MOTIONS[m.key])startMotion({kind:'proc',key:m.key});else if(m.src)startMotion({kind:'keys',idx:-1,title:m.src.title,dur:+m.src.duration||1,src:m.src});return}
-  if(m.t==='pose'&&S.link.follow){const P=model&&getPoser();if(!P||!P.ok)return;if(m.spec)P.setPose(m.spec,0.4);else P.reset();return}
+  if(m.t==='pose'&&S.link.follow){const P=model&&getPoser();if(!P||!P.ok)return;   // same path as a local click (stops motion / clip first)
+    if(m.spec){applyPose(m.spec,m.spec.title||'',false);$('poseMsg').textContent='Posed from the other side: '+(m.spec.title||'pose')}
+    else{motion=null;motionUI();P.reset();if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}return}
 }
 async function linkOnFile(meta,blob){
   if(meta.kind==='model'){
@@ -1204,7 +1206,7 @@ function linkUI(){
   if(pc){
     $('linkCode').textContent=st.code?st.code.replace(/(\d{3})(\d{3})/,'$1 $2'):'——';$('linkName').textContent=st.name||'This PC';
     const a=(st.addresses||[]).map(x=>x.ip);$('linkAddr').textContent=a.length?a.join(' · '):'No network found';
-    $('linkHelp').textContent=st.error?'The link couldn’t start: '+st.error:on?`Connected: ${(st.clients||[]).join(', ')}.`:'On your phone: Model › PC ↔ phone link › Find my PC, then enter this code. Connect the phone by USB tethering, Bluetooth tethering, or the same Wi-Fi. If Windows asks, allow Reelbox on private networks.';
+    $('linkHelp').textContent=st.error?'The link couldn’t start: '+st.error:on?`Connected: ${(st.clients||[]).join(', ')}.`:'On your phone: Model › PC ↔ phone link › Find my PC, then enter this code. Connect the phone by USB tethering, Bluetooth tethering, or the same Wi-Fi. If Windows asks, allow Reelbox, ticking Public networks too for USB or Bluetooth tethering (Windows files those under Public).';
   }else{
     const sv=linkSaved();$('linkDrop').hidden=!on;$('linkFind').hidden=on;
     if(sv&&!$('linkIP').value)$('linkIP').value=sv.ip;

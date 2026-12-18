@@ -11,8 +11,10 @@ export class Link {
     this.h = handlers; this.peer = false; this.ws = null; this.inbox = new Map(); this.desk = window.Desktop || null; this.sending = 0;
     if (this.desk) {
       this.desk.onLinkMsg(d => this.recv(d));
-      this.desk.onLinkStatus(s => { this.status = s; this.h.status && this.h.status(); });
-      this.desk.linkStatus().then(s => { this.status = s; this.h.status && this.h.status(); });
+      // the server's client list is the truth (a reloaded or newly opened window missed the 'peer' events)
+      const st = s => { this.status = s; this.peer = !!(s.clients && s.clients.length); this.h.status && this.h.status(); };
+      this.desk.onLinkStatus(st);
+      this.desk.linkStatus().then(st);
     }
   }
   get isPC() { return !!this.desk; }
