@@ -183,6 +183,22 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
       <div><div class="lbl"><span>Timeline</span><span id="aTime">0.00 / 0.00 s</span></div><input type="range" id="aScrub" min="0" max="1000" value="0"></div>
       <div><div class="lbl"><span>Speed</span><span id="vSpeed"></span></div><input type="range" data-k="speed" min="0.1" max="2" step="0.05"></div>
       <label class="tog"><input type="checkbox" data-k="inplace">In place (stop root motion walking off)</label>
+      <div class="help" id="motionBox">
+        <b>Showcase motions</b>
+        <p class="note" id="motionStatus" style="margin:4px 0 8px">In-place walk and run cycles for any rigged model, great with jiggle physics on.</p>
+        <div class="chips" id="motionChips"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="motionStop">Stop motion</button><button class="btn" id="motionImport">Import motion file</button></div>
+      </div>
+      <div class="help" id="physBox">
+        <b>Jiggle physics</b>
+        <p class="note" id="physStatus" style="margin:4px 0 8px">Soft parts react to animation, poses and bounces.</p>
+        <label class="tog"><input type="checkbox" id="physOn">Enable physics</label>
+        <div class="chips" id="physGroups" style="margin:10px 0"></div>
+        <div><div class="lbl"><span>Softness</span><span id="vSoft"></span></div><input type="range" id="physSoft" min="0" max="1" step="0.02"></div>
+        <div><div class="lbl"><span>Bounciness</span><span id="vBounce"></span></div><input type="range" id="physBounce" min="0" max="1" step="0.02"></div>
+        <div><div class="lbl"><span>Weight (sag)</span><span id="vWeight"></span></div><input type="range" id="physWeight" min="0" max="1" step="0.02"></div>
+        <div class="row" style="margin-top:8px"><button class="btn pri" id="physKick">Bounce!</button><button class="btn" id="physIdle" aria-pressed="false">Idle sway: off</button></div>
+      </div>
     </section>
 
     <section class="pane" data-pane="pose">
@@ -300,6 +316,10 @@ import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
+import {applySkin,updateSkinLight} from './lib/skin.js';
+import {Reflector} from 'three/addons/objects/Reflector.js';
+import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
+import {MOTIONS} from './lib/motion.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -314,9 +334,10 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',phys:{on:false,soft:.55,bounce:.55,weight:.15,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
+S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
 
@@ -372,6 +393,54 @@ const rim=new THREE.DirectionalLight(0xffffff,1.5);scene.add(rim);
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),new THREE.ShadowMaterial({opacity:0.38}));
 floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
 const grid=new THREE.GridHelper(10,20,0x667089,0x394052);grid.position.y=0.001;grid.material.transparent=true;grid.material.opacity=0.45;scene.add(grid);
+// contact shadow blob under the model
+const contact=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');const g=x.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(.45,'rgba(0,0,0,.55)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,128,128);
+  const t=new THREE.CanvasTexture(c);const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:t,transparent:true,depthWrite:false,opacity:.5,fog:false}));m.rotation.x=-Math.PI/2;m.position.y=.003;m.renderOrder=1;scene.add(m);return m})();
+fx.rays.hide=()=>{const l=[grid,floor,contact,mirror].filter(o=>o&&o.visible);l.forEach(o=>o.visible=false);return l};
+let shadowType=null,mirror=null,mirrorRes=0;
+const MirrorShader={uniforms:{color:{value:null},tDiffuse:{value:null},textureMatrix:{value:null},uOpacity:{value:.45},uFade:{value:3}},
+ vertexShader:'uniform mat4 textureMatrix;varying vec4 vUv;varying vec2 vL;void main(){vUv=textureMatrix*vec4(position,1.);vL=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:'uniform vec3 color;uniform sampler2D tDiffuse;uniform float uOpacity,uFade;varying vec4 vUv;varying vec2 vL;void main(){vec4 b=texture2DProj(tDiffuse,vUv);float a=uOpacity*(1.-smoothstep(uFade*.25,uFade,length(vL)));gl_FragColor=vec4(b.rgb*color,a);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}'};
+function mirrorSet(){
+  const r=S.fx.refl,want=S.fx.on&&r.on;
+  const res=+r.res||.5;
+  if(mirror&&(!want||res!==mirrorRes)){scene.remove(mirror);mirror.dispose();mirror=null}
+  if(!want)return;
+  if(!mirror){
+    const w=Math.round((canvas.width||1024)*res),h=Math.round((canvas.height||1024)*res);mirrorRes=res;
+    mirror=new Reflector(new THREE.PlaneGeometry(40,40),{textureWidth:w,textureHeight:h,shader:MirrorShader,clipBias:.003});
+    mirror.material.transparent=true;mirror.material.depthWrite=false;mirror.rotation.x=-Math.PI/2;mirror.position.y=-0.002;mirror.renderOrder=-1;scene.add(mirror);
+  }
+  mirror.material.uniforms.uOpacity.value=r.strength;mirror.material.uniforms.uFade.value=Math.max(.3,R*6*r.fade);mirror.getRenderTarget&&0;
+  mirror.material.uniforms.color.value.set(r.tint);
+}
+function applyEnv(){
+  const F=S.fx,on=F.on;
+  mirrorSet();
+  // fog
+  if(on&&F.fog.on){const col=F.fog.match?S.bgBot:F.fog.color;if(!scene.fog||!scene.fog.isFogExp2)scene.fog=new THREE.FogExp2(col,F.fog.density);scene.fog.color.set(col);scene.fog.density=F.fog.density*(2/Math.max(R,.1))*.5}
+  else scene.fog=null;
+  // shadows
+  const sh=F.shadow;S.shadow=sh.on;const cb=document.querySelector('[data-k=shadow]');if(cb)cb.checked=sh.on;
+  floor.visible=sh.on;key.castShadow=sh.on;floor.material.opacity=sh.strength;
+  const want=sh.softness>.05?THREE.VSMShadowMap:THREE.PCFSoftShadowMap;
+  if(want!==shadowType){shadowType=want;renderer.shadowMap.type=want;scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.needsUpdate=true)})}
+  key.shadow.radius=1+sh.softness*14;key.shadow.blurSamples=16;
+  const q=+sh.quality||2048;if(key.shadow.mapSize.x!==q){key.shadow.mapSize.set(q,q);if(key.shadow.map){key.shadow.map.dispose();key.shadow.map=null}}
+  contact.visible=sh.on&&sh.contact>0.01&&!!model;contact.material.opacity=sh.contact*.8;contact.scale.setScalar(Math.max(.3,R*1.1));
+  if(model)model.traverse(o=>{if(o.isMesh)o.receiveShadow=sh.self&&sh.on});
+  // skin
+  if(model){applySkin(model,{...F.skin,on:on&&F.skin.on});applyModelFlags()}
+}
+const _sun=new THREE.Vector3(),_dir=new THREE.Vector3();
+function placeSun(){
+  const r=S.fx.rays,far=Math.max(R,.5)*14,el=r.elevation*Math.PI/180;
+  if(r.mode==='key')_dir.copy(key.position).sub(key.target.position).setY(0).normalize();
+  else _dir.subVectors(C,camera.position).setY(0).normalize();
+  if(_dir.lengthSq()<1e-6)_dir.set(0,0,-1);
+  _sun.copy(C).addScaledVector(_dir,far*Math.cos(el));_sun.y+=far*Math.sin(el);
+  fx.rays.sunPos.copy(_sun);
+}
 
 // post overlay: vignette, grain, letterbox
 const post=new THREE.Scene();const postCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
@@ -399,6 +468,7 @@ manager.onLoad=()=>cleanTextures();
 manager.addHandler(/\.tga$/i,new TGALoader(manager));
 const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
 
+let motion=null,motionT=0;
 let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
 let srcClips=[],clips=[];let lastModel=null;
 const C=new THREE.Vector3(0,1,0);let H=2,R=1.2;
@@ -429,7 +499,7 @@ async function parseModel(buf,name){
 }
 
 function disposeModel(){
-  poser=null;
+  poser=null;jiggle=null;motion=null;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
   root.traverse(o=>{if(o.isMesh){o.geometry.dispose();mats(o).forEach(m=>m&&m.dispose())}});
@@ -459,7 +529,7 @@ async function loadModel(buf,name){
     srcClips=anims.slice();rebuildClips();
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
-    renderStats(st);applyAll();frameView('front');
+    renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);
     if(clips.length)playClip(0);
     setTimeout(cleanTextures,4000);
     toast(`Loaded ${name}`);ok=true;
@@ -496,6 +566,7 @@ function renderClips(){
 }
 function playClip(i,fade=0.25){
   if(!mixer||!clips[i])return;clipIdx=i;
+  if(motion)stopMotion(false);
   if(poser&&poser.active){poser.reset();poseUI()}
   const a=mixer.clipAction(clips[i]);
   if(action&&action!==a)action.fadeOut(fade);
@@ -661,8 +732,13 @@ const IC={
  fxaa:'<path d="M3 18h3v-3h3v-3h3V9h3V6h3" fill="none" stroke="#9aa3b5" stroke-width="1.6"/><path d="M3 19C9 18 15 12 21 5" fill="none" stroke="#7cf0c5" stroke-width="2.2" stroke-linecap="round"/>',
  sharpen:'<path d="M12 3l8 9-8 9-8-9z" fill="none" stroke="#7cf0c5" stroke-width="2"/><path d="M12 7l4.5 5-4.5 5" fill="none" stroke="#7cf0c5" stroke-width="1.5"/>',
  pixel:'<g fill="#ff8ac2"><rect x="4" y="4" width="5" height="5"/><rect x="15" y="4" width="5" height="5"/><rect x="9.5" y="9.5" width="5" height="5"/><rect x="4" y="15" width="5" height="5"/><rect x="15" y="15" width="5" height="5"/></g>',
+ rays:'<circle cx="12" cy="7" r="3" fill="#ffe08a"/><g stroke="#ffe08a" stroke-width="1.6" stroke-linecap="round" opacity=".85"><path d="M12 11l-5 10M12 11l0 10M12 11l5 10M12 11l-9 6M12 11l9 6"/></g>',
+ fog:'<g stroke="#b9c3d8" stroke-width="2" stroke-linecap="round"><path d="M3 8h12M7 12h14M3 16h13M8 20h9"/></g>',
+ shadow:'<circle cx="10" cy="9" r="5" fill="#e8ecf5"/><ellipse cx="13" cy="19" rx="8" ry="2.6" fill="#000" opacity=".6" stroke="#9aa3b5" stroke-width="1"/>',
+ skin:'<path d="M12 3c3 4.5 6 8 6 11a6 6 0 0 1-12 0c0-3 3-6.5 6-11z" fill="#7fd3ff"/><path d="M9.5 14.5a2.6 2.6 0 0 0 2.5 2.4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+ refl:'<path d="M4 13h16" stroke="#9aa3b5" stroke-width="1.5"/><path d="M12 3l4 8H8z" fill="#e8ecf5"/><path d="M12 23l4-8H8z" fill="#e8ecf5" opacity=".35"/>',
  grain:'<g fill="#cfd6e6"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="5" r=".9"/><circle cx="18" cy="7" r="1.3"/><circle cx="8" cy="12" r="1"/><circle cx="15" cy="11" r="1.4"/><circle cx="5" cy="18" r="1.1"/><circle cx="12" cy="17" r="1.3"/><circle cx="19" cy="16" r=".9"/></g>'};
-const FXN={lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain'};
+const FXN={lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain',rays:'Sun rays',fog:'Fog',shadow:'Shadows',skin:'Skin',refl:'Reflection'};
 const lookOpts=()=>[...Object.entries(LOOKS).map(([k,v])=>[k,v.name]),...Object.keys(fx.user).map(k=>[k,k.slice(5)+' (yours)'])];
 const FXS={
  lut1:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
@@ -676,7 +752,18 @@ const FXS={
  fxaa:[['_note','note','Smooths jagged edges. No settings.']],
  sharpen:[['strength','rng',0,1,.02,'Strength'],['clamp','rng',.01,.3,.01,'Limit']],
  pixel:[['size','rng',2,24,1,'Pixel size'],['style','sel',()=>[['plain','Plain'],['8bit','8-bit color'],['dither','Dithered'],['gameboy','Game Boy']],'Style']],
- grain:[['amount','rng',0,.5,.01,'Amount'],['size','rng',.5,4,.05,'Size'],['color','chk','Colored grain']]};
+ grain:[['amount','rng',0,.5,.01,'Amount'],['size','rng',.5,4,.05,'Size'],['color','chk','Colored grain']],
+ rays:[['mode','sel',()=>[['backlight','Behind the model (always visible)'],['key','From the key light']],'Sun position'],['intensity','rng',0,2,.02,'Intensity'],['length','rng',.3,1,.01,'Ray length'],['decay','rng',.85,.99,.002,'Falloff'],['size','rng',.03,.4,.01,'Sun size'],['elevation','rng',-10,70,1,'Sun height (°)'],['color','col','Color']],
+ fog:[['density','rng',0,.5,.005,'Density'],['match','chk','Match the background color'],['color','col','Fog color']],
+ shadow:[['strength','rng',0,1,.02,'Floor shadow darkness'],['softness','rng',0,1,.02,'Softness'],['contact','rng',0,1,.02,'Contact shadow'],['self','chk','Self-shadowing (body shades itself)'],['quality','sel',()=>[['1024','Low (fast)'],['2048','Medium'],['4096','High']],'Quality']],
+ skin:[['target','sel',()=>[['skin','Skin only (not hair, eyes, nails…)'],['all','All materials']],'Apply to'],
+  ['wet','rng',0,1,.02,'Wetness'],['droplets','rng',0,1,.02,'Droplets'],['dropSize','rng',.3,3,.05,'Droplet size'],
+  ['gloss','rng',0,1,.02,'Gloss'],['spec','rng',0,1,.02,'Specular strength'],['specColor','col','Specular color'],['bump','rng',0,3,.05,'Bump strength'],
+  ['sheen','rng',0,1,.02,'Subsurface glow'],['sheenColor','col','Subsurface color'],['trans','rng',0,1,.02,'Translucency (backlit)'],['transColor','col','Translucency color'],
+  ['rim','rng',0,1,.02,'Rim light'],['rimColor','col','Rim color'],['rimPow','rng',1,8,.1,'Rim sharpness'],
+  ['irid','rng',0,1,.02,'Oil iridescence'],['refl','rng',0,2,.02,'Reflections'],['emit','rng',0,1,.02,'Emission (self-glow)'],
+  ['tintAmt','rng',0,1,.02,'Diffuse tint amount'],['tint','col','Diffuse tint color']],
+ refl:[['strength','rng',0,1,.02,'Mirror strength'],['fade','rng',.1,1,.02,'Mirror size / fade'],['res','sel',()=>[['0.25','Low (fast)'],['0.5','Medium'],['1','Sharp']],'Quality'],['tint','col','Mirror tint']]};
 const FX_LOOKS={
  'Clean':{},
  'Cinematic':{lut1:{on:true,look:'teal',strength:.7},tone:{on:true,contrast:1.08,saturation:1.05,vibrance:.15},bloom1:{on:true,strength:.3,threshold:1.15},vig:{on:true,intensity:.42},grain:{on:true,amount:.05},sharpen:{on:true,strength:.25}},
@@ -687,9 +774,13 @@ const FX_LOOKS={
  'Golden portrait':{lut1:{on:true,look:'golden',strength:.75},dof:{on:true,focus:'face',blur:.55},bloom3:{on:true,threshold:1,strength:.25},vig:{on:true,intensity:.35}},
  'Retro pixel':{pixel:{on:true,size:6,style:'8bit'},tone:{on:true,exposure:-.1,lift:.04},lut1:{on:true,look:'vintage',strength:.5}},
  'Game Boy':{pixel:{on:true,size:5,style:'gameboy'},tone:{on:true,exposure:.25}},
+ 'Golden rays':{lut1:{on:true,look:'golden',strength:.7},rays:{on:true,intensity:.8,color:'#ffd9a0',elevation:22},bloom3:{on:true,threshold:1,strength:.3,color:'#ffb070'},vig:{on:true,intensity:.35}},
+ 'Misty':{fog:{on:true,density:.16,match:true},rays:{on:true,intensity:.55,color:'#e8f0ff',elevation:35},lut1:{on:true,look:'night',strength:.35},vig:{on:true,intensity:.3}},
+ 'Showroom':{refl:{on:true,strength:.75,fade:.75},shadow:{on:true,strength:.35,softness:.4,contact:.6},bloom1:{on:true,strength:.25,threshold:1.2},vig:{on:true,intensity:.3}},
+ 'Wet look':{skin:{on:true,wet:.85,droplets:.6,gloss:.4,sheen:.2,rim:.25},bloom1:{on:true,strength:.25,threshold:1.2},tone:{on:true,contrast:1.12}},
  'Vintage':{lut1:{on:true,look:'vintage',strength:1},tone:{on:true,contrast:.92,saturation:.85,temp:.25},grain:{on:true,amount:.12,color:true},vig:{on:true,intensity:.55,color:'#1a1208'}}};
 let fxSel='lut1';
-function fxSave(){persist();fx.apply(S.fx);fxTiles()}
+function fxSave(){persist();fx.apply(S.fx);applyEnv();fxTiles()}
 function fxTiles(){
   $('fxPanel').classList.toggle('off',!S.fx.on);
   $('fxMaster').setAttribute('aria-pressed',S.fx.on);$('fxMaster').textContent=S.fx.on?'FX ON':'FX OFF';
@@ -700,7 +791,7 @@ $('fxGrid').innerHTML=Object.keys(FXN).map(k=>`<button class="fxt" data-k="${k}"
 [...$('fxGrid').children].forEach(b=>b.querySelector('span').textContent=FXN[b.dataset.k]);
 $('fxLooks').innerHTML=Object.keys(FX_LOOKS).map(()=>'<button class="chip"></button>').join('');
 [...$('fxLooks').children].forEach((b,i)=>{const n=Object.keys(FX_LOOKS)[i];b.textContent=n;b.addEventListener('click',()=>{
-  const L=FX_LOOKS[n];for(const k of Object.keys(FXN))S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})};
+  const L=FX_LOOKS[n];for(const k of Object.keys(FXN)){if(['shadow','skin','fog','rays','refl'].includes(k)&&!L[k]&&n!=='Clean')continue;if(k==='shadow'&&!L[k])continue;S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})}}
   S.fx.on=true;fxSave();fxDrawer();toast('Look: '+n)})});
 function fxDrawer(){
   const k=fxSel,d=$('fxDrawer'),cfg=S.fx[k];d.innerHTML='';
@@ -737,7 +828,7 @@ async function loadLutFile(f){
 try{const st=JSON.parse(localStorage.getItem('reelbox_luts')||'{}');for(const [k,v] of Object.entries(st)){const s2=atob(v.b64),u=new Uint8Array(s2.length);for(let i=0;i<s2.length;i++)u[i]=s2.charCodeAt(i);fx.addUserLUT(k.slice(5),{data:u,size:v.size})}}catch(e){}
 for(const k of ['lut1','lut2'])if(S.fx[k].look.startsWith('user:')&&!fx.user[S.fx[k].look])S.fx[k].look=FX_DEFAULTS[k].look;
 $('fxGrid').addEventListener('click',e=>{const b=e.target.closest('.fxt');if(!b)return;const k=b.dataset.k;
-  if(fxSel===k||!S.fx[k].on){S.fx[k].on=!S.fx[k].on;if(S.fx[k].on)S.fx.on=true}
+  if(fxSel===k||!S.fx[k].on){S.fx[k].on=!S.fx[k].on;if(S.fx[k].on&&k!=='shadow')S.fx.on=true}
   fxSel=k;fxSave();fxDrawer()});
 $('fxMaster').addEventListener('click',()=>{S.fx.on=!S.fx.on;fxSave()});
 const cmpOn=e=>{e.preventDefault();fx.bypass=true;$('fxCompare').classList.add('on')},cmpOff=()=>{fx.bypass=false;$('fxCompare').classList.remove('on')};
@@ -745,7 +836,82 @@ $('fxCompare').addEventListener('pointerdown',cmpOn);['pointerup','pointerleave'
 const fxOpen=v=>{$('fxPanel').hidden=!v;if(v){fxTiles();fxDrawer()}};
 $('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').addEventListener('click',()=>fxOpen(false));$('lookFx').addEventListener('click',()=>fxOpen(true));
 $('fLut').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)loadLutFile(f)});
-fx.apply(S.fx);fxTiles();
+fx.apply(S.fx);fxTiles();applyEnv();
+
+// ---------- Showcase motions ----------
+const MK='reelbox_motions';
+const userMotions=()=>{try{return JSON.parse(localStorage.getItem(MK)||'[]')}catch(e){return []}};
+function motionPeriod(){if(!motion)return 0;return motion.kind==='proc'?MOTIONS[motion.key].period:motion.dur}
+function driveMotion(t){
+  const P=getPoser();if(!P||!P.ok||!motion)return;
+  if(motion.kind==='proc'){const M=MOTIONS[motion.key];if(!P._rest)P._rest=P.describeRest();const ph=((t/M.period)%1+1)%1;P.drive(M.gen(P._rest,ph),M.lift?M.lift(ph):0)}
+  else{if(!motion.keys||motion.keysFor!==P){motion.keys=P.compileKeys(motion.src.keys,motion.dur);motion.keysFor=P}P.driveKeys(motion.keys,t)}
+}
+function startMotion(m){
+  if(!model){toast('Open a model first');return}
+  const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
+  if(mixer){mixer.stopAllAction();action=null}
+  paused=true;$('aPlay').textContent='Play';
+  motion=m;motionT=0;driveMotion(0);motionUI();labels();
+}
+function stopMotion(reset=true){if(!motion)return;motion=null;if(reset&&poser&&poser.ok)poser.reset();motionUI();labels()}
+function motionUI(){
+  const ups=userMotions();
+  const items=[...Object.entries(MOTIONS).map(([k,v])=>({id:'p:'+k,name:v.name})),...ups.map((u,i)=>({id:'u:'+i,name:u.title||'Motion '+(i+1),user:true}))];
+  $('motionChips').innerHTML=items.map(()=>'<button class="chip"><span></span></button>').join('');
+  [...$('motionChips').children].forEach((b,i)=>{const it=items[i];b.dataset.id=it.id;b.firstChild.textContent=it.name;if(it.user){const x=document.createElement('i');x.textContent=' ×';x.style.cssText='font-style:normal;color:var(--mute)';b.append(x)}
+    const cur=motion&&(motion.kind==='proc'?'p:'+motion.key:'u:'+motion.idx);b.setAttribute('aria-pressed',cur===it.id)});
+  $('motionStatus').textContent=motion?`Playing: ${motion.kind==='proc'?MOTIONS[motion.key].name:motion.title} — speed follows the Speed slider; cinema and wallpaper loops snap to its cycle.`:'In-place walk and run cycles for any rigged model, great with jiggle physics on.';
+}
+$('motionChips').addEventListener('click',e=>{
+  const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.id;
+  if(e.target.tagName==='I'){const l=userMotions();l.splice(+id.slice(2),1);try{localStorage.setItem(MK,JSON.stringify(l))}catch(x){}if(motion&&motion.kind==='keys')stopMotion();motionUI();return}
+  if(id.startsWith('p:'))startMotion({kind:'proc',key:id.slice(2)});
+  else{const i=+id.slice(2),u=userMotions()[i];if(u)startMotion({kind:'keys',idx:i,title:u.title,dur:+u.duration||1,src:u})}
+});
+$('motionStop').addEventListener('click',()=>stopMotion());
+$('motionImport').addEventListener('click',()=>$('fPose').click());
+function importMotions(list,src){
+  const ok=[];
+  for(const m of list){
+    if(!m||!Array.isArray(m.keys)||m.keys.length<2)continue;
+    const keys=m.keys.map(k=>({t:+k.t||0,pose:cleanSpec(k.pose||k.spec||k)})).filter(k=>k.pose);
+    if(keys.length<2)continue;
+    ok.push({title:String(m.title||'Imported motion').slice(0,40),duration:Math.max(.2,+m.duration||Math.max(...keys.map(k=>k.t))+.2),keys});
+  }
+  if(!ok.length)return 0;
+  const l=userMotions().concat(ok);try{localStorage.setItem(MK,JSON.stringify(l.slice(-30)))}catch(e){toast('Motion too big to keep after closing')}
+  motionUI();
+  const i=userMotions().length-ok.length;startMotion({kind:'keys',idx:i,title:ok[0].title,dur:ok[0].duration,src:ok[0]});
+  document.querySelector('[data-tab=anim]').click();toast(`Imported ${ok.length} motion${ok.length>1?'s':''}${src?' from '+src:''}`);
+  return ok.length;
+}
+motionUI();
+
+// ---------- Jiggle physics ----------
+let jiggle=null,idleT=0;
+function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
+function physPre(){if(jiggle&&S.phys.on)jiggle.restore()}
+function physPost(dt){
+  if(!jiggle||!S.phys.on)return;
+  jiggle.capture();
+  if(S.phys.idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
+  jiggle.step(dt,S.phys);
+}
+function physUI(){
+  const J=model?getJiggle():null,n=J?J.count:0;
+  $('physOn').checked=S.phys.on;
+  $('physStatus').textContent=!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
+  $('physGroups').innerHTML=Object.keys(JIGGLE_GROUPS).filter(k=>J&&J.counts[k]).map(k=>`<button class="chip" data-g="${k}" aria-pressed="${!!S.phys.groups[k]}"></button>`).join('');
+  [...$('physGroups').children].forEach(b=>b.textContent=JIGGLE_GROUPS[b.dataset.g].name);
+  for(const [id,k] of [['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']]){$(id).value=S.phys[k];$('v'+k[0].toUpperCase()+k.slice(1)).textContent=Math.round(S.phys[k]*100)+'%'}
+  $('physIdle').textContent='Idle sway: '+(S.phys.idle?'on':'off');$('physIdle').setAttribute('aria-pressed',S.phys.idle);
+}
+$('physOn').addEventListener('change',e=>{S.phys.on=e.target.checked;if(!S.phys.on&&jiggle)jiggle.reset();else getJiggle();persist();physUI()});
+$('physGroups').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;S.phys.groups[b.dataset.g]=!S.phys.groups[b.dataset.g];persist();physUI()});
+for(const [id,k] of [['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']])$(id).addEventListener('input',e=>{S.phys[k]=+e.target.value;persist();physUI()});
+$('physKick').addEventListener('click',()=>{if(!model)return;if(!S.phys.on){S.phys.on=true;persist()}getJiggle();jiggle&&jiggle.kick(1);physUI()});
+$('physIdle').addEventListener('click',()=>{S.phys.idle=!S.phys.idle;if(S.phys.idle&&!S.phys.on)S.phys.on=true;persist();getJiggle();physUI()});
 
 // ---------- Pose with Claude ----------
 let poser=null,SAMPLE=null,poseCtl=null;
@@ -826,6 +992,10 @@ async function askClaude(prompt,signal){
 const POSE_ERR={not_granted:'Claude access wasn’t allowed for this page.',sampling_disabled:'Claude isn’t available for this account.',rate_limited:'Claude is busy or you’ve hit a usage limit. Try again in a bit.',refused:'Claude declined that request. Try describing it differently.',invalid_json:'Claude’s reply wasn’t a pose. Try rephrasing.',session_expired:'Sign in to Claude again.'};
 async function importPoseText(text,src){
   const v=parseJSONLoose(String(text||''));
+  if(v&&(v.reelbox==='motion'||Array.isArray(v.keys)||Array.isArray(v.motions))){
+    if(!model){toast('Open a model first, then import motions',4000);return 0}
+    const n=importMotions(Array.isArray(v.motions)?v.motions:[v],src);if(!v.poses)return n;
+  }
   const list=!v?[]:Array.isArray(v)?v:Array.isArray(v.poses)?v.poses:[v];
   if(!list.length){toast('No poses found in '+(src||'that text'));return 0}
   if(!model){toast('Open a model first, then import poses',4000);return 0}
@@ -866,6 +1036,7 @@ async function doPose(){
 }
 function applyPose(spec,prompt,save=true){
   const P=getPoser();if(!P||!P.ok)return;
+  if(motion){motion=null;motionUI()}
   paused=true;$('aPlay').textContent='Play';
   if(mixer){mixer.stopAllAction();action=null}
   P.setPose(spec,0.7);
@@ -902,7 +1073,7 @@ $('poseImport').addEventListener('click',()=>$('fPose').click());
 $('fPose').addEventListener('change',async e=>{const l=[...e.target.files];e.target.value='';for(const f of l)await importPoseText(await f.text(),f.name)});
 $('poseIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))doPose()});
 $('poseStop').addEventListener('click',()=>poseCtl&&poseCtl.abort());
-$('poseReset').addEventListener('click',()=>{if(poser&&poser.ok){poser.reset();$('poseMsg').textContent='Back to the rest pose.';if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}});
+$('poseReset').addEventListener('click',()=>{if(poser&&poser.ok){motion=null;motionUI();poser.reset();$('poseMsg').textContent='Back to the rest pose.';if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}});
 $('poseMirror').addEventListener('click',()=>{if(poser&&poser.active&&poser.spec){applyPose(mirrorSpec(poser.spec),'mirror');$('poseMsg').textContent='Mirrored.'}else $('poseMsg').textContent='Pose the model first, then mirror it.'});
 $('keySave').addEventListener('click',()=>{const k=$('apiKey').value.trim();if(!/^sk-/.test(k)){toast('That doesn’t look like an Anthropic API key');return}try{localStorage.setItem('reelbox_key',k)}catch(e){}$('apiKey').value='';claudeUI();toast('Key saved on this phone')});
 $('keyTest').addEventListener('click',async()=>{
@@ -979,7 +1150,7 @@ function applyLook(){
   eachMat(m=>{if('envMapIntensity' in m)m.envMapIntensity=+S.env});
 }
 function applyModelFlags(){
-  grid.visible=S.grid;floor.visible=S.shadow;key.castShadow=S.shadow;
+  grid.visible=S.grid;floor.visible=S.shadow;key.castShadow=S.shadow;if(S.fx&&S.fx.shadow)S.fx.shadow.on=S.shadow;contact.visible=S.shadow&&S.fx.shadow.contact>.01&&!!model;
   controls.autoRotate=S.autorot;
   if(skelH)skelH.visible=S.skel;
   eachMat(m=>{
@@ -998,7 +1169,7 @@ function labels(){
   $('vSpeed').textContent=(+S.speed).toFixed(2)+'×';$('vExposure').textContent=(+S.exposure).toFixed(2);
   $('vLightAz').textContent=Math.round(S.lightAz*57.3)+'°';$('vEnv').textContent=(+S.env).toFixed(2);
   $('vCamDist').textContent=(+S.camDist).toFixed(2)+'×';$('vVig').textContent=Math.round(S.vig*100)+'%';$('vGrain').textContent=Math.round(S.grain*200)+'%';
-  const L=loopLen();$('vLoop').textContent=S.match&&clips.length?`${L.toFixed(1)} s (snapped)`:`${S.loop} s`;
+  const L=loopLen();$('vLoop').textContent=S.match&&(clips.length||motion)?`${L.toFixed(1)} s (snapped)`:`${S.loop} s`;
 }
 
 // ---------- camera ----------
@@ -1036,6 +1207,7 @@ function cinemaCam(t,L){
   camera.position.set(...A.pos);camera.lookAt(...A.tgt);camera.fov=A.fov;camera.near=R/100;camera.far=R*80*Math.max(1,+S.camDist);camera.updateProjectionMatrix();
 }
 function loopLen(){
+  if(motion){const d=motionPeriod()/S.speed;return d*Math.max(1,Math.round(S.loop/d))}
   const c=clips[clipIdx];if(!(S.match&&c&&c.duration>0.05))return +S.loop;
   const d=c.duration/S.speed;return d*Math.max(1,Math.round(S.loop/d));
 }
@@ -1059,7 +1231,7 @@ function stopCinema(){
   controls.enabled=true;if(cine.saved){camera.position.copy(cine.saved.pos);controls.target.copy(cine.saved.tgt);camera.fov=cine.saved.fov;camera.updateProjectionMatrix()}
   try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
   try{cine.lock&&cine.lock.release()}catch(e){}cine.lock=null;
-  if(clips.length)playClip(cine.clip0,0);
+  if(clips.length&&!motion&&!(poser&&poser.active))playClip(cine.clip0,0);
   resize();
 }
 function recDims(){
@@ -1080,10 +1252,11 @@ async function nativeRecord(){
   rec={w:info.w,h:info.h,native:true,cancel:false,mime:'video/mp4'};
   document.body.classList.add('rec');resize();
   const L=cine.L,fps=30,N=Math.max(2,Math.round(L*fps));
+  if(jiggle&&S.phys.on){for(let f=0;f<N;f++){const t=f*L/N;physPre();if(motion)driveMotion(t*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);physPost(1/fps)}}
   for(let f=0;f<N;f++){
     if(rec.cancel)break;
     const t=f*L/N;
-    cinemaCam(t,L);if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);
+    physPre();cinemaCam(t,L);if(motion)driveMotion(t*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);physPost(1/fps);
     postMat.uniforms.uTime.value=f/fps;
     renderFrame(1/fps);renderer.render(post,postCam);
     const b=await new Promise(r=>canvas.toBlob(r,'image/jpeg',0.92));
@@ -1147,8 +1320,11 @@ function resize(){
 const ro=new ResizeObserver(resize);ro.observe(stage);
 
 const _fp=new THREE.Vector3();
+const _ld=new THREE.Vector3();
 function renderFrame(dt){
+  if(S.fx.on&&S.fx.skin.on){_ld.subVectors(key.position,key.target.position).normalize();camera.updateMatrixWorld();updateSkinLight(_ld,camera)}
   if(fx.active()){
+    if(S.fx.rays.on)placeSun();
     const d=S.fx.dof;
     if(d.on){if(d.focus==='manual')fx.setFocus(+d.dist);else{_fp.set(0,d.focus==='face'?H*0.86:C.y,0);fx.setFocus(camera.position.distanceTo(_fp))}}
     fx.render(dt);
@@ -1159,26 +1335,29 @@ function tick(){
   requestAnimationFrame(tick);
   const dt=Math.min(clock.getDelta(),0.1);
   if(rec&&rec.native)return;
-  if(poser&&poser.anim)poser.update(dt);
+  physPre();
+  if(poser&&poser.anim&&!motion)poser.update(dt);
   if(cine.on){
     cine.t+=dt;const L=cine.L;
     if(rec){
       const tt=Math.min(cine.t,L);
       $('recProg').style.width=(tt/L*100)+'%';$('recTxt').textContent=`${tt.toFixed(1)} / ${L.toFixed(1)} s`;
-      cinemaCam(tt%L,L);if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
+      cinemaCam(tt%L,L);if(motion)driveMotion(tt*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
       if(cine.t>=L+0.05)finishRec(false);
     }else{
       const lap=Math.floor(cine.t/L);
       if(lap!==cine.lap){cine.lap=lap;if(S.cycle&&clips.length>1){clipIdx=(clipIdx+1)%clips.length;cine.L=loopLen()}}
-      const tt=cine.t-lap*L;cinemaCam(tt,L);if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
+      const tt=cine.t-lap*L;cinemaCam(tt,L);if(motion)driveMotion(tt*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
     }
   }else{
-    if(poser&&poser.anim)poser.update(dt);
+    if(motion){motionT+=dt*S.speed;driveMotion(motionT)}
+    else if(poser&&poser.anim)poser.update(dt);
     else if(mixer&&!paused&&!posed())mixer.update(dt*S.speed);
     controls.update();
     if(action&&(++uiTick%6===0)){const d=action.getClip().duration;const t=action.time%d;$('aScrub').value=Math.round(t/d*1000);$('aTime').textContent=`${t.toFixed(2)} / ${d.toFixed(2)} s`}
   }
   postMat.uniforms.uTime.value=performance.now()/1000;
+  physPost(dt);
   renderFrame(dt);
   if(cine.on)renderer.render(post,postCam);
 }
@@ -1200,7 +1379,7 @@ document.querySelectorAll('[data-k]').forEach(el=>{
   el.addEventListener('input',()=>{
     S[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;persist();
     if(k==='inplace'){const i=clipIdx;rebuildClips();if(clips.length)playClip(i,0)}
-    if(['bgTop','bgBot','exposure','lightAz','env'].includes(k))applyLook();
+    if(['bgTop','bgBot','exposure','lightAz','env'].includes(k)){applyLook();applyEnv()}
     if(['grid','shadow','wire','skel','dbl','opaque','normals','autorot'].includes(k))applyModelFlags();
     labels();
   });
@@ -1211,7 +1390,7 @@ document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('cli
   $('sheet').classList.remove('min');$('bMin').textContent='▾';
   document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.tab));
-  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}
+  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}if(b.dataset.tab==='anim')physUI();
 }));
 $('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min');$('bMin').textContent=m?'▴':'▾'});
 

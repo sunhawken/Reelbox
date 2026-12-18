@@ -25,6 +25,12 @@ export const FX_DEFAULTS = {
   sharpen: { on: false, strength: 0.35, clamp: 0.08 },
   pixel: { on: false, size: 6, style: 'plain' },
   grain: { on: false, amount: 0.12, size: 1.6, color: false },
+  rays: { on: false, intensity: 0.7, decay: 0.95, length: 0.85, size: 0.12, color: '#fff0d0', mode: 'backlight', elevation: 25 },
+  fog: { on: false, density: 0.12, color: '#8a93a8', match: true },
+  shadow: { on: true, strength: 0.4, softness: 0.3, self: false, contact: 0.5, quality: 2048 },
+  skin: { on: false, target: 'skin', wet: 0.5, droplets: 0.4, dropSize: 1, gloss: 0.3, spec: 0.5, specColor: '#ffffff', bump: 1, sheen: 0.25, sheenColor: '#ff9a8a',
+    trans: 0.25, transColor: '#ff5a3c', rim: 0, rimColor: '#ffd9c7', rimPow: 3, irid: 0, refl: 1, emit: 0, tint: '#ffffff', tintAmt: 0 },
+  refl: { on: false, strength: 0.7, fade: 0.7, res: 0.5, tint: '#ffffff' },
 };
 
 // ---------- built-in LUT looks (procedural 3D LUTs) ----------
@@ -160,6 +166,57 @@ void main(){vec3 a=vec3(0);float wt=0.;for(int i=-7;i<=7;i++){float f=float(i)/7
 const AddShader = { uniforms: { tDiffuse: { value: null }, tAdd: { value: null }, uAmt: { value: 1 }, uTint: { value: new THREE.Color(1, 1, 1) } }, vertexShader: VS,
   fragmentShader: `uniform sampler2D tDiffuse,tAdd;uniform float uAmt;uniform vec3 uTint;varying vec2 vUv;void main(){vec4 c=texture2D(tDiffuse,vUv);gl_FragColor=vec4(c.rgb+texture2D(tAdd,vUv).rgb*uTint*uAmt,c.a);}` };
 
+const RadialShader = { uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector2(0.5, 0.5) }, uDecay: { value: 0.95 }, uLen: { value: 0.85 } }, vertexShader: VS,
+  fragmentShader: `uniform sampler2D tDiffuse;uniform vec2 uSun;uniform float uDecay,uLen;varying vec2 vUv;
+void main(){vec2 d=(vUv-uSun)*uLen/48.;vec2 uv=vUv;float il=1.;vec3 a=vec3(0);for(int i=0;i<48;i++){uv-=d;a+=texture2D(tDiffuse,uv).rgb*il;il*=uDecay;}gl_FragColor=vec4(a/18.,1.);}` };
+
+/** Sun rays: occlusion render (sun disc + black occluders) → radial blur toward the sun → additive. */
+class RaysPass extends Pass {
+  constructor(scene, camera) {
+    super(); this.scene = scene; this.camera = camera; this.needsSwap = true;
+    const mk = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    this.occ = mk(); this.blur = mk();
+    this.black = new THREE.MeshBasicMaterial({ color: 0x000000 });
+    this.sunScene = new THREE.Scene();
+    this.sunMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthWrite: false, fog: false });
+    this.sun = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), this.sunMat); this.sunScene.add(this.sun);
+    this.rad = new THREE.ShaderMaterial({ ...RadialShader, uniforms: THREE.UniformsUtils.clone(RadialShader.uniforms) });
+    this.add = new THREE.ShaderMaterial({ ...AddShader, uniforms: THREE.UniformsUtils.clone(AddShader.uniforms) });
+    this.q = new FullScreenQuad(null);
+    this.sunPos = new THREE.Vector3(); this.p = { intensity: 0.7, decay: 0.95, length: 0.85, size: 0.12, color: new THREE.Color(1, 0.95, 0.85) };
+    this.hide = () => [];
+  }
+  setSize(w, h) { this.occ.setSize(Math.max(1, w / 3 | 0), Math.max(1, h / 3 | 0)); this.blur.setSize(Math.max(1, w / 3 | 0), Math.max(1, h / 3 | 0)); }
+  render(r, writeBuffer, readBuffer) {
+    const cam = this.camera, P = this.p;
+    const dist = cam.position.distanceTo(this.sunPos);
+    this.sun.position.copy(this.sunPos); this.sun.scale.setScalar(Math.max(1e-3, dist * P.size * 0.35));
+    const ndc = this.sunPos.clone().project(cam);
+    const behind = ndc.z > 1 || cam.getWorldDirection(new THREE.Vector3()).dot(this.sunPos.clone().sub(cam.position)) < 0;
+    const edge = Math.max(Math.abs(ndc.x), Math.abs(ndc.y));
+    const fade = behind ? 0 : Math.max(0, Math.min(1, (2.2 - edge) / 1.2));
+    // occlusion pass
+    const bg = this.scene.background, fog = this.scene.fog, ov = this.scene.overrideMaterial, cc = r.getClearColor(new THREE.Color()), ca = r.getClearAlpha();
+    const hidden = this.hide();
+    this.scene.background = null; this.scene.fog = null;
+    r.setRenderTarget(this.occ); r.setClearColor(0x000000, 1); r.clear();
+    if (fade > 0) {
+      r.render(this.sunScene, cam);
+      this.scene.overrideMaterial = this.black; r.render(this.scene, cam);
+    }
+    this.scene.overrideMaterial = ov; this.scene.background = bg; this.scene.fog = fog; hidden.forEach(o => o.visible = true);
+    r.setClearColor(cc, ca);
+    // radial blur
+    this.rad.uniforms.tDiffuse.value = this.occ.texture; this.rad.uniforms.uSun.value.set(ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5);
+    this.rad.uniforms.uDecay.value = P.decay; this.rad.uniforms.uLen.value = P.length;
+    this.q.material = this.rad; r.setRenderTarget(this.blur); r.clear(); this.q.render(r);
+    // composite
+    this.add.uniforms.tDiffuse.value = readBuffer.texture; this.add.uniforms.tAdd.value = this.blur.texture;
+    this.add.uniforms.uAmt.value = P.intensity * 2 * fade; this.add.uniforms.uTint.value.copy(P.color);
+    this.q.material = this.add; r.setRenderTarget(this.renderToScreen ? null : writeBuffer); if (this.clear) r.clear(); this.q.render(r);
+  }
+}
+
 /** Glint (directional streaks) or Glow (wide soft halo) computed at reduced resolution. */
 class StreakGlowPass extends Pass {
   constructor(mode) {
@@ -210,11 +267,12 @@ export class FX {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.7, 0.45, 0.75);
     this.glint = new StreakGlowPass('glint');
     this.glow = new StreakGlowPass('glow');
+    this.rays = new RaysPass(scene, camera);
     this.out = new OutputPass();
     const sp = s => new ShaderPass({ ...s, uniforms: THREE.UniformsUtils.clone(s.uniforms) });
     this.grade = sp(GradeShader); this.sharp = sp(SharpenShader); this.fxaa = sp(FXAAShader);
     this.pixel = sp(PixelShader); this.vig = sp(VigShader); this.grain = sp(GrainShader);
-    for (const p of [this.render1, this.dof, this.bloom, this.glint, this.glow, this.out, this.grade, this.sharp, this.fxaa, this.pixel, this.vig, this.grain]) this.c.addPass(p);
+    for (const p of [this.render1, this.dof, this.rays, this.bloom, this.glint, this.glow, this.out, this.grade, this.sharp, this.fxaa, this.pixel, this.vig, this.grain]) this.c.addPass(p);
     this.luts = {}; this.user = {};
     this.cfg = null; this.any = false; this.bypass = false; this.focusDist = 4;
   }
@@ -232,13 +290,14 @@ export class FX {
     this.bloom.enabled = on && f.bloom1.on;
     this.glint.enabled = on && f.bloom2.on;
     this.glow.enabled = on && f.bloom3.on;
+    this.rays.enabled = on && f.rays.on;
     this.grade.enabled = tone || l1 || l2;
     this.sharp.enabled = on && f.sharpen.on;
     this.fxaa.enabled = on && f.fxaa.on;
     this.pixel.enabled = on && f.pixel.on;
     this.vig.enabled = on && f.vig.on;
     this.grain.enabled = on && f.grain.on;
-    this.any = [this.dof, this.bloom, this.glint, this.glow, this.grade, this.sharp, this.fxaa, this.pixel, this.vig, this.grain].some(p => p.enabled);
+    this.any = [this.dof, this.rays, this.bloom, this.glint, this.glow, this.grade, this.sharp, this.fxaa, this.pixel, this.vig, this.grain].some(p => p.enabled);
     // parameters
     const b = f.bloom1; this.bloom.threshold = b.threshold; this.bloom.strength = b.strength; this.bloom.radius = b.radius;
     Object.assign(this.glint.p, { threshold: f.bloom2.threshold, strength: f.bloom2.strength, length: f.bloom2.length, angle: f.bloom2.angle, chroma: f.bloom2.chroma });
@@ -258,6 +317,7 @@ export class FX {
     this.pixel.uniforms.uStyle.value = { plain: 0, '8bit': 1, dither: 2, gameboy: 3 }[f.pixel.style] || 0;
     const v = f.vig, V = this.vig.uniforms; V.uInt.value = v.intensity; V.uSmooth.value = v.smooth; V.uRound.value = v.round; V.uColor.value.set(v.color); V.uC.value.set(v.cx, v.cy);
     this.grain.uniforms.uAmt.value = f.grain.amount; this.grain.uniforms.uSize.value = f.grain.size * (this.r.getPixelRatio() || 1); this.grain.uniforms.uColor.value = f.grain.color ? 1 : 0;
+    Object.assign(this.rays.p, { intensity: f.rays.intensity, decay: f.rays.decay, length: f.rays.length, size: f.rays.size }); this.rays.p.color.set(f.rays.color);
     const d = f.dof, U = this.dof.uniforms;
     U.aperture.value = 0.0002 + Math.pow(d.blur, 2) * 0.02; U.maxblur.value = d.maxblur;
   }

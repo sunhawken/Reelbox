@@ -1,0 +1,110 @@
+// Spring-bone secondary motion ("jiggle physics") for any skinned rig.
+// Each soft bone's tail is a damped Verlet point that chases where the animation/pose puts it;
+// the bone is then rotated to aim at the point. Works on top of the mixer and the Poser.
+import * as THREE from 'three';
+
+export const JIGGLE_GROUPS = {
+  chest: { name: 'Chest', re: /breast|boob|bust|(^|[^a-z])(bob|tit)s?([^a-z]|$)|pec_?soft/i, stiff: 1, len: 1 },
+  glutes: { name: 'Glutes', re: /glute|butt|buttock|booty|(^|[^a-z])ass([^a-z]|_|$)|hip_?fat/i, stiff: 1.1, len: 1 },
+  belly: { name: 'Belly', re: /belly|tummy|stomach_?soft|paunch/i, stiff: 1.3, len: 1 },
+  hair: { name: 'Hair', re: /hair|pony|braid|(^|[^a-z])bangs?([^a-z]|$)/i, stiff: 0.6, len: 1 },
+  tail: { name: 'Tail', re: /tail/i, stiff: 0.7, len: 1 },
+  ears: { name: 'Ears', re: /(^|[^a-z])(c_)?ears?([^a-z]|_|\d|$)/i, stiff: 1.5, len: 1 },
+};
+const SKIP = /(_ref|[._-]ik|[._-]fk|(^|[^a-z])(mch|cnt|ctrl|ctl|wgt|org)[._-]|master|_end$|end$|nub$|pole|target)/i;
+
+const V = THREE.Vector3, Q = THREE.Quaternion, M = THREE.Matrix4;
+const _h = new V(), _t = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _s = new V(), _p = new V(), _m = new M();
+
+export class Jiggle {
+  constructor(model) {
+    this.model = model;
+    model.updateMatrixWorld(true);
+    const meshes = [];
+    model.traverse(o => { if (o.isSkinnedMesh && o.skeleton) meshes.push(o); });
+    // bind-pose world matrix of every bone, and which bones actually deform vertices
+    const bindW = new Map(), used = new Set();
+    for (const m of meshes) {
+      const sk = m.skeleton;
+      sk.bones.forEach((b, i) => {
+        if (b && !bindW.has(b)) bindW.set(b, new M().multiplyMatrices(m.matrixWorld, m.bindMatrixInverse).multiply(new M().copy(sk.boneInverses[i]).invert()));
+      });
+      const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
+      if (si && sw) for (let k = 0; k < si.count; k++) for (let j = 0; j < 4; j++) if (sw.getComponent(k, j) > 0.01) used.add(sk.bones[si.getComponent(k, j)]);
+    }
+    const all = [...bindW.keys()];
+    const deforms = b => { if (used.has(b)) return true; for (const c of b.children) if (c.isBone && deforms(c)) return true; return false; };
+    const order = []; const seen = new Set();
+    const visit = b => { if (seen.has(b)) return; seen.add(b); if (b.parent && b.parent.isBone && bindW.has(b.parent)) visit(b.parent); order.push(b); };
+    all.forEach(visit);
+    const box = new THREE.Box3().setFromObject(model); this.H = Math.max(1e-3, box.max.y - box.min.y);
+    this.items = []; this.counts = {};
+    for (const b of order) {
+      if (SKIP.test(b.name) || !deforms(b)) continue;
+      let g = null;
+      for (const [k, G] of Object.entries(JIGGLE_GROUPS)) if (G.re.test(b.name)) { g = k; break; }
+      if (!g) continue;
+      const W0 = bindW.get(b), inv = new M().copy(W0).invert();
+      let tail = null;
+      if (b.userData.tail) { // .blend: tail stored in armature space
+        let a = b; while (a.parent && a.parent.isBone) a = a.parent;
+        tail = b.userData.tail.clone().applyMatrix4(a.parent.matrixWorld);
+      } else {
+        const c = b.children.find(x => x.isBone && bindW.has(x));
+        if (c) tail = new V().setFromMatrixPosition(bindW.get(c));
+      }
+      let local = tail ? tail.applyMatrix4(inv) : null;
+      if (!local || local.lengthSq() < 1e-12) local = new V(0, 0.03 * this.H / W0.getMaxScaleOnAxis(), 0);
+      const depth = (() => { let n = 0, p = b.parent; while (p && p.isBone && JIGGLE_GROUPS[g].re.test(p.name)) { n++; p = p.parent; } return n; })();
+      this.items.push({ b, g, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
+      this.counts[g] = (this.counts[g] || 0) + 1;
+    }
+    this.acc = 0;
+  }
+  get count() { return this.items.length; }
+  /** Undo last frame's jiggle (unless something else has written the bone since). */
+  restore() { for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
+  /** Remember the animated/posed rotation for this frame. */
+  capture() { for (const it of this.items) it.base.copy(it.b.quaternion); }
+  reset() { for (const it of this.items) { if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); it.wrote = null; it.init = false; } }
+  kick(amount = 1) {
+    for (const it of this.items) { const s = this.H * 0.012 * amount * (0.6 + Math.random() * 0.8); it.pp.y += s; it.pp.x += (Math.random() - 0.5) * s * 0.6; }
+  }
+  step(dt, cfg) {
+    this.model.updateMatrixWorld(true);
+    const h = 1 / 60; this.acc = Math.min(this.acc + Math.min(dt, 0.1), 0.1);
+    let n = 0; while (this.acc >= h && n < 6) { this.acc -= h; n++; }
+    if (!n) n = 1;
+    const soft = cfg.soft, bounce = cfg.bounce, g = cfg.weight * 9.8 * this.H / 1.7;
+    for (const it of this.items) {
+      const b = it.b;
+      if (!cfg.groups[it.g]) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; b.updateMatrixWorld(true); } it.init = false; continue; }
+      const G = JIGGLE_GROUPS[it.g];
+      b.matrixWorld.decompose(_h, _q, _s);
+      const len = it.len * _s.y;
+      _t.copy(it.axis).applyQuaternion(_q).multiplyScalar(len).add(_h);           // where the animation puts the tail
+      if (!it.init) { it.p.copy(_t); it.pp.copy(_t); it.init = true; }
+      const k = Math.min(0.9, (0.02 + (1 - soft) * 0.32) * G.stiff * (1 + it.depth * 0.15));
+      const damp = 0.04 + (1 - bounce) * 0.36;
+      for (let s = 0; s < n; s++) {
+        _p.copy(it.p);
+        it.p.addScaledVector(_d.subVectors(it.p, it.pp), 1 - damp);
+        it.p.addScaledVector(_d.subVectors(_t, it.p), k);
+        it.p.y -= g * h * h * 0.15;
+        it.pp.copy(_p);
+        _d.subVectors(it.p, _h); const dl = _d.length();
+        if (dl > 1e-9) it.p.copy(_h).addScaledVector(_d, len / dl);
+      }
+      // aim the bone at the simulated tail, limited to a sane angle
+      const a = _d.subVectors(_t, _h).normalize(), c = new V().subVectors(it.p, _h).normalize();
+      _q2.setFromUnitVectors(a, c);
+      const ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w))), maxA = 0.9;
+      if (ang > maxA) _q2.slerp(new Q(), 1 - maxA / ang);
+      const pw = b.parent.getWorldQuaternion(new Q());
+      _q.premultiply(_q2);
+      b.quaternion.copy(pw.invert().multiply(_q));
+      it.wrote = b.quaternion.clone();
+      b.updateMatrixWorld(true);
+    }
+  }
+}

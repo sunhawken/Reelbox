@@ -263,6 +263,47 @@ export class Poser {
     return this.restBox.min.y - box.min.y;
   }
 
+  /** Cheap ground lift from joint positions (no mesh skinning) — used for per-frame motions. */
+  groundLift(R, offset) {
+    if (this.restLow == null) { let m = Infinity; for (const s of this.segs.values()) m = Math.min(m, s.a.y, s.b.y); this.restLow = m; }
+    const D = new Map(); let low = Infinity;
+    for (const [n, s] of this.segs) {
+      let st; if (!s.parent) st = s.a.clone().add(offset); else st = s.a.clone().applyMatrix4(D.get(s.parent));
+      const m = new M().makeTranslation(st.x, st.y, st.z).multiply(new M().makeRotationFromQuaternion(R.get(n) || new Q())).multiply(new M().makeTranslation(-s.a.x, -s.a.y, -s.a.z));
+      D.set(n, m); low = Math.min(low, st.y, s.b.clone().applyMatrix4(m).y);
+    }
+    return this.restLow - low;
+  }
+  /** Drive the rig from a spec every frame (procedural or keyframed motions). */
+  drive(spec, extraLift = 0) {
+    if (!this.ok) return;
+    const g = this.solve(spec);
+    if (g.ground) g.offset.y += this.groundLift(g.R, g.offset);
+    g.offset.y += extraLift * this.H;
+    this.model.updateMatrixWorld(true);
+    this.applyRot(g.R, g.offset);
+    this.cur = { R: g.R, offset: g.offset }; this.anim = null; this.active = true; this.spec = spec;
+  }
+  /** Interpolated spec-free drive from precomputed keyframe rotations. */
+  driveKeys(keys, t) {
+    if (!this.ok || !keys.length) return;
+    const dur = keys.dur, tt = ((t % dur) + dur) % dur;
+    let i = 0; while (i < keys.length - 1 && keys[i + 1].t <= tt) i++;
+    const a = keys[i], b = keys[(i + 1) % keys.length], span = (b.t > a.t ? b.t : b.t + dur) - a.t;
+    let k = span > 0 ? (tt - a.t) / span : 0; k = k * k * (3 - 2 * k);
+    const R = new Map();
+    for (const n of this.segs.keys()) R.set(n, (a.R.get(n) || new Q()).clone().slerp(b.R.get(n) || new Q(), k));
+    const off = a.offset.clone().lerp(b.offset, k);
+    if (a.ground !== false) off.y += this.groundLift(R, off);
+    this.model.updateMatrixWorld(true);
+    this.applyRot(R, off);
+    this.cur = { R, offset: off }; this.anim = null; this.active = true;
+  }
+  compileKeys(list, dur) {
+    const keys = list.map(k => { const g = this.solve(k.pose); return { t: +k.t || 0, R: g.R, offset: g.offset, ground: g.ground }; }).sort((x, y) => x.t - y.t);
+    keys.dur = dur || Math.max(0.1, (keys[keys.length - 1].t || 1) * 1.0001);
+    return keys;
+  }
   /** Start (or jump) to a pose. Call update(dt) every frame while animating. */
   setPose(spec, seconds = 0.6) {
     if (!this.ok) return false;
