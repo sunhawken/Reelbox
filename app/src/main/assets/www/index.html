@@ -140,6 +140,7 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
 #clips button span{color:var(--mute);font-size:13px;flex:none}
 #clips button[aria-current=true]{border-color:var(--acc);background:#ff6b5718}
 .note{font-size:13px;color:var(--mute);margin:0}
+.bklist{display:flex;flex-direction:column;gap:2px;max-height:220px;overflow:auto}.bklist label{display:flex;gap:8px;align-items:center;font-size:14px;padding:4px 2px}.bklist small{margin-left:auto;opacity:.7}
 .help{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14px}
 .help ol{margin:6px 0 0;padding-left:20px}
 .help li{margin:3px 0}
@@ -161,6 +162,19 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
       <details class="dl" id="dlWrap" hidden>
         <summary><span>From Downloads</span><span id="dlCount" class="note"></span></summary>
         <div id="dlBody"></div>
+      </details>
+      <details class="dl" id="bkWrap">
+        <summary><span>Backup &amp; restore</span><span class="note">for app updates</span></summary>
+        <div id="bkBody" style="padding:4px 2px 2px">
+          <p class="note" style="margin:0 0 8px">Save settings, poses, motions, LUTs and the models you pick into one .zip. After reinstalling or updating, import it to get everything back.</p>
+          <div class="grid2"><label class="tog"><input type="checkbox" id="bkSet" checked>Settings &amp; effects</label><label class="tog"><input type="checkbox" id="bkPose" checked>Saved poses</label>
+          <label class="tog"><input type="checkbox" id="bkMot" checked>Motions</label><label class="tog"><input type="checkbox" id="bkLut" checked>Your LUTs</label></div>
+          <div class="lbl" style="margin-top:8px"><span>Models to include</span><span id="bkSize"></span></div>
+          <div id="bkModels" class="bklist"></div>
+          <div class="row" style="margin-top:8px"><button class="btn pri" id="bkExport">Export backup</button><button class="btn" id="bkImport">Import backup</button></div>
+          <div id="bkRestore" hidden></div>
+          <p class="note" id="bkMsg" aria-live="polite"></p>
+        </div>
       </details>
       <div id="stats"></div>
       <p id="missing"></p>
@@ -193,6 +207,15 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
         <div class="chips" id="motionChips"></div>
         <div class="row" style="margin-top:8px"><button class="btn" id="motionStop">Stop motion</button><button class="btn" id="motionImport">Import motion file</button></div>
       </div>
+      <div class="help" id="eyeBox">
+        <b>Eyes</b>
+        <p class="note" id="eyeStatus" style="margin:4px 0 8px">Natural blinking and glances.</p>
+        <div class="grid2"><label class="tog"><input type="checkbox" id="eyeOn">Eye life</label><label class="tog"><input type="checkbox" id="eyeBlink">Blinking</label>
+        <label class="tog"><input type="checkbox" id="eyeCam">Look at camera</label><button class="btn" id="eyeNow">Blink now</button></div>
+        <div style="margin-top:8px"><div class="lbl"><span>Blink rate</span><span id="vRate"></span></div><input type="range" id="eyeRate" min="0.2" max="3" step="0.05"></div>
+        <div><div class="lbl"><span>Blink depth (°)</span><span id="vDepth"></span></div><input type="range" id="eyeDepth" min="5" max="45" step="1"></div>
+        <div><div class="lbl"><span>Look around</span><span id="vLook"></span></div><input type="range" id="eyeLook" min="0" max="1" step="0.05"></div>
+      </div>
       <div class="help" id="physBox">
         <b>Jiggle physics</b>
         <p class="note" id="physStatus" style="margin:4px 0 8px">Soft parts react to animation, poses and bounces.</p>
@@ -203,6 +226,24 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
         <div><div class="lbl"><span>Bounciness</span><span id="vBounce"></span></div><input type="range" id="physBounce" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Weight (sag)</span><span id="vWeight"></span></div><input type="range" id="physWeight" min="0" max="1" step="0.02"></div>
         <div class="row" style="margin-top:8px"><button class="btn pri" id="physKick">Bounce!</button><button class="btn" id="physIdle" aria-pressed="false">Idle sway: off</button></div>
+      </div>
+      <div class="help" id="softBox">
+        <b>Soft tissue: thighs &amp; glutes</b>
+        <p class="note" id="softStatus" style="margin:4px 0 8px">Thigh jiggle, skin ripples, impact vibrations and compression.</p>
+        <label class="tog"><input type="checkbox" id="softOn">Soft thighs &amp; glutes</label>
+        <div style="margin-top:8px"><div class="lbl"><span>Thigh jiggle</span><span id="v_softThigh"></span></div><input type="range" id="softThigh" min="0" max="2" step="0.05"></div>
+        <div><div class="lbl"><span>Glute jiggle</span><span id="v_softGlute"></span></div><input type="range" id="softGlute" min="0" max="2" step="0.05"></div>
+        <div><div class="lbl"><span>Softness</span><span id="v_softSoft"></span></div><input type="range" id="softSoft" min="0" max="1" step="0.02"></div>
+        <div><div class="lbl"><span>Bounciness</span><span id="v_softBounce"></span></div><input type="range" id="softBounce" min="0" max="1" step="0.02"></div>
+        <div><div class="lbl"><span>Ripple strength</span><span id="v_softRipple"></span></div><input type="range" id="softRipple" min="0" max="2" step="0.05"></div>
+        <div><div class="lbl"><span>Wave sensitivity</span><span id="v_softSens"></span></div><input type="range" id="softSens" min="0.2" max="3" step="0.05"></div>
+        <div><div class="lbl"><span>Ripple speed</span><span id="v_softSpeed"></span></div><input type="range" id="softSpeed" min="0.2" max="1.5" step="0.05"></div>
+        <div><div class="lbl"><span>Thigh ripple reach</span><span id="v_softReach"></span></div><input type="range" id="softReach" min="0" max="22" step="1"></div>
+        <div><div class="lbl"><span>Impact vibrations</span><span id="v_softVib"></span></div><input type="range" id="softVib" min="0" max="2" step="0.05"></div>
+        <div><div class="lbl"><span>Compression</span><span id="v_softComp"></span></div><input type="range" id="softComp" min="0" max="1.5" step="0.05"></div>
+        <div><div class="lbl"><span>Ripple shading</span><span id="v_softShade"></span></div><input type="range" id="softShade" min="0" max="4" step="0.1"></div>
+        <div><div class="lbl"><span>Effect exaggeration</span><span id="v_softExag"></span></div><input type="range" id="softExag" min="1" max="3" step="0.05"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button></div>
       </div>
     </section>
 
@@ -303,6 +344,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
 </div></div>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
+<input type="file" id="fBk" accept=".zip,application/zip,application/x-zip-compressed" hidden>
 <input type="file" id="fLut" accept=".cube,.png,image/png" hidden>
 <input type="file" id="fPose" multiple accept=".json,.txt,application/json,text/plain" hidden>
 <input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
@@ -317,7 +359,9 @@ import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
-import {unzipSync} from 'three/addons/libs/fflate.module.js';
+import {unzipSync,zipSync,strToU8,strFromU8} from 'three/addons/libs/fflate.module.js';
+import {Soft} from './lib/soft.js';
+import {Glass} from './lib/glass.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
@@ -325,6 +369,7 @@ import {applySkin,updateSkinLight} from './lib/skin.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
 import {MOTIONS} from './lib/motion.js';
+import {Eyes} from './lib/eyes.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -339,9 +384,11 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0},loop:12,match:true,camDist:1,zoomIns:'some',eyes:{on:true,blink:true,rate:1,depth:26,look:.6,camera:false},soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
+S.eyes={...DEF.eyes,...(S.eyes||{})};
+S.soft={...DEF.soft,...(S.soft||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const persist=()=>{try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}};
@@ -398,6 +445,7 @@ const rim=new THREE.DirectionalLight(0xffffff,1.5);scene.add(rim);
 const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),new THREE.ShadowMaterial({opacity:0.38}));
 floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;scene.add(floor);
 const grid=new THREE.GridHelper(10,20,0x667089,0x394052);grid.position.y=0.001;grid.material.transparent=true;grid.material.opacity=0.45;scene.add(grid);
+const glass=new Glass(scene);let soft=null,handB=null,glassBuilt=false,glassWipe=false,glassHit=null;
 // contact shadow blob under the model
 const contact=(()=>{const c=document.createElement('canvas');c.width=c.height=128;const x=c.getContext('2d');const g=x.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(.45,'rgba(0,0,0,.55)');g.addColorStop(1,'rgba(0,0,0,0)');x.fillStyle=g;x.fillRect(0,0,128,128);
   const t=new THREE.CanvasTexture(c);const m=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({map:t,transparent:true,depthWrite:false,opacity:.5,fog:false}));m.rotation.x=-Math.PI/2;m.position.y=.003;m.renderOrder=1;scene.add(m);return m})();
@@ -504,7 +552,7 @@ async function parseModel(buf,name){
 }
 
 function disposeModel(){
-  poser=null;jiggle=null;motion=null;
+  poser=null;jiggle=null;motion=null;eyes=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
   root.traverse(o=>{if(o.isMesh){o.geometry.dispose();mats(o).forEach(m=>m&&m.dispose())}});
@@ -534,7 +582,7 @@ async function loadModel(buf,name){
     srcClips=anims.slice();rebuildClips();
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
-    renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);
+    renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
     if(clips.length)playClip(0);
     setTimeout(cleanTextures,4000);
     toast(`Loaded ${name}`);ok=true;
@@ -613,7 +661,108 @@ async function expandZips(list){
   }
   return out;
 }
+
+// ---------- backup & restore (settings, poses, motions, LUTs, chosen models) ----------
+const BK_NAME='reelbox-backup.json';
+const bkPick=new Set(),bkSeen=new Set();
+async function bkRender(){
+  let items=[];try{items=await libAll()}catch(e){}
+  items.forEach(it=>{if(!bkSeen.has(it.id)){bkSeen.add(it.id);bkPick.add(it.id)}});
+  const el=$('bkModels');el.innerHTML='';
+  if(!items.length){el.innerHTML='<p class="note">No recent models yet.</p>'}
+  for(const it of items){
+    const l=document.createElement('label');l.innerHTML='<input type="checkbox"><span></span><small></small>';
+    const c=l.querySelector('input');c.checked=bkPick.has(it.id);l.querySelector('span').textContent=it.name;l.querySelector('small').textContent=fmtSize(sizeOf(it));
+    c.addEventListener('change',()=>{c.checked?bkPick.add(it.id):bkPick.delete(it.id);bkTotal(items)});el.append(l);
+  }
+  bkTotal(items);
+}
+function bkTotal(items){const t=items.filter(i=>bkPick.has(i.id)).reduce((a,i)=>a+sizeOf(i),0);$('bkSize').textContent=t?fmtSize(t):''}
+$('bkWrap').addEventListener('toggle',()=>{if($('bkWrap').open)bkRender()});
+const lsJSON=(k,d)=>{try{return JSON.parse(localStorage.getItem(k)||'null')??d}catch(e){return d}};
+const safeName=n=>n.replace(/[^\w.\- ]+/g,'_').slice(0,80)||'file';
+$('bkExport').addEventListener('click',async()=>{
+  const msg=$('bkMsg');
+  try{
+    msg.textContent='Packing…';await new Promise(r=>setTimeout(r,30));
+    const meta={format:'reelbox-backup',version:1,created:new Date().toISOString(),models:[]};
+    if($('bkSet').checked)meta.settings=JSON.parse(JSON.stringify(S));
+    if($('bkPose').checked)meta.poses=lsJSON(PK,{});
+    if($('bkMot').checked)meta.motions=lsJSON(MK,[]);
+    if($('bkLut').checked)meta.luts=lsJSON('reelbox_luts',{});
+    const z={};
+    const items=(await libAll()).filter(i=>bkPick.has(i.id));
+    for(const it of items){
+      const m={id:it.id,key:it.key,name:it.name,added:it.added,ts:it.ts,thumb:it.thumb,clip:it.clip,files:[],anims:[]};
+      for(const kind of ['files','anims'])for(let i=0;i<it[kind].length;i++){
+        const f=it[kind][i],path=`models/${it.id}/${kind[0]}${i}_${safeName(f.name)}`;
+        z[path]=[new Uint8Array(await f.blob.arrayBuffer()),{level:0}];m[kind].push({name:f.name,path});
+      }
+      meta.models.push(m);
+    }
+    z[BK_NAME]=[strToU8(JSON.stringify(meta)),{level:6}];
+    const blob=new Blob([zipSync(z)],{type:'application/zip'});
+    const d=new Date(),name=`Reelbox backup ${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.zip`;
+    msg.textContent=`Saving ${fmtSize(blob.size)}…`;
+    await saveFile(name,blob,msg);
+    if(AND)msg.textContent=`Saved ${name} to Downloads/Reelbox. Keep it somewhere safe before uninstalling.`;
+  }catch(e){console.warn(e);msg.textContent='Couldn’t make the backup'+(e&&e.message?': '+e.message:'')+'. Try fewer models.'}
+});
+$('bkImport').addEventListener('click',()=>$('fBk').click());
+$('fBk').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(f)await bkOpen(new Uint8Array(await f.arrayBuffer()),f.name)});
+async function bkSniff(f){
+  if(!/\.zip$/i.test(f.name))return null;
+  try{const u8=new Uint8Array(await f.arrayBuffer());const e=unzipSync(u8,{filter:x=>x.name===BK_NAME});return e[BK_NAME]?u8:null}catch(x){return null}
+}
+let bkData=null;
+async function bkOpen(u8,name){
+  const msg=$('bkMsg');
+  let meta;try{const e=unzipSync(u8,{filter:x=>x.name===BK_NAME});meta=JSON.parse(strFromU8(e[BK_NAME]))}catch(x){meta=null}
+  if(!meta||meta.format!=='reelbox-backup'){toast('That zip isn’t a Reelbox backup',4000);return}
+  bkData={u8,meta};
+  document.querySelector('[data-tab=model]').click();$('bkWrap').open=true;
+  const R=$('bkRestore');R.hidden=false;
+  const rows=[];
+  if(meta.settings)rows.push(['set','Settings & effects']);
+  if(meta.poses)rows.push(['pose',`Saved poses (${Object.values(meta.poses).reduce((a,l)=>a+l.length,0)})`]);
+  if(meta.motions)rows.push(['mot',`Motions (${meta.motions.length})`]);
+  if(meta.luts)rows.push(['lut',`Your LUTs (${Object.keys(meta.luts).length})`]);
+  meta.models.forEach((m,i)=>rows.push(['m'+i,'Model: '+m.name]));
+  R.innerHTML='<div class="lbl" style="margin-top:10px"><span>Restore from backup</span><span></span></div><div class="bklist"></div><div class="row" style="margin-top:6px"><button class="btn pri" id="bkGo">Restore selected</button><button class="btn" id="bkCancel">Cancel</button></div>';
+  R.querySelector('.lbl span:last-child').textContent=new Date(meta.created).toLocaleDateString();
+  const L=R.querySelector('.bklist');
+  for(const [k,lab] of rows){const l=document.createElement('label');l.innerHTML='<input type="checkbox" checked><span></span>';l.querySelector('input').dataset.k=k;l.querySelector('span').textContent=lab;L.append(l)}
+  $('bkCancel').addEventListener('click',()=>{R.hidden=true;bkData=null});
+  $('bkGo').addEventListener('click',bkRestore);
+  msg.textContent=`Opened ${name}. Pick what to restore.`;
+  $('bkWrap').scrollIntoView({block:'nearest'});
+}
+async function bkRestore(){
+  if(!bkData)return;const {u8,meta}=bkData,msg=$('bkMsg');
+  const on=new Set([...$('bkRestore').querySelectorAll('input:checked')].map(c=>c.dataset.k));
+  msg.textContent='Restoring…';await new Promise(r=>setTimeout(r,30));
+  try{
+    const want=new Set();meta.models.forEach((m,i)=>{if(on.has('m'+i))[...m.files,...m.anims].forEach(f=>want.add(f.path))});
+    const ents=want.size?unzipSync(u8,{filter:x=>want.has(x.name)}):{};
+    let nm=0;const existing=await libAll();
+    for(let i=0;i<meta.models.length;i++){
+      if(!on.has('m'+i))continue;const m=meta.models[i];
+      const pack=l=>l.filter(f=>ents[f.path]).map(f=>({name:f.name,blob:new Blob([ents[f.path]])}));
+      const old=existing.find(x=>x.key===m.key);
+      const it={id:old?old.id:m.id,key:m.key,name:m.name,added:m.added||Date.now(),ts:Date.now()-i,thumb:m.thumb,clip:m.clip,files:pack(m.files),anims:pack(m.anims)};
+      if(it.files.length){await libPut(it);nm++}
+    }
+    if(on.has('pose')&&meta.poses){const a=lsJSON(PK,{});for(const [n,l] of Object.entries(meta.poses)){const cur=a[n]||[];const seen=new Set(cur.map(x=>JSON.stringify(x.spec)));a[n]=cur.concat(l.filter(x=>!seen.has(JSON.stringify(x.spec)))).slice(0,60)}localStorage.setItem(PK,JSON.stringify(a))}
+    if(on.has('mot')&&meta.motions){const cur=lsJSON(MK,[]);const seen=new Set(cur.map(x=>JSON.stringify(x)));localStorage.setItem(MK,JSON.stringify(cur.concat(meta.motions.filter(x=>!seen.has(JSON.stringify(x)))).slice(-30)))}
+    if(on.has('lut')&&meta.luts){localStorage.setItem('reelbox_luts',JSON.stringify({...lsJSON('reelbox_luts',{}),...meta.luts}))}
+    if(on.has('set')&&meta.settings){const keep={claudeModel:S.claudeModel};localStorage.setItem('reelbox',JSON.stringify({...meta.settings,...(meta.settings.claudeModel?{}:keep)}))}
+    msg.textContent=`Restored${nm?` ${nm} model${nm>1?'s':''}`:''}. Reloading…`;toast('Backup restored');
+    setTimeout(()=>location.reload(),1200);
+  }catch(e){console.warn(e);msg.textContent='Couldn’t restore everything'+(e&&e.message?': '+e.message:'')}
+}
 async function openFiles(list,libId){
+  for(const f of list){if(/\.zip$/i.test(f.name)){const u8=await bkSniff(f);if(u8){await bkOpen(u8,f.name);list=list.filter(x=>x!==f)}}}
+  if(!list.length)return;
   const poseFiles=list.filter(f=>/\.(json|txt)$/i.test(f.name));
   if(poseFiles.length){for(const f of poseFiles)await importPoseText(await f.text(),f.name);list=list.filter(f=>!poseFiles.includes(f));if(!list.length)return}
   const orig=list.slice();
@@ -742,8 +891,9 @@ const IC={
  shadow:'<circle cx="10" cy="9" r="5" fill="#e8ecf5"/><ellipse cx="13" cy="19" rx="8" ry="2.6" fill="#000" opacity=".6" stroke="#9aa3b5" stroke-width="1"/>',
  skin:'<path d="M12 3c3 4.5 6 8 6 11a6 6 0 0 1-12 0c0-3 3-6.5 6-11z" fill="#7fd3ff"/><path d="M9.5 14.5a2.6 2.6 0 0 0 2.5 2.4" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
  refl:'<path d="M4 13h16" stroke="#9aa3b5" stroke-width="1.5"/><path d="M12 3l4 8H8z" fill="#e8ecf5"/><path d="M12 23l4-8H8z" fill="#e8ecf5" opacity=".35"/>',
+ glass:'<rect x="5" y="3" width="14" height="18" rx="1.5" fill="#7fd3ff" opacity=".35" stroke="#cfe9ff" stroke-width="1.4"/><path d="M8 7l4-2M8 11l7-4" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/><circle cx="14" cy="15" r="1.3" fill="#fff"/><path d="M10 14v3" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/>',
  grain:'<g fill="#cfd6e6"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="5" r=".9"/><circle cx="18" cy="7" r="1.3"/><circle cx="8" cy="12" r="1"/><circle cx="15" cy="11" r="1.4"/><circle cx="5" cy="18" r="1.1"/><circle cx="12" cy="17" r="1.3"/><circle cx="19" cy="16" r=".9"/></g>'};
-const FXN={lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain',rays:'Sun rays',fog:'Fog',shadow:'Shadows',skin:'Skin',refl:'Reflection'};
+const FXN={lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain',rays:'Sun rays',fog:'Fog',shadow:'Shadows',skin:'Skin',refl:'Reflection',glass:'Glass'};
 const lookOpts=()=>[...Object.entries(LOOKS).map(([k,v])=>[k,v.name]),...Object.keys(fx.user).map(k=>[k,k.slice(5)+' (yours)'])];
 const FXS={
  lut1:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
@@ -768,6 +918,11 @@ const FXS={
   ['rim','rng',0,1,.02,'Rim light'],['rimColor','col','Rim color'],['rimPow','rng',1,8,.1,'Rim sharpness'],
   ['irid','rng',0,1,.02,'Oil iridescence'],['refl','rng',0,2,.02,'Reflections'],['emit','rng',0,1,.02,'Emission (self-glow)'],
   ['tintAmt','rng',0,1,.02,'Diffuse tint amount'],['tint','col','Diffuse tint color']],
+ glass:[['_act','act',()=>[[glassWipe?'Stop wiping':'Wipe with finger',()=>glassMode(!glassWipe)],['Steam up',()=>{glass.fogAll(Math.max(.5,S.fx.glass.fog));if(S.fx.glass.fog<.05){S.fx.glass.fog=.55;fxSave();fxDrawer()}}],['Defog',()=>glass.defog()],[glass.shards?'Restore glass':'Shatter',()=>{if(glass.shards)glass.clearShards();else{glass.shatter(S.fx.glass,glassHit);if(model&&S.soft.on){const T=getSoft();T&&T.ok&&T.ripple('both',1)}}fxDrawer()}]]],
+  ['shape','sel',()=>[['pane','Pane in front'],['curved','Curved screen'],['booth','Shower booth (3 sides)']],'Shape'],['dist','rng',.15,.8,.01,'Distance from model'],['width','rng',.4,2,.02,'Width'],['height','rng',.4,1.6,.02,'Height'],
+  ['refract','rng',0,1.5,.02,'Refraction (0 = cheap see-through)'],['refl','rng',0,1.5,.02,'Reflection'],['tint','col','Glass tint'],['tintAmt','rng',0,1,.02,'Tint amount'],
+  ['fog','rng',0,1,.02,'Condensation'],['refog','rng',1,30,.5,'Refog time (s)'],['wipeR','rng',.02,.15,.005,'Wipe size'],['hands','chk','The model’s hands wipe the glass'],
+  ['drips','chk','Water drips'],['dripDensity','rng',0,1,.02,'Drip density'],['dripSize','rng',.3,2,.05,'Drip size'],['dripSpeed','rng',.1,2,.05,'Drip speed'],['frame','chk','Metal frame']],
  refl:[['strength','rng',0,1,.02,'Mirror strength'],['fade','rng',.1,1,.02,'Mirror size / fade'],['res','sel',()=>[['0.25','Low (fast)'],['0.5','Medium'],['1','Sharp']],'Quality'],['tint','col','Mirror tint']]};
 const FX_LOOKS={
  'Clean':{},
@@ -783,9 +938,10 @@ const FX_LOOKS={
  'Misty':{fog:{on:true,density:.16,match:true},rays:{on:true,intensity:.55,color:'#e8f0ff',elevation:35},lut1:{on:true,look:'night',strength:.35},vig:{on:true,intensity:.3}},
  'Showroom':{refl:{on:true,strength:.75,fade:.75},shadow:{on:true,strength:.35,softness:.4,contact:.6},bloom1:{on:true,strength:.25,threshold:1.2},vig:{on:true,intensity:.3}},
  'Wet look':{skin:{on:true,wet:.85,droplets:.6,gloss:.4,sheen:.2,rim:.25},bloom1:{on:true,strength:.25,threshold:1.2},tone:{on:true,contrast:1.12}},
+ 'Steamy shower':{glass:{on:true,shape:'booth',fog:.6,drips:true,dripDensity:.6,refract:1,refl:.7},skin:{on:true,wet:.9,droplets:.7,gloss:.45,sheen:.25},bloom3:{on:true,threshold:.95,strength:.25,radius:1.4},fog:{on:true,density:.05,match:true},vig:{on:true,intensity:.3}},
  'Vintage':{lut1:{on:true,look:'vintage',strength:1},tone:{on:true,contrast:.92,saturation:.85,temp:.25},grain:{on:true,amount:.12,color:true},vig:{on:true,intensity:.55,color:'#1a1208'}}};
 let fxSel='lut1';
-function fxSave(){persist();fx.apply(S.fx);applyEnv();fxTiles()}
+function fxSave(){persist();fx.apply(S.fx);applyEnv();fxTiles();glass.apply(S.fx.glass)}
 function fxTiles(){
   $('fxPanel').classList.toggle('off',!S.fx.on);
   $('fxMaster').setAttribute('aria-pressed',S.fx.on);$('fxMaster').textContent=S.fx.on?'FX ON':'FX OFF';
@@ -796,7 +952,7 @@ $('fxGrid').innerHTML=Object.keys(FXN).map(k=>`<button class="fxt" data-k="${k}"
 [...$('fxGrid').children].forEach(b=>b.querySelector('span').textContent=FXN[b.dataset.k]);
 $('fxLooks').innerHTML=Object.keys(FX_LOOKS).map(()=>'<button class="chip"></button>').join('');
 [...$('fxLooks').children].forEach((b,i)=>{const n=Object.keys(FX_LOOKS)[i];b.textContent=n;b.addEventListener('click',()=>{
-  const L=FX_LOOKS[n];for(const k of Object.keys(FXN)){if(['shadow','skin','fog','rays','refl'].includes(k)&&!L[k]&&n!=='Clean')continue;if(k==='shadow'&&!L[k])continue;S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})}}
+  const L=FX_LOOKS[n];for(const k of Object.keys(FXN)){if(['shadow','skin','fog','rays','refl','glass'].includes(k)&&!L[k]&&n!=='Clean')continue;if(k==='shadow'&&!L[k])continue;S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})}}
   S.fx.on=true;fxSave();fxDrawer();toast('Look: '+n)})});
 function fxDrawer(){
   const k=fxSel,d=$('fxDrawer'),cfg=S.fx[k];d.innerHTML='';
@@ -814,6 +970,7 @@ function fxDrawer(){
       se.addEventListener('change',()=>{cfg[key]=se.value;cfg.on=true;head.querySelector('input').checked=true;fxSave()});}
     else if(type==='col'){wrap.innerHTML='<div class="lbl"></div><input type="color">';wrap.querySelector('.lbl').textContent=it[2];const c=wrap.querySelector('input');c.value=cfg[key];c.addEventListener('input',()=>{cfg[key]=c.value;fxSave()});}
     else if(type==='chk'){wrap.innerHTML='<label class="tog"><input type="checkbox"><span></span></label>';wrap.querySelector('span').textContent=it[2];const c=wrap.querySelector('input');c.checked=!!cfg[key];c.addEventListener('change',()=>{cfg[key]=c.checked;fxSave()});}
+    else if(type==='act'){wrap.className='row';for(const [lab,fn] of it[2]()){const b=document.createElement('button');b.className='btn';b.textContent=lab;b.addEventListener('click',fn);wrap.append(b)}}
     else if(type==='note'){wrap.innerHTML='<p class="note"></p>';wrap.firstChild.textContent=it[2];}
     else if(type==='lutfile'){wrap.innerHTML='<div class="row"><button class="btn">Load your LUT (.cube / PNG strip)</button></div>';wrap.querySelector('button').addEventListener('click',()=>{lutTarget=k;$('fLut').click()});}
     d.append(wrap);
@@ -843,6 +1000,19 @@ const fxOpen=v=>{$('fxPanel').hidden=!v;$('sheet').style.display=v?'none':'';$('
 $('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').addEventListener('click',()=>fxOpen(false));$('lookFx').addEventListener('click',()=>fxOpen(true));
 $('fLut').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)loadLutFile(f)});
 fx.apply(S.fx);fxTiles();applyEnv();
+
+// ---------- Eyes UI ----------
+function eyeUI(){
+  const E=model?getEyes():null;
+  $('eyeOn').checked=S.eyes.on;$('eyeBlink').checked=S.eyes.blink;$('eyeCam').checked=S.eyes.camera;
+  $('eyeRate').value=S.eyes.rate;$('vRate').textContent=(+S.eyes.rate).toFixed(2)+'×';$('eyeDepth').value=S.eyes.depth;$('vDepth').textContent=S.eyes.depth+'°';$('eyeLook').value=S.eyes.look;$('vLook').textContent=Math.round(S.eyes.look*100)+'%';
+  $('eyeStatus').textContent=!model?'Open a model to animate its eyes.':E&&E.ok?`Found ${E.summary}.${E.top.length?'':' No eyelid bones, so no blinking on this rig.'}`:'No eye bones found on this rig (needs bones named like eye.L / LeftEye and eyelid_top).';
+}
+$('eyeOn').addEventListener('change',e=>{S.eyes.on=e.target.checked;if(!S.eyes.on&&eyes)eyes.reset();persist();eyeUI()});
+$('eyeBlink').addEventListener('change',e=>{S.eyes.blink=e.target.checked;persist()});
+$('eyeCam').addEventListener('change',e=>{S.eyes.camera=e.target.checked;persist()});
+$('eyeNow').addEventListener('click',()=>{const E=getEyes();if(E){if(!S.eyes.on){S.eyes.on=true;persist();eyeUI()}E.blinkNow()}});
+for(const [id,k] of [['eyeRate','rate'],['eyeDepth','depth'],['eyeLook','look']])$(id).addEventListener('input',e=>{S.eyes[k]=+e.target.value;persist();eyeUI()});
 
 // ---------- Showcase motions ----------
 const MK='reelbox_motions';
@@ -897,13 +1067,51 @@ motionUI();
 // ---------- Jiggle physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
-function physPre(){if(jiggle&&S.phys.on)jiggle.restore()}
+let eyes=null;
+function getEyes(){if(!model)return null;if(!eyes){const P=getPoser();eyes=new Eyes(model,P&&P.ok?P.basis:null)}return eyes}
+function physPre(){if(jiggle&&S.phys.on)jiggle.restore();if(eyes&&S.eyes.on)eyes.restore()}
 function physPost(dt){
-  if(!jiggle||!S.phys.on)return;
-  jiggle.capture();
-  if(S.phys.idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
-  jiggle.step(dt,S.phys);
+  if(model&&S.eyes.on){const E=getEyes();if(E&&E.ok){E.capture();E.step(dt,S.eyes,camera)}}
+  if(jiggle&&S.phys.on){
+    jiggle.capture();
+    if(S.phys.idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
+    jiggle.step(dt,S.phys);
+  }
+  if(model&&S.soft.on){const T=getSoft();if(T&&T.ok){model.updateMatrixWorld(true);T.step(dt,S.soft)}}else if(soft)soft.step(dt,S.soft);
+  glassTick(dt);
 }
+function getSoft(){if(!model)return null;if(!soft){const P=getPoser();soft=new Soft(model,P&&P.ok?P:null);setTimeout(softUI,0)}return soft}
+function softUI(){
+  const T=model&&S.soft.on?getSoft():soft;
+  $('softOn').checked=S.soft.on;
+  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!S.soft.on?'Off.':T&&T.ok?'Thighs and glutes are soft. Ripples start on footfalls and landings.':'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
+  for(const [id,k,fmt] of SOFTS){$(id).value=S.soft[k];$('v_'+id).textContent=fmt(S.soft[k])}
+}
+const pct=v=>Math.round(v*100)+'%';
+const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softSoft','soft',pct],['softBounce','bounce',pct],['softRipple','ripple',pct],['softSens','sens',v=>(+v).toFixed(2)+'×'],['softSpeed','speed',v=>Math.round(56*v)+' cm/s'],['softReach','reach',v=>Math.round(v)+' cm'],['softVib','vib',pct],['softComp','compress',pct],['softShade','shade',v=>(+v).toFixed(1)],['softExag','exag',v=>(+v).toFixed(2)+'×']];
+for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{S.soft[k]=+e.target.value;persist();softUI()});
+$('softOn').addEventListener('change',e=>{S.soft.on=e.target.checked;if(S.soft.on)getSoft();persist();softUI()});
+for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!S.soft.on){S.soft.on=true;persist()}const T=getSoft();if(T&&T.ok)T.ripple(side,1);softUI()});
+// ---------- glass ----------
+function glassTick(dt){
+  const G=S.fx.glass,on=S.fx.on&&G.on&&!!model;
+  if(on){
+    const P=getPoser();let fwd=new THREE.Vector3(0,0,1);
+    if(P&&P.ok){fwd=P.basis.fwd.clone().transformDirection(model.matrixWorld)}
+    glass.build(G,{center:new THREE.Vector3(C.x,0,C.z),fwd,H});
+    if(!glassBuilt){glass.apply(G);glassBuilt=true}
+    if(!handB&&P&&P.ok){handB=['wrist_L','wrist_R'].map(k=>P.found[k]&&P.bones.find(b=>b.name===P.found[k])).filter(Boolean)}
+  }
+  const hands=on&&G.hands&&handB?handB.map(b=>new THREE.Vector3().setFromMatrixPosition(b.matrixWorld)):null;
+  glass.step(dt,{...G,on},{floorY:0,hands});
+}
+function glassMode(v){glassWipe=v;controls.enabled=!v;toast(v?'Wipe mode: drag on the glass. Tap “Stop wiping” when done.':'Wipe mode off');if(fxSel==='glass')fxDrawer()}
+const _ray=new THREE.Raycaster(),_ndc=new THREE.Vector2();
+function glassPoint(e){const r=canvas.getBoundingClientRect();_ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);_ray.setFromCamera(_ndc,camera);return _ray}
+let wiping=false;
+canvas.addEventListener('pointerdown',e=>{if(!glassWipe)return;wiping=true;const ray=glassPoint(e);glass.wipeRay(ray,S.fx.glass);const h=ray.intersectObjects(glass.panes.map(p=>p.m),false);if(h.length)glassHit=h[0].point.clone()});
+canvas.addEventListener('pointermove',e=>{if(glassWipe&&wiping)glass.wipeRay(glassPoint(e),S.fx.glass)});
+['pointerup','pointercancel','pointerleave'].forEach(t=>canvas.addEventListener(t,()=>wiping=false));
 function physUI(){
   const J=model?getJiggle():null,n=J?J.count:0;
   $('physOn').checked=S.phys.on;
@@ -916,7 +1124,7 @@ function physUI(){
 $('physOn').addEventListener('change',e=>{S.phys.on=e.target.checked;if(!S.phys.on&&jiggle)jiggle.reset();else getJiggle();persist();physUI()});
 $('physGroups').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;S.phys.groups[b.dataset.g]=!S.phys.groups[b.dataset.g];persist();physUI()});
 for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']])$(id).addEventListener('input',e=>{S.phys[k]=+e.target.value;persist();physUI()});
-$('physKick').addEventListener('click',()=>{if(!model)return;if(!S.phys.on){S.phys.on=true;persist()}getJiggle();jiggle&&jiggle.kick(1);physUI()});
+$('physKick').addEventListener('click',()=>{if(!model)return;if(!S.phys.on){S.phys.on=true;persist()}getJiggle();jiggle&&jiggle.kick(1);if(S.soft.on){const T=getSoft();T&&T.ok&&T.ripple('both',.8)}physUI()});
 $('physIdle').addEventListener('click',()=>{S.phys.idle=!S.phys.idle;if(S.phys.idle&&!S.phys.on)S.phys.on=true;persist();getJiggle();physUI()});
 
 // ---------- Pose with Claude ----------
@@ -1396,7 +1604,7 @@ document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('cli
   $('sheet').classList.remove('min');$('bMin').textContent='▾';
   document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));
   document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.tab));
-  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}if(b.dataset.tab==='anim')physUI();
+  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}if(b.dataset.tab==='anim'){physUI();eyeUI()}
 }));
 $('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min');$('bMin').textContent=m?'▴':'▾'});
 

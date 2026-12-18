@@ -175,6 +175,14 @@ export class Poser {
       for (const s of segList) { const d = dist(p, s) / s.rad; if (d < bd) { bd = d; best = s; } }
       this.assign.set(b, best);
     }
+    // hinge planes: elbows bend toward the front of the upper arm, knees toward the back of the thigh
+    this.hinge = new Map();
+    for (const sd of ['L', 'R']) for (const [up, lo, def] of [['upperArm_', 'forearm_', this.basis.fwd], ['thigh_', 'shin_', this.basis.fwd.clone().negate()]]) {
+      const U = this.segs.get(up + sd), L = this.segs.get(lo + sd); if (!U || !L) continue;
+      const e = L.restDir.clone().addScaledVector(U.restDir, -L.restDir.dot(U.restDir));
+      if (e.lengthSq() < 0.01) e.copy(def).addScaledVector(U.restDir, -def.dot(U.restDir));
+      this.hinge.set(lo + sd, { up: up + sd, e: e.normalize() });
+    }
     this.R = new Map(); this.target = null;
     this.offset = new V(); this.ground = true;
     this.ok = true;
@@ -208,7 +216,18 @@ export class Poser {
       const pr = s.parent ? R.get(s.parent) || new Q() : new Q();
       let q = pr.clone();
       const p = spec && spec[n];
-      const t = p && this.toModelDir(p.dir);
+      let t = p && this.toModelDir(p.dir);
+      const hg = t && this.hinge.get(n);
+      if (hg && this.segs.get(hg.up)) {          // keep elbows/knees anatomical
+        const uq = R.get(hg.up) || new Q(), u = this.segs.get(hg.up).restDir.clone().applyQuaternion(uq), e = hg.e.clone().applyQuaternion(uq);
+        const sd = new V().crossVectors(u, e).normalize();
+        let a = t.dot(u), b = t.dot(e), c = t.dot(sd);
+        if (b < 0) b = 0;                                         // no bending the wrong way
+        const inPlane = Math.hypot(a, b), maxSide = Math.tan(15 * Math.PI / 180) * inPlane;
+        if (Math.abs(c) > maxSide) c = Math.sign(c) * maxSide;     // only a little sideways give
+        t = new V().addScaledVector(u, a).addScaledVector(e, b).addScaledVector(sd, c);
+        if (t.lengthSq() < 1e-8) t = u.clone(); t.normalize();
+      }
       if (t) {
         const cur = s.restDir.clone().applyQuaternion(pr);
         q = new Q().setFromUnitVectors(cur, t).multiply(pr);
@@ -347,7 +366,7 @@ export class Poser {
       const sk = m.skeleton;
       for (let i = 0; i < sk.bones.length; i++) {
         const b = sk.bones[i]; if (!b || target.has(b)) continue;
-        target.set(b, new M().multiplyMatrices(m.matrixWorld, m.bindMatrixInverse).multiply(tmp.copy(sk.boneInverses[i]).invert()));
+        target.set(b, new M().multiplyMatrices(m.matrixWorld, new M().copy(m.bindMatrix).invert()).multiply(tmp.copy(sk.boneInverses[i]).invert()));
       }
     }
     const inv = new M();

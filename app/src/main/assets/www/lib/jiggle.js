@@ -27,7 +27,7 @@ export class Jiggle {
     for (const m of meshes) {
       const sk = m.skeleton;
       sk.bones.forEach((b, i) => {
-        if (b && !bindW.has(b)) bindW.set(b, new M().multiplyMatrices(m.matrixWorld, m.bindMatrixInverse).multiply(new M().copy(sk.boneInverses[i]).invert()));
+        if (b && !bindW.has(b)) bindW.set(b, new M().multiplyMatrices(m.matrixWorld, new M().copy(m.bindMatrix).invert()).multiply(new M().copy(sk.boneInverses[i]).invert()));
       });
       const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
       if (si && sw) for (let k = 0; k < si.count; k++) for (let j = 0; j < 4; j++) if (sw.getComponent(k, j) > 0.01) used.add(sk.bones[si.getComponent(k, j)]);

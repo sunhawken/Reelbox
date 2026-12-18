@@ -31,6 +31,7 @@ export const FX_DEFAULTS = {
   skin: { on: false, target: 'skin', wet: 0.5, droplets: 0.4, dropSize: 1, gloss: 0.3, spec: 0.5, specColor: '#ffffff', bump: 1, sheen: 0.25, sheenColor: '#ff9a8a',
     trans: 0.25, transColor: '#ff5a3c', rim: 0, rimColor: '#ffd9c7', rimPow: 3, irid: 0, refl: 1, emit: 0, tint: '#ffffff', tintAmt: 0 },
   refl: { on: false, strength: 0.7, fade: 0.7, res: 0.5, tint: '#ffffff' },
+  glass: { on: false, shape: 'pane', dist: 0.32, width: 1.0, height: 1.12, refract: 1, refl: 0.6, tint: '#d6ecff', tintAmt: 0.08, fog: 0, refog: 8, wipeR: 0.05, hands: true, drips: true, dripDensity: 0.5, dripSize: 1, dripSpeed: 0.6, frame: true },
 };
 
 // ---------- built-in LUT looks (procedural 3D LUTs) ----------
