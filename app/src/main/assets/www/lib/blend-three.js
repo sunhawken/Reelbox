@@ -23,7 +23,8 @@ export async function loadBlend(buf, opts = {}) {
   const B = parseBlend(unpackBlend(buf));
   const islana=['ISLANA_BOD','ISLANA_EYE','ISLANA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
   const athena=['ATHENA_BOD','ATHENA_EYES','ATHENA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
-  const looks=[];
+  const reinette=['REINETTE_BOD','REINETTE_EYES','REINETTE_NAILS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
+  const looks=[],maskColors=[new THREE.Color(0xffffff),new THREE.Color(0xffffff)];
   const root = new THREE.Group();
   root.name = 'blend';
   root.rotation.x = -Math.PI / 2;               // Blender is Z-up
@@ -105,6 +106,56 @@ export async function loadBlend(buf, opts = {}) {
       roughness: m && m.rough != null ? m.rough : 0.5, metalness: m && m.metal != null ? m.metal : 0 });
     if (/glass|cornea/i.test(name)) { mat.transparent = true; mat.opacity = 0.12; mat.roughness = 0.05; mat.depthWrite = false; }
     if (/hair|lash|brow|fur|extra/i.test(name)) mat.side = THREE.DoubleSide;
+    if(reinette&&name==='REINETTE_HAIR'){
+      // The normal image ships separately from the Blender node tree.
+      const path='REINETTE_HAIR_NORMALS.png';
+      if(opts.resolve?.(path)){
+        const normal=texture({name:path,path},0,false);
+        normal?.pr.then(()=>{if(normal.holder.tex)mat.normalMap=normal.holder.tex});
+      }
+      const detail=texture(m.tex.find(t=>/DISPLACE/i.test(t.img.name))?.img,0,false);
+      detail?.pr.then(()=>{
+        if(detail.holder.tex){
+          mat.displacementMap=detail.holder.tex;
+          mat.displacementScale=.0008;mat.displacementBias=-.0004;
+        }
+      });
+    }
+    if((athena||islana||reinette)&&name.endsWith('_BOD')){
+      const get=re=>texture(m.tex.find(t=>re.test(t.img.name))?.img,tile,false);
+      const masks=reinette?[get(/^M1$/),get(/^M2$/)]:[];
+      const detail=reinette?null:get(/DISPLACE/i),skin=get(/SUBSURF/i);
+      detail?.pr.then(()=>{
+        if(!detail.holder.tex)return;
+        mat.displacementMap=detail.holder.tex;mat.displacementScale=.001;mat.displacementBias=-.0005;
+      });
+      skin?.pr.then(()=>{
+        if(!skin.holder.tex)return;
+        // Approximate the Blender scattering mask with a soft fill in shadow.
+        mat.onBeforeCompile=sh=>{
+          if(masks.length&&masks.every(r=>r?.holder.tex)){
+            sh.uniforms.regionOne={value:masks[0].holder.tex};
+            sh.uniforms.regionTwo={value:masks[1].holder.tex};
+            sh.uniforms.regionTintA={value:maskColors[0]};
+            sh.uniforms.regionTintB={value:maskColors[1]};
+            sh.fragmentShader='uniform sampler2D regionOne,regionTwo; uniform vec3 regionTintA,regionTintB;\n'+sh.fragmentShader.replace('#include <map_fragment>',[
+              '#include <map_fragment>','#ifdef USE_MAP',
+              'diffuseColor.rgb*=mix(vec3(1.),regionTintA,texture2D(regionOne,vMapUv).r);',
+              'diffuseColor.rgb*=mix(vec3(1.),regionTintB,texture2D(regionTwo,vMapUv).r);',
+              '#endif'
+            ].join('\n'));
+          }
+          sh.uniforms.skinMaskMap={value:skin.holder.tex};
+          sh.fragmentShader='uniform sampler2D skinMaskMap;\n'+sh.fragmentShader.replace('#include <opaque_fragment>',[
+            '#ifdef USE_MAP',
+            'outgoingLight+=diffuseColor.rgb*texture2D(skinMaskMap,vMapUv).r*0.055;',
+            '#endif',
+            '#include <opaque_fragment>'
+          ].join('\n'));
+        };
+        mat.customProgramCacheKey=()=> 'character-skin-v3-'+Number(!!masks.length&&masks.every(r=>r?.holder.tex));
+      });
+    }
     if(islana&&name==='ISLANA_BOD'){
       const slot=pattern=>{
         const t=m.tex.find(t=>pattern.test(t.img.name+' '+t.img.path));
@@ -125,28 +176,6 @@ export async function loadBlend(buf, opts = {}) {
         mat.needsUpdate=true;
       });
       matCache.set(key,mat);return mat;
-    }
-    if(athena&&name==='ATHENA_BOD'){
-      const get=re=>texture(m.tex.find(t=>re.test(t.img.name))?.img,tile,false);
-      const detail=get(/DISPLACE/i),skin=get(/SUBSURF/i);
-      detail?.pr.then(()=>{
-        if(!detail.holder.tex)return;
-        mat.displacementMap=detail.holder.tex;mat.displacementScale=.001;mat.displacementBias=-.0005;
-      });
-      skin?.pr.then(()=>{
-        if(!skin.holder.tex)return;
-        // Approximate the Blender scattering mask with a soft fill in shadow.
-        mat.onBeforeCompile=sh=>{
-          sh.uniforms.athenaSkin={value:skin.holder.tex};
-          sh.fragmentShader='uniform sampler2D athenaSkin;\n'+sh.fragmentShader.replace('#include <opaque_fragment>',[
-            '#ifdef USE_MAP',
-            'outgoingLight+=diffuseColor.rgb*texture2D(athenaSkin,vMapUv).r*0.055;',
-            '#endif',
-            '#include <opaque_fragment>'
-          ].join('\n'));
-        };
-        mat.customProgramCacheKey=()=> 'athena-skin-v1';
-      });
     }
     if(athena&&/LASES|EXTRA/.test(name))mat.side=THREE.DoubleSide;
     if (m) {
@@ -201,6 +230,7 @@ export async function loadBlend(buf, opts = {}) {
     if (o.type !== 1 || !o.renders) continue;
     // ISLANA includes an oversized photographic backdrop and studio props.
     if(islana&&!o.name.startsWith('ISLANA_'))continue;
+    if(reinette&&!o.name.startsWith('REINETTE_'))continue;
     if(athena&&(!o.name.startsWith('ATHENA_')||o.name.includes('CAGE')))continue;
     const mv = B.view(o.data); if (!mv) continue;
     const me = B.readMesh(mv);
@@ -250,11 +280,28 @@ export async function loadBlend(buf, opts = {}) {
       geo.addGroup(start, idx.length - start, mats.length);
       mats.push(material(mp, tile));
     }
+    let brow=false;
+    if(reinette&&o.name==='REINETTE_BROW'){
+      const body=B.objects.find(x=>x.name==='REINETTE_BOD');
+      const cap=raisedBrows(me,B.readMesh(B.view(body.data)));
+      if(cap){
+        brow=true;
+        for(const [key,array] of Object.entries({pos,idx,src,uv})){
+          array.length=0;array.push(...cap[key]);
+        }
+        vcount=src.length;nor.length=0;
+        geo.clearGroups();geo.addGroup(0,idx.length,0);
+        mats.length=0;
+        mats.push(new THREE.MeshStandardMaterial({name:'REINETTE_BROW',color:0xffffff,
+          roughness:.85,metalness:0,emissive:0xffffff,emissiveIntensity:.24,side:THREE.DoubleSide}));
+      }
+    }
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if(brow)nor.push(...new Float32Array(vcount*3));
     const na = new THREE.Float32BufferAttribute(nor, 3); geo.setAttribute('normal', na); na.normalized = false;
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
-    geo.normalizeNormals();
+    if(brow)geo.computeVertexNormals();else geo.normalizeNormals();
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }
     const deform=athena&&o.modifiers.find(m=>m.type===18)?.v;
     const cage=deform&&B.objects.find(x=>x.self===B.block(deform.p('object'))?.data);
@@ -304,16 +351,16 @@ export async function loadBlend(buf, opts = {}) {
     await work[i].run();
   }
   await Promise.all(pending);
-  if(islana||athena){
-    const profile=wrap.islana={name:athena?'ATHENA':'ISLANA',textures:new Set(),setLook:mode=>looks.forEach(fn=>fn(mode)),poses:{}};
+  if(islana||athena||reinette){
+    const profile=wrap.character={maskColors:reinette?maskColors:null,name:reinette?'REINETTE':athena?'ATHENA':'ISLANA',textures:new Set(),setLook:mode=>looks.forEach(fn=>fn(mode)),poses:{}};
     for(const r of texCache.values())if(r?.holder.tex)profile.textures.add(r.holder.tex);
     profile.setLook('day');
-    const url=opts.resolve?.(athena?'athena-poses.bin':'isla-poses.bin');
+    const url=opts.resolve?.(reinette?'rein-poses.bin':athena?'athena-poses.bin':'isla-poses.bin');
     if(url)try{
       const blob=await (await fetch(url)).blob();
       if(blob.size>6000000)throw Error('Oversized pose file');
       const data=JSON.parse(await blob.text());
-      const names=[...armCache.values()].find(a=>a?.bones.length>=(athena?834:951))?.bones.filter(b=>!b.userData.static).map(b=>b.name);
+      const names=[...armCache.values()].find(a=>a?.bones.length>=(reinette?758:athena?834:951))?.bones.filter(b=>!b.userData.static).map(b=>b.name);
       if(names)for(const [key,pose] of Object.entries(data).slice(0,32)){
         if(key.startsWith(profile.name+'_')&&/^[A-Z0-9.,_]+$/.test(key)&&names.every(n=>Array.isArray(pose?.[n])&&pose[n].length===16&&pose[n].every(v=>Number.isFinite(v)&&Math.abs(v)<5)))profile.poses[key]=pose;
       }
@@ -321,4 +368,66 @@ export async function loadBlend(buf, opts = {}) {
   }
   wrap.userData.texturesReady=Promise.resolve();
   return wrap;
+}
+
+// Recover the two open brow outlines, then wrap a rounded cap onto the forehead.
+// Coordinates are in Blender space (Z up, front along -Y) before skeleton binding.
+function raisedBrows(me,body){
+  if(!body?.pos||!body.corner||!body.faceOff||me.nv!==82)return null;
+  const edges=new Map();
+  for(let f=0;f<me.nf;f++){
+    const s=me.faceOff[f],e=me.faceOff[f+1];
+    for(let i=s;i<e;i++){
+      const a=me.corner[i],b=me.corner[i+1<e?i+1:s],id=Math.min(a,b)*me.nv+Math.max(a,b);
+      if(edges.has(id))edges.delete(id);else edges.set(id,[a,b]);
+    }
+  }
+  const loops=[[],[]],V=THREE.Vector3;
+  for(const [a] of edges.values()){
+    const v=new V().fromArray(me.pos,3*a);loops[Number(v.x>0)].push(v);
+  }
+  if(loops.some(l=>l.length!==16))return null;
+  const bounds=new THREE.Box3().setFromPoints(loops.flat()).expandByScalar(.018);
+  const triangles=[],box=new THREE.Box3();
+  const vertex=i=>new V().fromArray(body.pos,3*body.corner[i]);
+  for(let f=0;f<body.nf;f++){
+    const s=body.faceOff[f],end=body.faceOff[f+1],a=vertex(s);
+    if(a.z<bounds.min.z-.04||a.z>bounds.max.z+.04)continue;
+    for(let j=s+1;j+1<end;j++){
+      const b=vertex(j),c=vertex(j+1);
+      if(box.setFromPoints([a,b,c]).intersectsBox(bounds))triangles.push([a,b,c]);
+    }
+  }
+  if(!triangles.length)return null;
+  const ray=new THREE.Ray(new V(),new V(0,1,0)),hit=new V();
+  const pos=[],idx=[],src=[],uv=[];
+  function add(v,height){
+    ray.origin.copy(v);ray.origin.y-=.018;
+    let y=Infinity;
+    for(const [a,b,c] of triangles)if(ray.intersectTriangle(a,b,c,false,hit)&&hit.y<v.y+.018)y=Math.min(y,hit.y);
+    let nearest=0,dist=Infinity;
+    for(let i=0;i<me.nv;i++){
+      const d=(me.pos[i*3]-v.x)**2+(me.pos[i*3+2]-v.z)**2;
+      if(d<dist){dist=d;nearest=i}
+    }
+    pos.push(v.x,(Number.isFinite(y)?y:v.y)-height,v.z);
+    uv.push(0,0);src.push(nearest);
+  }
+  for(const loop of loops){
+    const center=loop.reduce((v,p)=>v.add(p),new V()).divideScalar(loop.length);
+    const angle=p=>Math.atan2(p.z-center.z,p.x-center.x);
+    loop.sort((a,b)=>angle(a)-angle(b));
+    const curve=new THREE.CatmullRomCurve3(loop,true),n=64,base=src.length;
+    add(center,.003);
+    for(const [r,height] of [[.3,.00295],[.6,.0028],[.85,.0024],[.96,.0019],[1,.001],[1,-.0008]]){
+      const start=src.length;
+      for(let j=0;j<n;j++){
+        add(center.clone().lerp(curve.getPoint(j/n),r),height);
+        const a=start+j,b=start+(j+1)%n;
+        if(start===base+1)idx.push(base,a,b);
+        else idx.push(a-n,a,b,b,b-n,a-n);
+      }
+    }
+  }
+  return {pos,idx,src,uv};
 }

@@ -206,7 +206,7 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
       <div id="islaPanel" hidden>
         <div class="lbl">ISLANA</div>
         <div class="chips"><button class="chip" id="islaDay">Day</button><button class="chip" id="islaNight">Night</button></div>
-        <select aria-label="ISLANA pose" id="islaPose"></select>
+        <select aria-label="ISLANA pose" id="islaPose"></select><div id="characterControls" style="display:grid;gap:7px;margin-top:8px"></div>
       </div>
       <div>
         <div class="lbl">View</div>
@@ -652,42 +652,149 @@ async function parseModel(buf,name){
   await waitAssets();return {obj:g.scene,anims:g.animations||[]};
 }
 
-function setupIslana(){
-  const profile=model.islana, menu=$('islaPose');
-  $('islaPanel').hidden=!profile;
-  menu.replaceChildren();
+function setupCharacter(){
+  const profile=model.character, panel=$('islaPanel'),menu=$('islaPose'),controls=$('characterControls');
+  panel.hidden=!profile;
+  menu.replaceChildren();menu.onchange=null;controls.replaceChildren();
   if(!profile)return;
-  $('islaPanel').querySelector('.lbl').textContent=profile.name;
-  $('islaDay').parentElement.style.display=profile.name==='ATHENA'?'none':'';
-  menu.setAttribute('aria-label',profile.name+' pose');
+  const {name,poses}=profile, prefix=name+'_', neutral=poses[prefix+'NEUTRAL'];
+  panel.querySelector('.lbl').textContent=name;
+  $('islaDay').parentElement.style.display=name==='ISLANA'?'':'none';
+  menu.setAttribute('aria-label',name+' body pose');
+  const label=k=>k.slice(prefix.length).replace('NOUTH','MOUTH').replaceAll('_',' ');
+  const keys=Object.keys(poses).filter(k=>!k.includes('_RIG_')&&!k.endsWith('_NEUTRAL'));
   menu.add(new Option('Rest pose',''));
-  for(const k of Object.keys(profile.poses))menu.add(new Option(k.slice(7).replace('NOUTH','MOUTH').replaceAll('_',' '),k));
+  for(const k of keys)if(!neutral||!/_FACE_|_[MN]OUTH_/.test(k))menu.add(new Option(label(k),k));
   menu.hidden=menu.options.length===1;
-  if(menu.hidden&&profile.name==='ATHENA')$('islaPanel').hidden=true;
-}
-$('islaDay').onclick=()=>model?.islana?.setLook('day');
-$('islaNight').onclick=()=>model?.islana?.setLook('night');
-$('islaPose').onchange=e=>{
-  const pose=model?.islana?.poses[e.target.value],P=getPoser();
-  if(!P?.ok)return;
-  if(live?.on)liveStop();
-  stopMotion();mixer?.stopAllAction();P.reset();
-  if(pose){
-    const m=new THREE.Matrix4();
-    for(const b of P.bones)if(pose[b.name]){
-      m.fromArray(pose[b.name]);m.decompose(b.position,b.quaternion,b.scale);
-      b.matrix.copy(m);
-    }
-    model.updateMatrixWorld(true);
+  const bones=new Map(),materials=new Set(),parts=new Map();
+  model.traverse(o=>{
+    if(o.isBone)bones.set(o.name,o);
+    if(!o.isMesh)return;
+    for(const mat of mats(o))if(mat)materials.add(mat);
+    const part=/HAIR/.test(o.name)?'Hair':/PIERCE/.test(o.name)?'Jewelry':/CLAW|NAIL/.test(o.name)?'Claws / nails':/EAR_FLUFF/.test(o.name)?'Ear fluff':null;
+    if(part){if(!parts.has(part))parts.set(part,[]);parts.get(part).push(o)}
+  });
+  function add(tag,text,parent=controls){
+    const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;
   }
-  poseUI();
-};
+  const resets=[], layers=[], states=new Map(), cache=new Map();
+  function slider(id,title,initial,change){
+    const row=add('label','');row.className='lbl';row.htmlFor=id;
+    add('span',title,row);const num=add('span','',row);
+    const el=add('input','');el.id=id;el.type='range';el.min=0;el.max=100;el.step=1;
+    el.oninput=()=>{num.textContent=el.value+'%';change(+el.value/100)};
+    const reset=()=>{el.value=initial;el.oninput()};reset();resets.push(reset);return el;
+  }
+  function compile(key){
+    if(cache.has(key))return cache.get(key);
+    const list=[];
+    for(const [n,b] of bones){
+      const a=neutral[n],z=poses[key]?.[n];
+      if(!a||!z||!a.some((v,i)=>Math.abs(v-z[i])>.00001))continue;
+      const p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();
+      new THREE.Matrix4().fromArray(z).decompose(p,q,s);
+      if(![...p,...q,...s].every(Number.isFinite)||Math.abs(q.length()-1)>.05)continue;
+      list.push({b,p,q,s});
+      if(!states.has(b))states.set(b,{p:p.clone(),q:q.clone(),s:s.clone(),after:new THREE.Matrix4(),used:false});
+    }
+    cache.set(key,list);return list;
+  }
+  function group(id,title,re){
+    const options=keys.filter(k=>re.test(k));if(!options.length)return;
+    const select=add('select','');select.id=id;select.setAttribute('aria-label',title);
+    select.add(new Option(title+' · Off',''));
+    for(const k of options)select.add(new Option(label(k).split(' ').slice(1).join(' '),k));
+    const layer={targets:[],amount:1};layers.push(layer);
+    select.onchange=()=>{layer.targets=select.value?compile(select.value):[]};
+    resets.push(()=>{select.value='';select.onchange()});
+    slider(id+'Amount',title+' strength',100,v=>layer.amount=v);
+  }
+  let blinkClock=0,auto=null,blink=null;
+  if(neutral){
+    group('facePreset','Expression',/_FACE_/);group('mouthPreset','Mouth',/_[MN]OUTH_/);
+    const lids=['TOP','BOT'].flatMap(k=>compile(prefix+'RIG_BLINK_'+k));
+    if(lids.length){
+      blink={targets:lids,amount:0};layers.push(blink);
+      slider('blinkAmount','Close eyes',0,v=>blink.amount=v);
+      const row=add('label','');auto=add('input','',row);auto.type='checkbox';row.append(' Auto blink');
+      resets.push(()=>{auto.checked=false;blinkClock=0});
+    }
+    for(const side of ['l','r']){
+      const targets=compile(prefix+'RIG_FIST').filter(x=>x.b.name.endsWith('.'+side));
+      if(!targets.length)continue;
+      const hand={targets,amount:0};layers.push(hand);
+      slider('fist'+side,(side==='l'?'Left':'Right')+' fist',0,v=>hand.amount=v);
+    }
+  }
+  profile.restore=()=>{
+    for(const [b,t] of states)if(t.used){
+      b.updateMatrix();
+      if(b.matrix.equals(t.after)){b.position.copy(t.p);b.quaternion.copy(t.q);b.scale.copy(t.s);b.updateMatrix()}
+      t.used=false;
+    }
+  };
+  profile.apply=dt=>{
+    blinkClock=(blinkClock+dt)%4.1;
+    for(const layer of layers){
+      let w=layer.amount;
+      if(layer===blink&&auto.checked)w=Math.max(w,1-Math.abs(blinkClock-3.8)/.105);
+      if(w<=0)continue;
+      for(const {b,p,q,s} of layer.targets){
+        const t=states.get(b);
+        if(!t.used){t.p.copy(b.position);t.q.copy(b.quaternion);t.s.copy(b.scale);t.used=true}
+        b.position.lerp(p,w);b.quaternion.slerp(q,w);b.scale.lerp(s,w);
+        b.updateMatrix();t.after.copy(b.matrix);
+      }
+    }
+  };
+  const normal=[...materials].filter(m=>m.normalMap).map(m=>[m,m.normalScale.clone()]);
+  if(normal.length)slider('characterDetail','Surface detail',100,v=>{for(const [m,base] of normal)m.normalScale.copy(base).multiplyScalar(v)});
+  function tint(title,colors){
+    if(!colors.length)return;
+    const row=add('label',title);row.className='lbl';
+    const picker=add('input','',row);picker.type='color';picker.value='#ffffff';
+    const originals=colors.map(c=>c.clone());
+    picker.oninput=()=>colors.forEach((c,i)=>c.copy(originals[i]).multiply(new THREE.Color(picker.value)));
+    resets.push(()=>{picker.value='#ffffff';picker.oninput()});
+  }
+  for(const [title,re] of [['Eye tint',/_EYES?$/],['Hair tint',/_HAIR/]]){
+    tint(title,[...materials].filter(m=>re.test(m.name)).map(m=>m.color));
+  }
+  profile.maskColors?.forEach((color,i)=>tint('Mask '+(i+1)+' tint',[color]));
+  const partsRow=add('div','');partsRow.className='chips';
+  for(const [title,objects] of parts){
+    const btn=add('button','',partsRow);btn.className='chip';
+    function show(on){for(const o of objects)o.visible=on;btn.textContent=title+(on?' · On':' · Off');btn.setAttribute('aria-pressed',String(on))}
+    btn.onclick=()=>show(!objects[0].visible);show(true);resets.push(()=>show(true));
+  }
+  const reset=add('button','Reset character');reset.className='chip';
+  reset.onclick=()=>{profile.restore();for(const fn of resets)fn();profile.setLook('day');menu.value='';menu.onchange()};
+  menu.onchange=()=>{
+    profile.restore();
+    const pose=poses[menu.value],P=getPoser();
+    if(!P?.ok)return;
+    if(live?.on)liveStop();
+    stopMotion();mixer?.stopAllAction();P.reset();
+    if(pose){
+      const m=new THREE.Matrix4();
+      for(const b of P.bones)if(pose[b.name]){
+        m.fromArray(pose[b.name]);m.decompose(b.position,b.quaternion,b.scale);
+        b.updateMatrix();
+      }
+      model.updateMatrixWorld(true);
+    }
+    poseUI();
+  };
+}
+$('islaDay').onclick=()=>model?.character?.setLook('day');
+$('islaNight').onclick=()=>model?.character?.setLook('night');
+
 function disposeModel(){
   if(typeof live!=='undefined'&&live.on)liveStop();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
-  const oldTextures=new Set(model?.islana?.textures),oldSkeletons=new Set();
+  const oldTextures=new Set(model?.character?.textures),oldSkeletons=new Set();
   root.traverse(o=>{if(o.isMesh){
     if(o.skeleton)oldSkeletons.add(o.skeleton);
     o.geometry.dispose();
@@ -723,7 +830,7 @@ async function loadModel(buf,name){
     srcClips=anims.slice();rebuildClips();
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
-    setupIslana();renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
+    setupCharacter();renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
     if(clips.length)playClip(0);
     cleanTextures();
     toast(`Loaded ${name}`);ok=true;
@@ -1469,8 +1576,9 @@ liveUI();
 // ---------- Jiggle physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
-function physPre(){if(jiggle&&S.phys.on)jiggle.restore()}
+function physPre(){if(jiggle&&S.phys.on)jiggle.restore();model?.character?.restore()}
 function physPost(dt){
+  model?.character?.apply(dt);
   if(jiggle&&S.phys.on){
     jiggle.capture();
     if(S.phys.idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
