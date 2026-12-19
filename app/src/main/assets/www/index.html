@@ -657,9 +657,13 @@ function setupIslana(){
   $('islaPanel').hidden=!profile;
   menu.replaceChildren();
   if(!profile)return;
+  $('islaPanel').querySelector('.lbl').textContent=profile.name;
+  $('islaDay').parentElement.style.display=profile.name==='ATHENA'?'none':'';
+  menu.setAttribute('aria-label',profile.name+' pose');
   menu.add(new Option('Rest pose',''));
   for(const k of Object.keys(profile.poses))menu.add(new Option(k.slice(7).replace('NOUTH','MOUTH').replaceAll('_',' '),k));
   menu.hidden=menu.options.length===1;
+  if(menu.hidden&&profile.name==='ATHENA')$('islaPanel').hidden=true;
 }
 $('islaDay').onclick=()=>model?.islana?.setLook('day');
 $('islaNight').onclick=()=>model?.islana?.setLook('night');

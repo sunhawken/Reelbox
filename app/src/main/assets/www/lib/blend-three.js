@@ -22,6 +22,7 @@ const base = p => (p || '').split(/[\\/]/).pop();
 export async function loadBlend(buf, opts = {}) {
   const B = parseBlend(unpackBlend(buf));
   const islana=['ISLANA_BOD','ISLANA_EYE','ISLANA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
+  const athena=['ATHENA_BOD','ATHENA_EYES','ATHENA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
   const looks=[];
   const root = new THREE.Group();
   root.name = 'blend';
@@ -125,6 +126,29 @@ export async function loadBlend(buf, opts = {}) {
       });
       matCache.set(key,mat);return mat;
     }
+    if(athena&&name==='ATHENA_BOD'){
+      const get=re=>texture(m.tex.find(t=>re.test(t.img.name))?.img,tile,false);
+      const detail=get(/DISPLACE/i),skin=get(/SUBSURF/i);
+      detail?.pr.then(()=>{
+        if(!detail.holder.tex)return;
+        mat.displacementMap=detail.holder.tex;mat.displacementScale=.001;mat.displacementBias=-.0005;
+      });
+      skin?.pr.then(()=>{
+        if(!skin.holder.tex)return;
+        // Approximate the Blender scattering mask with a soft fill in shadow.
+        mat.onBeforeCompile=sh=>{
+          sh.uniforms.athenaSkin={value:skin.holder.tex};
+          sh.fragmentShader='uniform sampler2D athenaSkin;\n'+sh.fragmentShader.replace('#include <opaque_fragment>',[
+            '#ifdef USE_MAP',
+            'outgoingLight+=diffuseColor.rgb*texture2D(athenaSkin,vMapUv).r*0.055;',
+            '#endif',
+            '#include <opaque_fragment>'
+          ].join('\n'));
+        };
+        mat.customProgramCacheKey=()=> 'athena-skin-v1';
+      });
+    }
+    if(athena&&/LASES|EXTRA/.test(name))mat.side=THREE.DoubleSide;
     if (m) {
       const want = { map: true, normalMap: false, roughnessMap: false, metalnessMap: false, alphaMap: false, emissiveMap: true };
       const used = new Set();
@@ -177,6 +201,7 @@ export async function loadBlend(buf, opts = {}) {
     if (o.type !== 1 || !o.renders) continue;
     // ISLANA includes an oversized photographic backdrop and studio props.
     if(islana&&!o.name.startsWith('ISLANA_'))continue;
+    if(athena&&(!o.name.startsWith('ATHENA_')||o.name.includes('CAGE')))continue;
     const mv = B.view(o.data); if (!mv) continue;
     const me = B.readMesh(mv);
     if (!me.pos || !me.faceOff || !me.corner || !me.nf) { info.skipped++; continue; }
@@ -231,9 +256,15 @@ export async function loadBlend(buf, opts = {}) {
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     geo.normalizeNormals();
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }
-    const arm = armatureFor(o);
+    const deform=athena&&o.modifiers.find(m=>m.type===18)?.v;
+    const cage=deform&&B.objects.find(x=>x.self===B.block(deform.p('object'))?.data);
+    const arm = armatureFor(cage||o);
     let mesh;
-    const W = arm ? B.readWeights(mv, me.nv) : null;
+    let W=arm&&!cage?B.readWeights(mv,me.nv):null;
+    if(arm&&cage){
+      const cm=B.view(cage.data);
+      W=B.cageWeights(deform,me.nv,B.readWeights(cm,B.readMesh(cm).nv));
+    }
     if (arm && W) {
       const gMap = W.names.map(n => arm.byName.has(n) ? arm.byName.get(n) : -1);
       const anchor = arm.bones.length - 1;
@@ -273,18 +304,18 @@ export async function loadBlend(buf, opts = {}) {
     await work[i].run();
   }
   await Promise.all(pending);
-  if(islana){
-    const profile=wrap.islana={textures:new Set(),setLook:mode=>looks.forEach(fn=>fn(mode)),poses:{}};
+  if(islana||athena){
+    const profile=wrap.islana={name:athena?'ATHENA':'ISLANA',textures:new Set(),setLook:mode=>looks.forEach(fn=>fn(mode)),poses:{}};
     for(const r of texCache.values())if(r?.holder.tex)profile.textures.add(r.holder.tex);
     profile.setLook('day');
-    const url=opts.resolve?.('isla-poses.bin');
+    const url=opts.resolve?.(athena?'athena-poses.bin':'isla-poses.bin');
     if(url)try{
       const blob=await (await fetch(url)).blob();
       if(blob.size>6000000)throw Error('Oversized pose file');
       const data=JSON.parse(await blob.text());
-      const names=[...armCache.values()].find(a=>a?.bones.length>900)?.bones.filter(b=>!b.userData.static).map(b=>b.name);
+      const names=[...armCache.values()].find(a=>a?.bones.length>=(athena?834:951))?.bones.filter(b=>!b.userData.static).map(b=>b.name);
       if(names)for(const [key,pose] of Object.entries(data).slice(0,32)){
-        if(/^ISLANA_[A-Z0-9._]+$/.test(key)&&names.every(n=>Array.isArray(pose?.[n])&&pose[n].length===16&&pose[n].every(v=>Number.isFinite(v)&&Math.abs(v)<5)))profile.poses[key]=pose;
+        if(key.startsWith(profile.name+'_')&&/^[A-Z0-9.,_]+$/.test(key)&&names.every(n=>Array.isArray(pose?.[n])&&pose[n].length===16&&pose[n].every(v=>Number.isFinite(v)&&Math.abs(v)<5)))profile.poses[key]=pose;
       }
     }catch(e){console.warn('Invalid pose library',e)}
   }

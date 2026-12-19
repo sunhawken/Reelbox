@@ -19,6 +19,7 @@ export function parseBlend(u8) {
     const code = asc(off, 4).replace(/\0/g, ''), len = i32(off + 4), old = ptr(off + 8);
     const sdna = i32(off + 8 + P), count = i32(off + 12 + P), data = off + bh;
     if (code === 'ENDB') break;
+    if(len<0||data+len>u8.length)throw Error('Invalid Blender block length');
     const b = { code, len, old, sdna, count, data };
     blocks.push(b); if (old) byPtr.set(old, b);
     if (code === 'DNA1') dna = b;
@@ -27,16 +28,30 @@ export function parseBlend(u8) {
   if (!dna) throw new Error('No DNA in .blend');
 
   // ---- SDNA ----
-  let p = dna.data + 8; // 'SDNA' 'NAME'
-  const al = x => (x + 3) & ~3;
-  const readStrs = n => { const a = []; for (let i = 0; i < n; i++) { let e = p; while (u8[e]) e++; a.push(asc(p, e - p)); p = e + 1; } return a; };
-  const nN = i32(p); p += 4; const names = readStrs(nN); p = al(p);
-  p += 4; const nT = i32(p); p += 4; const types = readStrs(nT); p = al(p);
-  p += 4; const tlen = []; for (let i = 0; i < nT; i++) { tlen.push(i16(p)); p += 2; } p = al(p);
-  p += 4; const nS = i32(p); p += 4;
+  // Blender aligns fields within the SDNA block, which may itself be unaligned.
+  let p=dna.data;
+  const end=p+dna.len, al=x=>dna.data+4*Math.ceil((x-dna.data)/4);
+  const check=ok=>{if(!ok)throw Error('Invalid Blender schema')};
+  function tag(name){check(p+4<=end&&asc(p,4)===name);p+=4}
+  function count(size){check(p+4<=end);const n=i32(p);p+=4;check(n>=0&&n<=65536&&n*size<=end-p);return n}
+  function strings(){
+    const n=count(1),a=[];
+    for(let i=0;i<n;i++){
+      let e=p;while(e<end&&u8[e])e++;
+      check(e<end);a.push(asc(p,e-p));p=e+1;
+    }
+    p=al(p);return a;
+  }
+  tag('SDNA');tag('NAME');const names=strings();
+  tag('TYPE');const types=strings(),nT=types.length;
+  tag('TLEN');check(p+2*nT<=end);
+  const tlen=[];for(let i=0;i<nT;i++){tlen.push(i16(p));p+=2}p=al(p);
+  tag('STRC');const nS=count(4);
   const structs = [], sByName = new Map();
   for (let i = 0; i < nS; i++) {
+    check(p+4<=end);
     const t = i16(p), nf = i16(p + 2); p += 4;
+    check(t>=0&&t<nT&&nf>=0&&p+4*nf<=end);
     const fields = new Map(); let o = 0;
     for (let k = 0; k < nf; k++) {
       const ft = types[i16(p)], fn = names[i16(p + 2)]; p += 4;
@@ -259,5 +274,30 @@ export function parseBlend(u8) {
     }
     return { names, per };
   }
-  return { readArmature, readWeights, version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
+  // Collapse Mesh Deform cage influences into the armature's vertex groups.
+  function cageWeights(md,nv,cage){
+    const offsets=block(md.p('bindoffsets')),inf=block(md.p('bindinfluences'));
+    const count=md.int('totinfluence'),nc=md.int('totcagevert');
+    if(!cage||!offsets||!inf||md.int('totvert')!==nv||offsets.len<(nv+1)*4||
+       !count||inf.len<count*8||!cage.per.length||nc%cage.per.length)return null;
+    const per=[];
+    for(let i=0;i<nv;i++){
+      const start=i32(offsets.data+i*4),end=i32(offsets.data+i*4+4);
+      if(start<0||end<start||end>count)return null;
+      const sums=new Map(),row=[];
+      for(let j=start;j<end;j++){
+        const at=inf.data+j*8,v=i32(at),weight=f32(at+4);
+        if(v<0||v>=nc||!(weight>0))continue;
+        // Solidify repeats the original cage's vertex groups on its second shell.
+        const groups=cage.per[v%cage.per.length];
+        for(let k=0;k<groups.length;k+=2){
+          const g=groups[k];sums.set(g,(sums.get(g)||0)+groups[k+1]*weight);
+        }
+      }
+      for(const [g,w] of sums)row.push(g,w);
+      per.push(row);
+    }
+    return {names:cage.names,per};
+  }
+  return { cageWeights, readArmature, readWeights, version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
 }
