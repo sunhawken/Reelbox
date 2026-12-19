@@ -1,3 +1,4 @@
+import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 // Builds a three.js scene from a .blend file (meshes, UVs incl. UDIM tiles, Principled textures).
 import * as THREE from 'three';
 import { parseBlend } from './blend-parse.js';
@@ -26,32 +27,68 @@ export async function loadBlend(buf, opts = {}) {
   const texCache = new Map(), matCache = new Map(), pending = [];
   const info = { meshes: 0, skipped: 0, version: B.version, udim: false };
 
-  async function bitmapTexture(url, srgb) {
-    const blob = await (await fetch(url)).blob();
-    const b0 = await createImageBitmap(blob);
-    const k = Math.min(1, (opts.maxTex || 4096) / Math.max(b0.width, b0.height));
-    const bmp = await createImageBitmap(b0, k < 1
-      ? { resizeWidth: Math.round(b0.width * k), resizeHeight: Math.round(b0.height * k), resizeQuality: 'high', imageOrientation: 'flipY' }
-      : { imageOrientation: 'flipY' });
-    b0.close && b0.close();
-    const t = new THREE.Texture(bmp);
-    t.flipY = false; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.needsUpdate = true;
+  // Keep only one high resolution source image in the decoder at a time.
+  const work=[];
+  async function bitmapTexture(url,srgb,file){
+    const response=await fetch(url);if(!response.ok)throw Error('Texture read failed');
+    const blob=await response.blob();
+    const limit=Math.min(opts.maxTex||2048,opts.maxTex>2048?opts.maxTex:srgb?(work.length>32?1024:2048):(work.length>32?512:1024));
+    let bmp;
+    try{
+      const header=new DataView(await blob.slice(0,24).arrayBuffer());
+      const png=header.byteLength===24&&header.getUint32(0)===0x89504e47;
+      const settings={imageOrientation:'flipY',resizeQuality:'medium'};
+      let source=blob;
+      try{
+        if(!png)source=await createImageBitmap(blob);
+        const w=png?header.getUint32(16):source.width,h=png?header.getUint32(20):source.height;
+        const k=Math.min(1,limit/Math.max(w,h));
+        if(k<1){settings.resizeWidth=Math.max(1,Math.round(w*k));settings.resizeHeight=Math.max(1,Math.round(h*k))}
+        bmp=await createImageBitmap(source,settings);
+      }finally{if(source!==blob)source.close()}
+    }catch(error){
+      // Some Android decoders reject resize + orientation on a Blob.
+      let image;
+      if(/\.tga$/i.test(file)){
+        const header=new DataView(await blob.slice(0,18).arrayBuffer());
+        if(header.getUint16(12,true)*header.getUint16(14,true)>33554432)throw Error('TGA too large');
+        const {data,width,height}=new TGALoader().parse(await blob.arrayBuffer());
+        image=document.createElement('canvas');image.width=width;image.height=height;
+        image.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data),width,height),0,0);
+      }else{image=new Image();image.src=url;await image.decode()}
+      const k=Math.min(1,1024/Math.max(image.width,image.height));
+      const c=document.createElement('canvas');c.width=Math.max(1,Math.round(image.width*k));c.height=Math.max(1,Math.round(image.height*k));
+      const ctx=c.getContext('2d');ctx.translate(0,c.height);ctx.scale(1,-1);ctx.drawImage(image,0,0,c.width,c.height);bmp=c;
+    }
+    if(!bmp?.width||!bmp.height)throw Error("Empty texture");
+    const t=new THREE.Texture(bmp);
+    t.flipY=false;t.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;
+    t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=2;t.needsUpdate=true;
     return t;
   }
   function texture(img, tile, srgb) {
     if (!img) return null;
     const tileNo = 1001 + tile;
-    let file = base(img.path).replace(/<UDIM>/i, tileNo);
-    if (img.source === 6 && !/<UDIM>/i.test(img.path)) file = file.replace(/\.1\d{3}\./, '.' + tileNo + '.');
-    const key = file.toLowerCase() + (srgb ? '|s' : '|l');
-    if (texCache.has(key)) return texCache.get(key);
-    let url = null;
-    if (img.packed && img.source !== 6) url = URL.createObjectURL(new Blob([img.packed]));
-    else url = opts.resolve ? opts.resolve(file) : null;
-    if (!url) { if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(file)) opts.missing && opts.missing(file); texCache.set(key, null); return null; }
-    const holder = { tex: null };
-    const pr = bitmapTexture(url, srgb).then(t => { holder.tex = t; }).catch(() => { opts.missing && opts.missing(file); });
+    let file = (img.path||img.name).replace(/<UDIM>/i,tileNo);
+    if(img.source===6&&!/<UDIM>/i.test(img.path))file=file.replace(/([._-])1\d{3}(?=\.[^.]+$)/,'$1'+tileNo);
+    const packed=img.source===6?(img.tiles.get(tileNo)||(!img.tiles.size&&tileNo===1001?img.packed:null)):img.packed;
+    const external=opts.resolve?.(file);
+    const key=(packed?img.name+'|'+file:external||file)+(srgb?'|s':'|l');
+    if(texCache.has(key))return texCache.get(key);
+    if(!packed&&!external){opts.missing?.(base(file));texCache.set(key,null);return null}
+    const holder={tex:null};
+    const pr=new Promise(done=>work.push({srgb,run:async()=>{
+      let local;
+      try{
+        if(packed)local=URL.createObjectURL(new Blob([packed]));
+        for(const url of [local,external]){
+          if(!url)continue;
+          try{holder.tex=await bitmapTexture(url,srgb,file);break}
+          catch(e){console.warn('Texture decode failed',base(file),e.message)}
+        }
+        if(!holder.tex)opts.missing?.(base(file));
+      }finally{if(local)URL.revokeObjectURL(local);done()}
+    }}));
     pending.push(pr);
     const r = { holder, pr }; texCache.set(key, r); return r;
   }
@@ -70,7 +107,7 @@ export async function loadBlend(buf, opts = {}) {
       const used = new Set();
       // explicit roles first, then name-based guesses for unlinked images
       const guess = t => t.role || (/diff|albedo|base.?col|color/i.test(t.img.name + t.img.path) ? 'map' : /norm/i.test(t.img.path) ? 'normalMap' : /rough/i.test(t.img.path) ? 'roughnessMap' : /metal/i.test(t.img.path) ? 'metalnessMap' : '');
-      for (const t of m.tex) {
+      for (const t of [...m.tex].sort((a,b)=>Number(!!b.role)-Number(!!a.role))) {
         const role = guess(t);
         if (!(role in want) || used.has(role) || /glass/i.test(name) && role === 'map') continue;
         if (t.img.source === 6) info.udim = true;
@@ -205,6 +242,12 @@ export async function loadBlend(buf, opts = {}) {
   for (const a of armCache.values()) if (a) a.skeleton = new THREE.Skeleton(a.bones);
   root.traverse(m => { if (m.isSkinnedMesh) { m.bind(m.userData.arm.skeleton, m.matrixWorld); m.frustumCulled = false; delete m.userData.arm; } });
   const wrap = new THREE.Group(); wrap.add(root); wrap.userData.blend = info;
-  wrap.userData.texturesReady = Promise.all(pending);
+  work.sort((a,b)=>Number(b.srgb)-Number(a.srgb));
+  for(let i=0;i<work.length;i++){
+    opts.progress?.(i+1,work.length);
+    await work[i].run();
+  }
+  await Promise.all(pending);
+  wrap.userData.texturesReady=Promise.resolve();
   return wrap;
 }

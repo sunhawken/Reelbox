@@ -133,14 +133,21 @@ export function parseBlend(u8) {
   function readImage(pt) {
     if (!pt) return null; if (images.has(pt)) return images.get(pt);
     const im = view(pt); if (!im) return null;
-    let packed = null;
+    let packed = null;const tiles=new Map();
     const pf = viewAs(im.p('packedfile'), 'PackedFile');
     if (pf) packed = bytes(pf.p('data'));
     else { // 3.0+: packedfiles ListBase of ImagePackedFile
       const ipf = list(im.sub('packedfiles'), 'ImagePackedFile');
-      if (ipf.length) { const pf2 = viewAs(ipf[0].p('packedfile'), 'PackedFile'); if (pf2) packed = bytes(pf2.p('data')); }
+      for(const part of ipf){
+        const data=viewAs(part.p('packedfile'),'PackedFile');
+        if(!data)continue;
+        const payload=bytes(data.p('data'));
+        if(!packed)packed=payload;
+        const number=part.int('tile_number')||Number(part.str('filepath').match(/1\d{3}(?=\.[^.]+$)/)?.[0]);
+        if(number>=1001)tiles.set(number,payload);
+      }
     }
-    const r = { name: im.name, path: im.str('filepath') || im.str('name'), source: im.int('source'), packed };
+    const r = { name: im.name, path: im.str('filepath') || im.str('name'), source: im.int('source'), packed, tiles };
     images.set(pt, r); return r;
   }
   function readMaterial(pt) {
