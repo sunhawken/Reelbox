@@ -21,6 +21,8 @@ const base = p => (p || '').split(/[\\/]/).pop();
  */
 export async function loadBlend(buf, opts = {}) {
   const B = parseBlend(unpackBlend(buf));
+  const islana=['ISLANA_BOD','ISLANA_EYE','ISLANA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
+  const looks=[];
   const root = new THREE.Group();
   root.name = 'blend';
   root.rotation.x = -Math.PI / 2;               // Blender is Z-up
@@ -102,6 +104,27 @@ export async function loadBlend(buf, opts = {}) {
       roughness: m && m.rough != null ? m.rough : 0.5, metalness: m && m.metal != null ? m.metal : 0 });
     if (/glass|cornea/i.test(name)) { mat.transparent = true; mat.opacity = 0.12; mat.roughness = 0.05; mat.depthWrite = false; }
     if (/hair|lash|brow|fur|extra/i.test(name)) mat.side = THREE.DoubleSide;
+    if(islana&&name==='ISLANA_BOD'){
+      const slot=pattern=>{
+        const t=m.tex.find(t=>pattern.test(t.img.name+' '+t.img.path));
+        return t&&texture(t.img,tile,/diff?use|light/i.test(t.img.name+' '+t.img.path));
+      };
+      const day=slot(/day_diffuse/i), night=slot(/night_dif+use/i), light=slot(/night_light/i);
+      const normal=slot(/normals/i),rough=slot(/roughness/i);
+      looks.push(mode=>{
+        const alt=mode==='night'&&night?.holder.tex;
+        mat.map=alt||day?.holder.tex||night?.holder.tex||null;
+        if(mat.map)mat.color.set(0xffffff);
+        mat.normalMap=normal?.holder.tex||null;
+        mat.roughnessMap=rough?.holder.tex||null;
+        mat.roughness=mat.roughnessMap?1:.55;
+        mat.metalness=0;
+        mat.emissiveMap=alt?light?.holder.tex||null:null;
+        mat.emissive.set(mat.emissiveMap?0xffffff:0);
+        mat.needsUpdate=true;
+      });
+      matCache.set(key,mat);return mat;
+    }
     if (m) {
       const want = { map: true, normalMap: false, roughnessMap: false, metalnessMap: false, alphaMap: false, emissiveMap: true };
       const used = new Set();
@@ -152,6 +175,8 @@ export async function loadBlend(buf, opts = {}) {
 
   for (const o of B.objects) {
     if (o.type !== 1 || !o.renders) continue;
+    // ISLANA includes an oversized photographic backdrop and studio props.
+    if(islana&&!o.name.startsWith('ISLANA_'))continue;
     const mv = B.view(o.data); if (!mv) continue;
     const me = B.readMesh(mv);
     if (!me.pos || !me.faceOff || !me.corner || !me.nf) { info.skipped++; continue; }
@@ -248,6 +273,21 @@ export async function loadBlend(buf, opts = {}) {
     await work[i].run();
   }
   await Promise.all(pending);
+  if(islana){
+    const profile=wrap.islana={textures:new Set(),setLook:mode=>looks.forEach(fn=>fn(mode)),poses:{}};
+    for(const r of texCache.values())if(r?.holder.tex)profile.textures.add(r.holder.tex);
+    profile.setLook('day');
+    const url=opts.resolve?.('isla-poses.bin');
+    if(url)try{
+      const blob=await (await fetch(url)).blob();
+      if(blob.size>6000000)throw Error('Oversized pose file');
+      const data=JSON.parse(await blob.text());
+      const names=[...armCache.values()].find(a=>a?.bones.length>900)?.bones.filter(b=>!b.userData.static).map(b=>b.name);
+      if(names)for(const [key,pose] of Object.entries(data).slice(0,32)){
+        if(/^ISLANA_[A-Z0-9._]+$/.test(key)&&names.every(n=>Array.isArray(pose?.[n])&&pose[n].length===16&&pose[n].every(v=>Number.isFinite(v)&&Math.abs(v)<5)))profile.poses[key]=pose;
+      }
+    }catch(e){console.warn('Invalid pose library',e)}
+  }
   wrap.userData.texturesReady=Promise.resolve();
   return wrap;
 }

@@ -203,6 +203,11 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
       </details>
       <div id="stats"></div>
       <p id="missing"></p>
+      <div id="islaPanel" hidden>
+        <div class="lbl">ISLANA</div>
+        <div class="chips"><button class="chip" id="islaDay">Day</button><button class="chip" id="islaNight">Night</button></div>
+        <select aria-label="ISLANA pose" id="islaPose"></select>
+      </div>
       <div>
         <div class="lbl">View</div>
         <div class="chips"><button class="chip" data-view="front">Front</button><button class="chip" data-view="side">Side</button><button class="chip" data-view="back">Back</button><button class="chip" data-view="top">Top</button><button class="chip" data-view="fit">Fit</button></div>
@@ -647,12 +652,38 @@ async function parseModel(buf,name){
   await waitAssets();return {obj:g.scene,anims:g.animations||[]};
 }
 
+function setupIslana(){
+  const profile=model.islana, menu=$('islaPose');
+  $('islaPanel').hidden=!profile;
+  menu.replaceChildren();
+  if(!profile)return;
+  menu.add(new Option('Rest pose',''));
+  for(const k of Object.keys(profile.poses))menu.add(new Option(k.slice(7).replace('NOUTH','MOUTH').replaceAll('_',' '),k));
+  menu.hidden=menu.options.length===1;
+}
+$('islaDay').onclick=()=>model?.islana?.setLook('day');
+$('islaNight').onclick=()=>model?.islana?.setLook('night');
+$('islaPose').onchange=e=>{
+  const pose=model?.islana?.poses[e.target.value],P=getPoser();
+  if(!P?.ok)return;
+  if(live?.on)liveStop();
+  stopMotion();mixer?.stopAllAction();P.reset();
+  if(pose){
+    const m=new THREE.Matrix4();
+    for(const b of P.bones)if(pose[b.name]){
+      m.fromArray(pose[b.name]);m.decompose(b.position,b.quaternion,b.scale);
+      b.matrix.copy(m);
+    }
+    model.updateMatrixWorld(true);
+  }
+  poseUI();
+};
 function disposeModel(){
   if(typeof live!=='undefined'&&live.on)liveStop();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
-  const oldTextures=new Set(),oldSkeletons=new Set();
+  const oldTextures=new Set(model?.islana?.textures),oldSkeletons=new Set();
   root.traverse(o=>{if(o.isMesh){
     if(o.skeleton)oldSkeletons.add(o.skeleton);
     o.geometry.dispose();
@@ -688,7 +719,7 @@ async function loadModel(buf,name){
     srcClips=anims.slice();rebuildClips();
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
-    renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
+    setupIslana();renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
     if(clips.length)playClip(0);
     cleanTextures();
     toast(`Loaded ${name}`);ok=true;
