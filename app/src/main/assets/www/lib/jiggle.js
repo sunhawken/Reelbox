@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 
 export const JIGGLE_GROUPS = {
+  dicc: {name:'DICC_FK',re:/^DICC_FK[.]00[1-6]$/},
   chest: { name: 'Chest', re: /breast|boob|bust|(^|[^a-z])(bob|tit)s?([^a-z]|$)|pec_?soft/i, stiff: 0.85, len: 1, max: 0.6 },
   glutes: { name: 'Glutes', re: /glute|butt|buttock|booty|(^|[^a-z])ass([^a-z]|_|$)|hip_?fat/i, stiff: 0.6, len: 1, boost: 1.6, max: 0.5 },
   belly: { name: 'Belly', re: /belly|tummy|stomach_?soft|paunch/i, stiff: 1, len: 1, max: 0.35 },
@@ -59,19 +60,28 @@ export class Jiggle {
       this.items.push({ b, g, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
       this.counts[g] = (this.counts[g] || 0) + 1;
     }
+    if(model.character?.name==='REINETTE'){
+      const named=new Map(all.map(b=>[b.name,b])),root=named.get('c_spline_root.x');
+      const links=Array.from({length:6},(_,i)=>[named.get('spline_0'+(i+1)+'.x'),named.get('DICC_FK.00'+(i+1))]);
+      if(root&&links.every(([s,f],i)=>s&&f&&s.parent===(i?links[i-1][0]:root)&&f.parent===(i?links[i-1][1]:root)&&deforms(s))){
+        this.fk=new FKFlex(root,links);this.counts.dicc=links.length;
+      }
+    }
     this.acc = 0;
   }
-  get count() { return this.items.length; }
+  get count() { return this.items.length+(this.counts.dicc||0); }
   /** Undo last frame's jiggle (unless something else has written the bone since). */
-  restore() { for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
+  restore() { this.fk?.restore(); for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
   /** Remember the animated/posed rotation for this frame. */
-  capture() { for (const it of this.items) it.base.copy(it.b.quaternion); }
-  reset() { for (const it of this.items) { if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); it.wrote = null; it.init = false; } }
+  capture() { this.fk?.capture(); for (const it of this.items) it.base.copy(it.b.quaternion); }
+  reset() { this.fk?.reset(); for (const it of this.items) { if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); it.wrote = null; it.init = false; } }
   kick(amount = 1) {
+    this.fk?.kick(amount);
     for (const it of this.items) { const s = this.H * 0.012 * amount * (0.6 + Math.random() * 0.8); it.pp.y += s; it.pp.x += (Math.random() - 0.5) * s * 0.6; }
   }
   step(dt, cfg) {
     this.model.updateMatrixWorld(true);
+    this.fk?.step(dt,cfg);
     const h = 1 / 60; this.acc = Math.min(this.acc + Math.min(dt, 0.1), 0.1);
     let n = 0; while (this.acc >= h && n < 6) { this.acc -= h; n++; }
     if (!n) n = 1;
@@ -109,5 +119,69 @@ export class Jiggle {
       it.wrote = b.quaternion.clone();
       b.updateMatrixWorld(true);
     }
+  }
+}
+
+// REINETTE stores parallel control and deform chains. Blender constraints are
+// absent at runtime, so apply the same parent-local bend to both branches.
+class FKFlex {
+  constructor(root,pairs){
+    this.root=root;
+    this.links=pairs.map(([spline,fk])=>({
+      bones:[spline,fk].map(b=>({b,base:b.quaternion.clone(),written:null})),
+      bend:new V(),speed:new V(),prev:new V(),velocity:new V()
+    }));
+    this.reset();
+  }
+  restore(){
+    for(const link of this.links)for(const t of link.bones){
+      if(t.written&&t.b.quaternion.equals(t.written))t.b.quaternion.copy(t.base);
+      t.written=null;
+    }
+  }
+  capture(){for(const l of this.links)for(const t of l.bones)t.base.copy(t.b.quaternion)}
+  reset(){
+    this.restore();this.ready=false;
+    for(const l of this.links){l.bend.setScalar(0);l.speed.setScalar(0);l.velocity.setScalar(0)}
+  }
+  kick(amount){if(this.ready)for(const l of this.links)l.speed.x-=amount*1.6}
+  step(dt,cfg){
+    const flex=Math.min(1,Math.max(0,cfg.fkFlex??.7));
+    if(!cfg.groups.dicc||!flex||!cfg.amount||!(dt>0)){this.reset();return}
+    const scale=this.root.matrixWorld.getMaxScaleOnAxis();
+    if(!(scale>0))return;
+    const pos=new V().setFromMatrixPosition(this.root.matrixWorld);
+    if(dt>.1||(this.ready&&pos.distanceTo(this.last)>.35*scale))this.reset();
+    this.last=pos;
+    const span=Math.min(.05,Math.max(.001,dt)),steps=Math.ceil(span*120),h=span/steps;
+    const gravity=new V(0,-cfg.weight*9.81,0);
+    // Measure acceleration before applying any bends, to avoid feeding simulated
+    // motion back into the next link's target.
+    for(const [i,l] of this.links.entries()){
+      const b=l.bones[0].b;
+      const point=new V().setFromMatrixPosition(b.matrixWorld);
+      const v=this.ready?point.clone().sub(l.prev).multiplyScalar(1/(span*scale)):new V();
+      const alpha=1-Math.exp(-25*span);
+      const accel=v.clone().sub(l.velocity).multiplyScalar(alpha/span).clampLength(0,20);
+      l.velocity.lerp(v,alpha);l.prev.copy(point);
+      const force=gravity.clone().addScaledVector(accel,-.8).applyQuaternion(b.parent.getWorldQuaternion(new Q()).invert());
+      const axis=new V(0,1,0).applyQuaternion(l.bones[0].base);
+      const omega=(24-10*flex-i*1.05)*(1.1-.25*cfg.soft);
+      const damping=2*omega*(.95-.45*cfg.bounce);
+      const target=axis.cross(force).multiplyScalar(flex*(.045+i*.007)*cfg.amount).clampLength(0,.17+i*.018);
+      for(let j=0;j<steps;j++){
+        l.speed.addScaledVector(target.clone().sub(l.bend),omega*omega*h).multiplyScalar(Math.exp(-damping*h));
+        l.bend.addScaledVector(l.speed,h).clampLength(0,.21+i*.02);
+      }
+    }
+    this.ready=true;
+    for(const l of this.links){
+      const a=l.bend.length(),q=a>1e-8?new Q().setFromAxisAngle(l.bend.clone().divideScalar(a),a):new Q();
+      for(const t of l.bones){
+        t.b.quaternion.copy(t.base).premultiply(q).normalize();
+        t.written=t.b.quaternion.clone();
+      }
+    }
+    this.root.updateMatrixWorld(true);
   }
 }

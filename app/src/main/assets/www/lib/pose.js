@@ -175,6 +175,12 @@ export class Poser {
       for (const s of segList) { const d = dist(p, s) / s.rad; if (d < bd) { bd = d; best = s; } }
       this.assign.set(b, best);
     }
+    // Keep the spline and its controls on the pelvis even when the nearest
+    // segment to the tip happens to be a thigh.
+    if(model.character?.name==='REINETTE'&&this.segs.has('pelvis')){
+      const anchor=order.find(b=>b.name==='c_spline_root.x');
+      if(anchor)anchor.traverse(b=>{if(b.isBone)this.assign.set(b,this.segs.get('pelvis'))});
+    }
     // everything under the head bone (jaw, mouth, lips, eyes, brows, ears…) moves with the head
     const headB = found.head && order.find(b => b.name === found.head), headSeg = this.segs.get('head') || this.segs.get('neck');
     if (headB && headSeg) for (const b of order) { let p = b.parent; while (p && p.isBone && p !== headB) p = p.parent; if (p === headB) this.assign.set(b, headSeg); }

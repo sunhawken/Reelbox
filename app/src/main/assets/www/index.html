@@ -242,6 +242,8 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
         <p class="note" id="physStatus" style="margin:4px 0 8px">Soft parts react to animation, poses and bounces.</p>
         <label class="tog"><input type="checkbox" id="physOn">Enable physics</label>
         <div class="chips" id="physGroups" style="margin:10px 0"></div>
+        <div id="fkRow" hidden><label class="lbl" for="fkFlex">DICC_FK floppiness <span id="fkValue"></span></label>
+          <input type="range" id="fkFlex" min="0" max="1" step=".01"></div>
         <div><div class="lbl"><span>Amount</span><span id="vAmount"></span></div><input type="range" id="physAmount" min="0" max="3" step="0.05"></div>
         <div><div class="lbl"><span>Softness</span><span id="vSoft"></span></div><input type="range" id="physSoft" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Bounciness</span><span id="vBounce"></span></div><input type="range" id="physBounce" min="0" max="1" step="0.02"></div>
@@ -440,7 +442,7 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,groups:{chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
@@ -1621,6 +1623,9 @@ canvas.addEventListener('pointermove',e=>{if(glassWipe&&wiping)glass.wipeRay(gla
 ['pointerup','pointercancel','pointerleave'].forEach(t=>canvas.addEventListener(t,()=>wiping=false));
 function physUI(){
   const J=model?getJiggle():null,n=J?J.count:0;
+  $('fkRow').hidden=!J?.fk;
+  $('fkFlex').value=S.phys.fkFlex??.7;
+  $('fkValue').textContent=Math.round($('fkFlex').value*100)+'%';
   $('physOn').checked=S.phys.on;
   $('physStatus').textContent=!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
   $('physGroups').innerHTML=Object.keys(JIGGLE_GROUPS).filter(k=>J&&J.counts[k]).map(k=>`<button class="chip" data-g="${k}" aria-pressed="${!!S.phys.groups[k]}"></button>`).join('');
@@ -1628,6 +1633,11 @@ function physUI(){
   for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']]){$(id).value=S.phys[k];$('v'+k[0].toUpperCase()+k.slice(1)).textContent=k==='amount'?(+S.phys[k]).toFixed(2)+'×':Math.round(S.phys[k]*100)+'%'}
   $('physIdle').textContent='Idle sway: '+(S.phys.idle?'on':'off');$('physIdle').setAttribute('aria-pressed',S.phys.idle);
 }
+$('fkFlex').addEventListener('input',e=>{
+  S.phys.fkFlex=+e.target.value;
+  if(S.phys.fkFlex>0){S.phys.groups.dicc=true;S.phys.on=true}
+  persist();physUI();
+});
 $('physOn').addEventListener('change',e=>{S.phys.on=e.target.checked;if(!S.phys.on&&jiggle)jiggle.reset();else getJiggle();persist();physUI()});
 $('physGroups').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;S.phys.groups[b.dataset.g]=!S.phys.groups[b.dataset.g];persist();physUI()});
 for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']])$(id).addEventListener('input',e=>{S.phys[k]=+e.target.value;persist();physUI()});
