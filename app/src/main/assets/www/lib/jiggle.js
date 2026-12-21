@@ -2,6 +2,7 @@
 // Each soft bone's tail is a damped Verlet point that chases where the animation/pose puts it;
 // the bone is then rotated to aim at the point. Works on top of the mixer and the Poser.
 import * as THREE from 'three';
+import {isRanniBody,isRanniModel,ranniName} from './ranni-rig.js';
 
 export const JIGGLE_GROUPS = {
   dicc: {name:'DICC_FK',re:/^DICC_FK[.]00[1-6]$/},
@@ -20,6 +21,7 @@ const _h = new V(), _t = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _s 
 export class Jiggle {
   constructor(model) {
     this.model = model;
+    this.ranni=isRanniModel(model);
     model.updateMatrixWorld(true);
     const meshes = [];
     model.traverse(o => { if (o.isSkinnedMesh && o.skeleton) meshes.push(o); });
@@ -38,13 +40,16 @@ export class Jiggle {
     const order = []; const seen = new Set();
     const visit = b => { if (seen.has(b)) return; seen.add(b); if (b.parent && b.parent.isBone && bindW.has(b.parent)) visit(b.parent); order.push(b); };
     all.forEach(visit);
-    const box = new THREE.Box3().setFromObject(model); this.H = Math.max(1e-3, box.max.y - box.min.y);
+    const box = new THREE.Box3().setFromObject(this.ranni?meshes.find(isRanniBody)||model:model); this.H = Math.max(1e-3, box.max.y - box.min.y);
     this.items = []; this.counts = {};
     for (const b of order) {
       if (SKIP.test(b.name) || !deforms(b)) continue;
       let g = null;
       for (const [k, G] of Object.entries(JIGGLE_GROUPS)) if (G.re.test(b.name)) { g = k; break; }
       if (!g) continue;
+      // Ranni has hair and ear deform bones, but no independent weighted glute
+      // bones. The body surface solver handles those regions instead.
+      if(this.ranni&&!(g==='hair'&&/^hair (left|right|middle)/i.test(ranniName(b))||g==='ears'&&/^ear[._]?[lr]$/i.test(ranniName(b))))continue;
       const W0 = bindW.get(b), inv = new M().copy(W0).invert();
       let tail = null;
       if (b.userData.tail) { // .blend: tail stored in armature space
@@ -100,8 +105,9 @@ export class Jiggle {
       it.acc=Math.min(.2,it.acc+Math.max(0,Math.min(dt,.1))*(cfg[it.g+'Speed']??1));
       const n=Math.floor(it.acc/h);it.acc-=n*h;
       b.matrixWorld.decompose(_h, _q, _s);
-      const len = it.len * _s.y;
-      _t.copy(it.axis).applyQuaternion(_q).multiplyScalar(len).add(_h);           // where the animation puts the tail
+      let len = it.len * _s.y;
+      if(this.ranni){_t.copy(it.axis).multiplyScalar(it.len).applyMatrix4(b.matrixWorld);len=_t.distanceTo(_h);if(it.init&&(dt>.085||_t.distanceTo(it.p)>.20*this.H))it.init=false;}
+      else _t.copy(it.axis).applyQuaternion(_q).multiplyScalar(len).add(_h);           // where the animation puts the tail
       if (!it.init) { it.p.copy(_t); it.pp.copy(_t); it.init = true; }
       const k = Math.min(0.6, (0.006 + Math.pow(1 - soft, 2) * 0.11) * G.stiff * (1 + it.depth * 0.25));
       const damp = 0.025 + (1 - bounce) * 0.22;

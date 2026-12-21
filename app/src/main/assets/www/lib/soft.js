@@ -6,6 +6,7 @@
 //  - compression: flattening + outward spread against the floor, and a lower-glute bulge when the hip flexes
 // Ripples fire on footfalls / landings automatically, or on demand (ripple(side, amp)).
 import * as THREE from 'three';
+import {calibrateRanniSoft} from './ranni-soft.js';
 const V = THREE.Vector3, M = THREE.Matrix4;
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -77,7 +78,12 @@ export class Soft {
     const toM = new M().copy(model.matrixWorld).invert();
     const sides = ['L', 'R'];
     // ---- per-side geometry: glute apex (cheek's rearmost point) & crease distance
-    const S = {};
+    let S = {};
+    this.ranni=!!poser.ranni;
+    const calibrated=this.ranni?calibrateRanniSoft(poser):null;
+    if(this.ranni&&!calibrated){this.reason='Ranni body calibration failed; effects disabled to protect accessories.';return;}
+    if(calibrated){S=calibrated.hips;this.attrs=calibrated.attrs;this.count=calibrated.count;this.calibration=calibrated;}
+    else {
     for (const s of sides) {
       const hip = J['hip_' + s], knee = J['knee_' + s], ax = knee.clone().sub(hip);
       S[s] = { hip, knee, ax, len2: ax.lengthSq(), apex: null, best: -1e9, thighB: bone(poser.found['hip_' + s]), crease: [] };
@@ -138,29 +144,34 @@ export class Soft {
       if (wG > 0.05 || wT > 0.05) cnt++;
     });
     if (!cnt) { this.reason = 'Couldn’t find the hip and thigh skin.'; return; }
+    this.count=cnt;
+    }
+    for(const s of sides)S[s].thighB=bone(poser.found['hip_'+s]);
     for (const A of this.attrs) {
       const g = A.m.geometry;
       g.setAttribute('aSoftG', new THREE.BufferAttribute(A.G, 2));
       g.setAttribute('aSoftT', new THREE.BufferAttribute(A.T, 2));
       g.setAttribute('aSoftR', new THREE.BufferAttribute(A.R, 2));
+      if(this.ranni)g.setAttribute('aSoftSide',new THREE.BufferAttribute(A.side,1));
     }
     const cr = [...S.L.crease, ...S.R.crease].sort((a, b) => a - b);
     this.creaseD = cr.length ? cr[cr.length >> 1] : 0.09;
-    this.count = cnt;
+
     // ---- springs: glute L, glute R, thigh L, thigh R
     const rest = b => poser.rest.get(b);
     const anchor = (b, pm) => b && rest(b) ? { b, local: pm.clone().applyMatrix4(new M().copy(rest(b)).invert()) } : null;
     this.reg = [];
     for (const [k, s] of [['glute', 'L'], ['glute', 'R'], ['thigh', 'L'], ['thigh', 'R']]) {
       const q = S[s];
-      const a = k === 'glute' ? anchor(hipsB, q.apex) || anchor(q.thighB, q.apex) : anchor(q.thighB, q.hip.clone().addScaledVector(q.ax, 0.4));
+      const a = k === 'glute' ? (calibrated?{sample:q.samples}:anchor(hipsB, q.apex) || anchor(q.thighB, q.apex)) : anchor(q.thighB, q.hip.clone().addScaledVector(q.ax, 0.4));
       this.reg.push({ k, s, a, x: new V(), v: new V(), p1: null, v1: null, acc: new V(), w: new V() });
     }
     this.hipDir = {};
     for (const s of sides) { const kb = bone(poser.found['knee_' + s]); this.hipDir[s] = { hb: S[s].thighB, kb }; }
     this.pelvis = hipsB; this.down = hipsB && rest(hipsB) ? new V(0, -1, 0).transformDirection(new M().copy(rest(hipsB)).invert()) : null;
     this.apex = { L: S.L.apex, R: S.R.apex };
-    this.apexA = { L: anchor(hipsB, S.L.apex), R: anchor(hipsB, S.R.apex) };
+    this.apexA = calibrated?{L:{sample:S.L.samples},R:{sample:S.R.samples}}:{ L: anchor(hipsB, S.L.apex), R: anchor(hipsB, S.R.apex) };
+    this.feet=Object.fromEntries(sides.map(s=>[s,{b:bone(poser.found['ankle_'+s]),last:null,velocity:0,ready:false}]));
     this.rip = { L: { age: 9, amp: 0, vib: 0, vage: 9, cool: 0, ay: 0 }, R: { age: 9, amp: 0, vib: 0, vage: 9, cool: 0, ay: 0 } };
     this.U = {
       uSoftOff: { value: [new V(), new V(), new V(), new V()] }, uRipL: { value: new THREE.Vector4() }, uRipR: { value: new THREE.Vector4() },
@@ -173,8 +184,10 @@ export class Soft {
   inject(sh) {
     if (!sh.vertexShader.includes('#include <skinning_vertex>') || !sh.vertexShader.includes('objectNormal') && !sh.vertexShader.includes('beginnormal_vertex')) return;
     Object.assign(sh.uniforms, this.U);
-    const body = sh.vertexShader.includes('#include <normal_vertex>') ? VERT_BODY : VERT_BODY.replace(/#ifndef FLAT_SHADED[\s\S]*?#endif/, '');
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + VERT_HEAD).replace('#include <skinning_vertex>', '#include <skinning_vertex>' + body);
+    let body = sh.vertexShader.includes('#include <normal_vertex>') ? VERT_BODY : VERT_BODY.replace(/#ifndef FLAT_SHADED[\s\S]*?#endif/, '');
+    const head=VERT_HEAD+(this.ranni?'\nattribute float aSoftSide;':'');
+    if(this.ranni)body=body.replace('bool L = (aSoftG.x + aSoftT.x) >= (aSoftG.y + aSoftT.y);','bool L = aSoftSide > 0.5;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + head).replace('#include <skinning_vertex>', '#include <skinning_vertex>' + body);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSoftH;');
   }
   /** (Re)attach the deformer to whatever materials the meshes use now (skin looks swap materials). */
@@ -188,7 +201,7 @@ export class Soft {
         const prev = mat.onBeforeCompile, key = mat.customProgramCacheKey, self = this;
         const base = THREE.Material.prototype.onBeforeCompile, baseKey = THREE.Material.prototype.customProgramCacheKey;
         mat.onBeforeCompile = function (sh, r) { if (prev && prev !== base) prev.call(this, sh, r); self.inject(sh); };
-        mat.customProgramCacheKey = function () { return (key && key !== baseKey ? key.call(this) : '') + '|soft'; };
+        mat.customProgramCacheKey = function () { return (key && key !== baseKey ? key.call(this) : '') + (self.ranni?'|ranni-soft-v2':'|soft'); };
         mat.needsUpdate = true;
       }
     }
@@ -199,15 +212,17 @@ export class Soft {
   }
   reset() {
     if (!this.ok) return;
-    for (const r of this.reg) { r.x.set(0, 0, 0); r.v.set(0, 0, 0); r.p1 = null; r.v1 = null; r.w.set(0, 0, 0); }
+    for (const r of this.reg) { r.x.set(0, 0, 0); r.v.set(0, 0, 0); if(this.ranni)r.acc.set(0,0,0); r.p1 = null; r.v1 = null; r.w.set(0, 0, 0); }
     for (const v of this.U.uSoftOff.value) v.set(0, 0, 0);
     this.U.uRipL.value.set(0, 0, 0, 0); this.U.uRipR.value.set(0, 0, 0, 0); this.U.uFloor.value.z = 0;
-    for (const s of ['L', 'R']) Object.assign(this.rip[s], { age: 9, amp: 0, vib: 0, vage: 9 });
+    for (const s of ['L', 'R']) {Object.assign(this.rip[s], { age: 9, amp: 0, vib: 0, vage: 9 });if(this.ranni){Object.assign(this.rip[s],{cool:0,ay:0});if(this.feet?.[s])Object.assign(this.feet[s],{last:null,velocity:0,ready:false});}}
   }
+  anchorPoint(a,out){return a.sample?this.calibration.samplePoint(a.sample,out):out.copy(a.local).applyMatrix4(a.b.matrixWorld)}
   step(dt, cfg) {
     if (!this.ok) return;
     this.patch();
     if (!cfg.on) { this.reset(); return; }
+    if(this.ranni&&dt>.085)this.reset();
     dt = Math.max(1 / 240, Math.min(dt, 1 / 20));
     const ws = this.model.matrixWorld.getMaxScaleOnAxis(), Hw = this.H * ws, U = this.U, ex = cfg.exag || 1;
     U.uH.value = Hw;
@@ -215,8 +230,9 @@ export class Soft {
     // springs
     this.reg.forEach((r, i) => {
       if (!r.a) return;
-      const p = tmp.copy(r.a.local).applyMatrix4(r.a.b.matrixWorld);
+      const p = this.anchorPoint(r.a,tmp);
       if (!r.p1) { r.p1 = p.clone(); r.v1 = new V(); return; }
+      if(this.ranni&&p.distanceTo(r.p1)>.12*Hw){r.p1.copy(p);r.v1.set(0,0,0);r.acc.set(0,0,0);r.x.set(0,0,0);r.v.set(0,0,0);U.uSoftOff.value[i].set(0,0,0);return;}
       const v = p.clone().sub(r.p1).divideScalar(dt);
       const a = v.clone().sub(r.v1).divideScalar(dt);
       r.p1.copy(p); r.v1.copy(v);
@@ -224,13 +240,13 @@ export class Soft {
       r.acc.lerp(a, 0.5);
       const isG = r.k === 'glute';
       const amt = (isG ? cfg.glute : cfg.thigh) * ex;
-      const f = (isG ? 2.6 : 3.6) * (1.6 - cfg.soft) , w = 2 * Math.PI * f, z = 0.06 + (1 - cfg.bounce) * 0.45;
+      const f = (isG ? 2.6 : 3.6) * (1.6 - cfg.soft)*(this.ranni&&isG?Math.max(.4,Math.min(2,cfg.gluteSpeed??1)):1) , w = 2 * Math.PI * f, z = 0.06 + (1 - cfg.bounce) * 0.45;
       const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
       for (let k = 0; k < n; k++) {
         const acc = r.x.clone().multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).addScaledVector(r.acc, -0.15);
         r.v.addScaledVector(acc, h); r.x.addScaledVector(r.v, h);
       }
-      const max = (isG ? 0.022 : 0.015) * Hw, xl = r.x.length();
+      const max = (this.ranni?(isG?.012:.009):(isG ? 0.022 : 0.015)) * Hw, xl = r.x.length();
       if (xl > 2 * max) { r.x.setLength(2 * max); r.v.multiplyScalar(0.5); }
       const o = U.uSoftOff.value[i].copy(r.x); if (xl > 1e-9) o.setLength(max * Math.tanh(xl / max));
       o.y *= 1.15; o.multiplyScalar(amt);
@@ -241,7 +257,16 @@ export class Soft {
       const R = this.rip[s], r = this.reg[ti];
       R.cool -= dt;
       const ay = r.acc.y;
-      if (ay > thr && ay > R.ay && R.cool <= 0) { const amp = Math.min(1.4, 0.3 + (ay - thr) / (thr * 4)); if (R.age > 0.25 || amp > R.amp * Math.exp(-R.age * 1.6)) { R.age = 0; R.amp = amp; R.vage = 0; R.vib = amp; } R.cool = 0.28; }
+      let impact=ay>thr&&ay>R.ay;
+      if(this.ranni){
+        const f=this.feet[s],y=f.b?new V().setFromMatrixPosition(f.b.matrixWorld).y:0;
+        const v=f.last==null?0:(y-f.last)/dt;
+        // Contact reversal only: ignore arbitrary acceleration of a hip,
+        // camera/view changes and timeline jumps.
+        impact=f.ready&&Math.abs(y-f.last)<.09*Hw&&f.velocity<-.10*Hw&&v-f.velocity>.10*Hw&&y<(cfg.floorY||0)+.13*Hw;
+        f.ready=f.last!=null;f.last=y;f.velocity=v;
+      }
+      if (impact && R.cool <= 0) { const amp = Math.min(1.4, 0.3 + (ay - thr) / (thr * 4)); if (R.age > 0.25 || amp > R.amp * Math.exp(-R.age * 1.6)) { R.age = 0; R.amp = amp; R.vage = 0; R.vib = amp; } R.cool = 0.28; }
       R.ay = ay;
       R.age += dt; R.vage += dt;
       const vib = R.vage < 2 ? R.vib * Math.exp(-R.vage * (9 - 5 * cfg.soft)) * Math.sin(2 * Math.PI * (11 + 8 * (1 - cfg.soft)) * R.vage) : 0;
@@ -256,7 +281,7 @@ export class Soft {
       }
       const u = s === 'L' ? U.uRipL.value : U.uRipR.value;
       u.set(R.age, R.age < 6 ? R.amp * cfg.ripple * ex : 0, vib * cfg.vib * ex, flex * cfg.compress * ex * 0.8);
-      const A = this.apexA[s]; if (A) (s === 'L' ? U.uCenL.value : U.uCenR.value).copy(A.local).applyMatrix4(A.b.matrixWorld);
+      const A = this.apexA[s]; if (A)this.anchorPoint(A,s==='L'?U.uCenL.value:U.uCenR.value);
     }
     U.uSoftP.value.set(0.026, 0.33 * cfg.speed / 0.65 * 0.65, 1.6 / Math.max(0.3, cfg.speed), this.creaseD);
     U.uSoftQ.value.x = (cfg.reach / 100) / 1.7 + 0.09;
