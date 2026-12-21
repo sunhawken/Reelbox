@@ -475,7 +475,9 @@ import {Pillow,WaterDrips,FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from '
 import {applySkin,updateSkinLight} from './lib/skin.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
-import {MOTIONS} from './lib/motion.js';
+import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
+import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
+import {retargetRanniClip} from './lib/ranni-retarget.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -499,6 +501,7 @@ S.live={...DEF.live,...(S.live||{})};
 S.vr={...DEF.vr,...(S.vr||{})};
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
+S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const persist=()=>{if(!window.__linkRx)S._ts=Date.now();try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){};if(!window.__linkRx&&window.__linkSettings)window.__linkSettings()};
 
@@ -675,6 +678,9 @@ const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
 
 let motion=null,motionT=0;
 let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
+const activeSoft=()=>isRanniModel(model)?S.ranniPhysics.soft:S.soft;
+const activePhys=()=>isRanniModel(model)?S.ranniPhysics.phys:S.phys;
+const activeMotions=()=>isRanniModel(model)?RANNI_MOTIONS:MOTIONS;
 let srcClips=[],clips=[];let lastModel=null;
 const C=new THREE.Vector3(0,1,0);let H=2,R=1.2;
 const MAPS=['map','normalMap','specularMap','emissiveMap','bumpMap','alphaMap','aoMap','roughnessMap','metalnessMap','lightMap','displacementMap'];
@@ -895,7 +901,7 @@ async function loadModel(buf,name){
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
     $('saveGlb').style.display=DESK&&/\.glb$/i.test(name)?'':'none';
-    setupCharacter();renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
+    setupCharacter();renderStats(st);applyAll();applyEnv();frameView('front');if(activePhys().on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(activeSoft().on)getSoft();softUI()},0);
     if(clips.length)playClip(0);
     cleanTextures();
     toast(`Loaded ${name}`);ok=true;
@@ -914,9 +920,10 @@ function renderStats(st){
 
 function inPlace(clip){
   const c=clip.clone();
+  if(clip.userData?.ranniRootMotion){for(const t of c.tracks){const d=clip.userData.ranniRootMotion[t.name];if(d)for(let j=0;j<t.values.length;j++)t.values[j]-=d[j]}return c;}
   for(const t of c.tracks){
     const [n,p]=t.name.split('.');if(p!=='position')continue;
-    if(!(n===rootBone||/hips$/i.test(n)))continue;
+    if(!(n===rootBone||/hips$/i.test(n)||clip.userData?.ranniRootTracks?.includes(t.name)))continue;
     const v=t.values,x0=v[0],z0=v[2];for(let i=0;i<v.length;i+=3){v[i]=x0;v[i+2]=z0}
   }return c;
 }
@@ -932,6 +939,7 @@ function renderClips(){
 }
 function playClip(i,fade=0.25){
   if(!mixer||!clips[i])return;clipIdx=i;
+  if(isRanniModel(model)){jiggle?.reset();soft?.reset();}
   if(motion)stopMotion(false);
   if(poser&&poser.active){poser.reset();poseUI()}
   const a=mixer.clipAction(clips[i]);
@@ -952,8 +960,10 @@ async function addAnims(list,quiet,noRecord){
   list=await expandZips(list);
   let n=0;
   for(const f of list){
-    try{const {anims}=await parseModel(await f.arrayBuffer(),f.name);
-      anims.forEach((c,k)=>{c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');srcClips.push(c);n++})}
+    try{const {obj,anims}=await parseModel(await f.arrayBuffer(),f.name);
+      for(const [k,raw] of anims.entries()){let c=raw;
+        if(isRanniModel(model)){try{c=await retargetRanniClip(obj,getPoser(),raw)}catch(e){toast('Animation not aligned: '+e.message,5000);continue}}
+        c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');srcClips.push(c);n++}}
     catch(e){toast('Skipped '+f.name)}
   }
   rebuildClips();renderStats(lastStats);if(n){playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`)}else if(!quiet)toast('No animations found in those files');
@@ -1287,7 +1297,7 @@ const FXS={
   ['rim','rng',0,1,.02,'Rim light'],['rimColor','col','Rim color'],['rimPow','rng',1,8,.1,'Rim sharpness'],
   ['irid','rng',0,1,.02,'Oil iridescence'],['refl','rng',0,2,.02,'Reflections'],['emit','rng',0,1,.02,'Emission (self-glow)'],
   ['tintAmt','rng',0,1,.02,'Diffuse tint amount'],['tint','col','Diffuse tint color']],
- glass:[['_act','act',()=>[[glassWipe?'Stop wiping':'Wipe with finger',()=>glassMode(!glassWipe)],['Steam up',()=>{glass.fogAll(Math.max(.5,S.fx.glass.fog));if(S.fx.glass.fog<.05){S.fx.glass.fog=.55;fxSave();fxDrawer()}}],['Defog',()=>glass.defog()],[glass.shards?'Restore glass':'Shatter',()=>{if(glass.shards)glass.clearShards();else{glass.shatter(S.fx.glass,glassHit);if(model&&S.soft.on){const T=getSoft();T&&T.ok&&T.ripple('both',1)}}fxDrawer()}]]],
+ glass:[['_act','act',()=>[[glassWipe?'Stop wiping':'Wipe with finger',()=>glassMode(!glassWipe)],['Steam up',()=>{glass.fogAll(Math.max(.5,S.fx.glass.fog));if(S.fx.glass.fog<.05){S.fx.glass.fog=.55;fxSave();fxDrawer()}}],['Defog',()=>glass.defog()],[glass.shards?'Restore glass':'Shatter',()=>{if(glass.shards)glass.clearShards();else{glass.shatter(S.fx.glass,glassHit);if(model&&activeSoft().on){const T=getSoft();T&&T.ok&&T.ripple('both',1)}}fxDrawer()}]]],
   ['shape','sel',()=>[['pane','Pane in front'],['curved','Curved screen'],['booth','Shower booth (3 sides)']],'Shape'],['dist','rng',.15,.8,.01,'Distance from model'],['width','rng',.4,2,.02,'Width'],['height','rng',.4,1.6,.02,'Height'],
   ['refract','rng',0,1.5,.02,'Refraction (0 = cheap see-through)'],['refl','rng',0,1.5,.02,'Reflection'],['tint','col','Glass tint'],['tintAmt','rng',0,1,.02,'Tint amount'],
   ['fog','rng',0,1,.02,'Condensation'],['refog','rng',1,30,.5,'Refog time (s)'],['wipeR','rng',.02,.15,.005,'Wipe size'],['hands','chk','The model’s hands wipe the glass'],
@@ -1371,7 +1381,7 @@ async function resumeBackup(bytes){
  const entries=unzipSync(bytes,{filter:x=>paths.has(x.name)});
  const list=item.files.map(f=>{if(!entries[f.path])throw Error('Missing model file');return new File([entries[f.path]],f.name)});
  const restored={fx:fxState};
- for(const k of ['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','soft','phys','cycle','bars','vig','grain']){
+ for(const k of ['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','soft','phys','ranniPhysics','cycle','bars','vig','grain']){
   if(meta.settings[k]!=null&&typeof meta.settings[k]===typeof S[k])restored[k]=meta.settings[k];
  }
  applyRemoteSettings(restored);await openFiles(list);
@@ -1453,10 +1463,10 @@ fx.apply(S.fx);fxTiles();applyEnv();
 // ---------- Showcase motions ----------
 const MK='reelbox_motions';
 const userMotions=()=>{try{return JSON.parse(localStorage.getItem(MK)||'[]')}catch(e){return []}};
-function motionPeriod(){if(!motion)return 0;return motion.kind==='proc'?MOTIONS[motion.key].period:motion.dur}
+function motionPeriod(){if(!motion)return 0;return motion.kind==='proc'?activeMotions()[motion.key].period:motion.dur}
 function driveMotion(t){
   const P=getPoser();if(!P||!P.ok||!motion)return;
-  if(motion.kind==='proc'){const M=MOTIONS[motion.key];if(!P._rest)P._rest=P.describeRest();const ph=((t/M.period)%1+1)%1;P.drive(M.gen(P._rest,ph),M.lift?M.lift(ph):0)}
+  if(motion.kind==='proc'){const M=activeMotions()[motion.key];if(!P._rest)P._rest=P.describeRest();const ph=((t/M.period)%1+1)%1;P.drive(M.gen(P._rest,ph),M.lift?M.lift(ph):0)}
   else{if(!motion.keys||motion.keysFor!==P){motion.keys=P.compileKeys(motion.src.keys,motion.dur);motion.keysFor=P}P.driveKeys(motion.keys,t)}
   pillow.avoidBody(P,t,S.fx.on&&!fx.bypass?S.fx.pillow:null);
 }
@@ -1465,7 +1475,7 @@ function startMotion(m){
   const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
   if(mixer){mixer.stopAllAction();action=null}
   paused=true;$('aPlay').textContent='Play';
-  motion=m;motionT=0;driveMotion(0);motionUI();labels();
+  motion=m;motionT=0;if(isRanniModel(model)){jiggle?.reset();soft?.reset()}driveMotion(0);motionUI();labels();
 }
 function stopMotion(reset=true){if(!motion)return;motion=null;if(reset&&poser&&poser.ok)poser.reset();motionUI();labels()}
 function motionUI(){
@@ -1474,7 +1484,7 @@ function motionUI(){
   $('motionChips').innerHTML=items.map(()=>'<button class="chip"><span></span></button>').join('');
   [...$('motionChips').children].forEach((b,i)=>{const it=items[i];b.dataset.id=it.id;b.firstChild.textContent=it.name;if(it.user){const x=document.createElement('i');x.textContent=' ×';x.style.cssText='font-style:normal;color:var(--mute)';b.append(x)}
     const cur=motion&&(motion.kind==='proc'?'p:'+motion.key:'u:'+motion.idx);b.setAttribute('aria-pressed',cur===it.id)});
-  $('motionStatus').textContent=motion?`Playing: ${motion.kind==='proc'?MOTIONS[motion.key].name:motion.title} — speed follows the Speed slider; cinema and wallpaper loops snap to its cycle.`:'In-place walk and run cycles for any rigged model, great with jiggle physics on.';
+  $('motionStatus').textContent=motion?`Playing: ${motion.kind==='proc'?activeMotions()[motion.key].name:motion.title} — speed follows the Speed slider; cinema and wallpaper loops snap to its cycle.`:'In-place walk and run cycles for any rigged model, great with jiggle physics on.';
 }
 $('motionChips').addEventListener('click',e=>{
   const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.id;
@@ -1525,6 +1535,7 @@ function syncedSettings(){const o=JSON.parse(JSON.stringify(S));for(const k of d
 window.__linkSettings=()=>{if(!link.connected||!S.link.sync)return;clearTimeout(linkSetT);linkSetT=setTimeout(()=>link.send({t:'settings',S:syncedSettings(),ts:S._ts}),120)};
 function applyRemoteSettings(R){
   for(const [k,v] of Object.entries(R))if(!deviceKeys.includes(k))S[k]=v;
+  S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
   persist();
   document.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;if(el.type==='checkbox')el.checked=!!S[k];else if(S[k]!=null)el.value=S[k]});
   applyAll();applyEnv();fx.apply(S.fx);fxTiles();fxDrawer();syncChips();physUI();softUI();try{glass.apply(S.fx.glass)}catch(e){}
@@ -1764,32 +1775,33 @@ liveUI();
 // ---------- Jiggle physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
-function physPre(){if(jiggle&&S.phys.on)jiggle.restore();model?.character?.restore()}
+function physPre(){if(jiggle&&activePhys().on)jiggle.restore();model?.character?.restore()}
 function physPost(dt){
   model?.character?.apply(dt);
-  if(jiggle&&S.phys.on){
+  if(jiggle&&activePhys().on){
     jiggle.capture();
-    if(S.phys.idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
-    jiggle.step(dt,S.phys);
+    if(activePhys().idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
+    jiggle.step(dt,activePhys());
   }
-  if(model&&S.soft.on){const T=getSoft();if(T&&T.ok){model.updateMatrixWorld(true);T.step(dt,S.soft)}}else if(soft)soft.step(dt,S.soft);
+  if(model&&activeSoft().on){const T=getSoft();if(T&&T.ok){model.updateMatrixWorld(true);T.step(dt,effectiveSoft())}}else if(soft)soft.step(dt,effectiveSoft());
   glassTick(dt);
   if(!motion)pillow.liveContact=null;
   pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser);
   water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null);
 }
+function effectiveSoft(){const c=activeSoft(),p=activePhys();if(!isRanniModel(model)||!p.on)return c;return {...c,gluteSpeed:p.glutesSpeed??1,glute:p.groups.glutes?c.glute*(p.glutesStrength??1)*p.amount:0,thigh:c.thigh*p.amount}}
 function getSoft(){if(!model)return null;if(!soft){const P=getPoser();soft=new Soft(model,P&&P.ok?P:null);setTimeout(softUI,0)}return soft}
 function softUI(){
-  const T=model&&S.soft.on?getSoft():soft;
-  $('softOn').checked=S.soft.on;
-  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!S.soft.on?'Off.':T&&T.ok?'Thighs and glutes are soft. Ripples start on footfalls and landings.':'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
-  for(const [id,k,fmt] of SOFTS){$(id).value=S.soft[k];$('v_'+id).textContent=fmt(S.soft[k])}
+  const T=model&&activeSoft().on?getSoft():soft;
+  $('softOn').checked=activeSoft().on;
+  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!activeSoft().on?'Off.':T&&T.ok?(isRanniModel(model)?'Ranni body-calibrated; surface waves and foot contact. Cape and hair are excluded.':'Thighs and glutes are soft. Ripples start on footfalls and landings.'):'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
+  for(const [id,k,fmt] of SOFTS){$(id).value=activeSoft()[k];$('v_'+id).textContent=fmt(activeSoft()[k])}
 }
 const pct=v=>Math.round(v*100)+'%';
 const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softSoft','soft',pct],['softBounce','bounce',pct],['softRipple','ripple',pct],['softSens','sens',v=>(+v).toFixed(2)+'×'],['softSpeed','speed',v=>Math.round(56*v)+' cm/s'],['softReach','reach',v=>Math.round(v)+' cm'],['softVib','vib',pct],['softComp','compress',pct],['softShade','shade',v=>(+v).toFixed(1)],['softExag','exag',v=>(+v).toFixed(2)+'×']];
-for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{S.soft[k]=+e.target.value;persist();softUI()});
-$('softOn').addEventListener('change',e=>{S.soft.on=e.target.checked;if(S.soft.on)getSoft();persist();softUI()});
-for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!S.soft.on){S.soft.on=true;persist()}const T=getSoft();if(T&&T.ok)T.ripple(side,1);softUI()});
+for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{activeSoft()[k]=+e.target.value;persist();softUI()});
+$('softOn').addEventListener('change',e=>{activeSoft().on=e.target.checked;if(activeSoft().on)getSoft();persist();softUI()});
+for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!activeSoft().on){activeSoft().on=true;persist()}const T=getSoft();if(T&&T.ok)T.ripple(side,1);softUI()});
 // ---------- glass ----------
 function glassTick(dt){
   const G=S.fx.glass,on=S.fx.on&&G.on&&!!model;
@@ -1811,33 +1823,33 @@ canvas.addEventListener('pointerdown',e=>{if(!glassWipe)return;wiping=true;const
 canvas.addEventListener('pointermove',e=>{if(glassWipe&&wiping)glass.wipeRay(glassPoint(e),S.fx.glass)});
 ['pointerup','pointercancel','pointerleave'].forEach(t=>canvas.addEventListener(t,()=>wiping=false));
 function physUI(){
-  S.phys.urethraStrength??=S.phys.pulseStrength??.4;
-  S.phys.urethraRate??=S.phys.pulseRate??60;
-  $('urethraStrength').value=S.phys.urethraStrength;
-  $('urethraRate').value=S.phys.urethraRate;
-  $('urethraStrengthValue').textContent=Math.round(100*S.phys.urethraStrength)+'%';
-  $('urethraRateValue').textContent=S.phys.urethraRate+' BPM';
+  activePhys().urethraStrength??=activePhys().pulseStrength??.4;
+  activePhys().urethraRate??=activePhys().pulseRate??60;
+  $('urethraStrength').value=activePhys().urethraStrength;
+  $('urethraRate').value=activePhys().urethraRate;
+  $('urethraStrengthValue').textContent=Math.round(100*activePhys().urethraStrength)+'%';
+  $('urethraRateValue').textContent=activePhys().urethraRate+' BPM';
   const J=model?getJiggle():null,n=J?J.count:0;
   $('pulseRow').hidden=!J?.pulse&&!J?.urethraPulse;
   $('pulseOn').disabled=!J?.pulse;
   $('urethraOn').disabled=!J?.urethraPulse;
-  $('urethraOn').checked=!!S.phys.urethraOn;
-  $('pulseOn').checked=!!S.phys.pulseOn;
-  $('pulseStrength').value=S.phys.pulseStrength??.4;
-  $('pulseRate').value=S.phys.pulseRate??60;
+  $('urethraOn').checked=!!activePhys().urethraOn;
+  $('pulseOn').checked=!!activePhys().pulseOn;
+  $('pulseStrength').value=activePhys().pulseStrength??.4;
+  $('pulseRate').value=activePhys().pulseRate??60;
   $('pulseStrengthValue').textContent=Math.round(100*$('pulseStrength').value)+'%';
   $('pulseRateValue').textContent=$('pulseRate').value+' BPM';
-  for(const [k,v] of [['fkSag',S.phys.weight],['fkDamping',(.55-.45*S.phys.bounce)/.7]]){
-    $(k).value=S.phys[k]??v;$(k+'Value').textContent=Math.round(+$(k).value*100)+'%';
+  for(const [k,v] of [['fkSag',activePhys().weight],['fkDamping',(.55-.45*activePhys().bounce)/.7]]){
+    $(k).value=activePhys()[k]??v;$(k+'Value').textContent=Math.round(+$(k).value*100)+'%';
   }
   $('fkRow').hidden=!J?.fk;
-  $('fkFlex').value=S.phys.fkFlex??.7;
+  $('fkFlex').value=activePhys().fkFlex??.7;
   $('fkValue').textContent=Math.round($('fkFlex').value*100)+'%';
-  $('physOn').checked=S.phys.on;
-  $('physStatus').textContent=!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
+  $('physOn').checked=activePhys().on;
+  $('physStatus').textContent=isRanniModel(model)?'Ranni calibration: body surface and authored hair/ear bones.':!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
 
   const groupBox=$('physGroups');
-  const keys=Object.keys(JIGGLE_GROUPS).filter(k=>J?.counts[k]);
+  const keys=Object.keys(JIGGLE_GROUPS).filter(k=>J?.counts[k]||isRanniModel(model)&&k==='glutes');
   if(groupBox.dataset.keys!==keys.join(',')){
     groupBox.dataset.keys=keys.join(',');
     groupBox.replaceChildren();
@@ -1849,56 +1861,56 @@ function physUI(){
         const key=k+prop,label=document.createElement('label'),out=document.createElement('output'),slider=document.createElement('input');
         label.textContent=prop;out.id=key+'Value';slider.type='range';slider.id=key;
         slider.setAttribute('aria-label',name+' '+prop);slider.min=prop==='Speed'?.25:0;slider.max=2;slider.step=.05;
-        slider.addEventListener('input',()=>{S.phys[key]=+slider.value;out.textContent=(+slider.value).toFixed(2)+'×';persist()});
+        slider.addEventListener('input',()=>{activePhys()[key]=+slider.value;out.textContent=(+slider.value).toFixed(2)+'×';persist()});
         label.append(out,slider);row.append(label);
       }
       groupBox.append(row);
     }
   }
   for(const k of keys){
-    groupBox.querySelector('[data-g="'+k+'"]').setAttribute('aria-pressed',!!S.phys.groups[k]);
+    groupBox.querySelector('[data-g="'+k+'"]').setAttribute('aria-pressed',!!activePhys().groups[k]);
     for(const prop of ['Strength','Speed']){
-      const key=k+prop;$(key).value=S.phys[key]??1;$(key+'Value').textContent=(+$(key).value).toFixed(2)+'×';
+      const key=k+prop;$(key).value=activePhys()[key]??1;$(key+'Value').textContent=(+$(key).value).toFixed(2)+'×';
     }
   }
-  for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']]){$(id).value=S.phys[k];$('v'+k[0].toUpperCase()+k.slice(1)).textContent=k==='amount'?(+S.phys[k]).toFixed(2)+'×':Math.round(S.phys[k]*100)+'%'}
-  $('physIdle').textContent='Idle sway: '+(S.phys.idle?'on':'off');$('physIdle').setAttribute('aria-pressed',S.phys.idle);
+  for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']]){$(id).value=activePhys()[k];$('v'+k[0].toUpperCase()+k.slice(1)).textContent=k==='amount'?(+activePhys()[k]).toFixed(2)+'×':Math.round(activePhys()[k]*100)+'%'}
+  $('physIdle').textContent='Idle sway: '+(activePhys().idle?'on':'off');$('physIdle').setAttribute('aria-pressed',activePhys().idle);
 }
 $('pulseOn').addEventListener('change',e=>{
-  S.phys.pulseOn=e.target.checked;
-  if(S.phys.pulseOn)S.phys.on=true;
+  activePhys().pulseOn=e.target.checked;
+  if(activePhys().pulseOn)activePhys().on=true;
   else jiggle?.pulse?.reset();
   persist();physUI();
 });
 $('urethraOn').addEventListener('change',e=>{
-  S.phys.urethraOn=e.target.checked;
-  if(S.phys.urethraOn)S.phys.on=true;
+  activePhys().urethraOn=e.target.checked;
+  if(activePhys().urethraOn)activePhys().on=true;
   else jiggle?.urethraPulse?.reset();
   persist();physUI();
 });
 for(const key of ['pulseStrength','pulseRate','urethraStrength','urethraRate'])$(key).addEventListener('input',e=>{
-  S.phys[key]=+e.target.value;
-  if(!S.phys.pulseStrength)jiggle?.pulse?.reset();
-  if(!S.phys.urethraStrength)jiggle?.urethraPulse?.reset();
+  activePhys()[key]=+e.target.value;
+  if(!activePhys().pulseStrength)jiggle?.pulse?.reset();
+  if(!activePhys().urethraStrength)jiggle?.urethraPulse?.reset();
   persist();physUI();
 });
 for(const k of ['fkSag','fkDamping'])$(k).addEventListener('input',e=>{
-  S.phys[k]=+e.target.value;persist();physUI();
+  activePhys()[k]=+e.target.value;persist();physUI();
 });
 $('fkReset').onclick=()=>{
-  S.phys.fkFlex=.7;delete S.phys.fkSag;delete S.phys.fkDamping;
+  activePhys().fkFlex=.7;delete activePhys().fkSag;delete activePhys().fkDamping;
   jiggle?.fk?.reset();persist();physUI();
 };
 $('fkFlex').addEventListener('input',e=>{
-  S.phys.fkFlex=+e.target.value;
-  if(S.phys.fkFlex>0){S.phys.groups.dicc=true;S.phys.on=true}
+  activePhys().fkFlex=+e.target.value;
+  if(activePhys().fkFlex>0){activePhys().groups.dicc=true;activePhys().on=true}
   persist();physUI();
 });
-$('physOn').addEventListener('change',e=>{S.phys.on=e.target.checked;if(!S.phys.on&&jiggle)jiggle.reset();else getJiggle();persist();physUI()});
-$('physGroups').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;S.phys.groups[b.dataset.g]=!S.phys.groups[b.dataset.g];persist();physUI()});
-for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']])$(id).addEventListener('input',e=>{S.phys[k]=+e.target.value;persist();physUI()});
-$('physKick').addEventListener('click',()=>{if(!model)return;if(!S.phys.on){S.phys.on=true;persist()}getJiggle();jiggle&&jiggle.kick(1);if(S.soft.on){const T=getSoft();T&&T.ok&&T.ripple('both',.8)}physUI()});
-$('physIdle').addEventListener('click',()=>{S.phys.idle=!S.phys.idle;if(S.phys.idle&&!S.phys.on)S.phys.on=true;persist();getJiggle();physUI()});
+$('physOn').addEventListener('change',e=>{activePhys().on=e.target.checked;if(!activePhys().on&&jiggle)jiggle.reset();else getJiggle();persist();physUI()});
+$('physGroups').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(!b)return;activePhys().groups[b.dataset.g]=!activePhys().groups[b.dataset.g];persist();physUI()});
+for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']])$(id).addEventListener('input',e=>{activePhys()[k]=+e.target.value;persist();physUI()});
+$('physKick').addEventListener('click',()=>{if(!model)return;if(!activePhys().on){activePhys().on=true;persist()}getJiggle();jiggle&&jiggle.kick(1);if(activeSoft().on){const T=getSoft();T&&T.ok&&T.ripple('both',.8)}physUI()});
+$('physIdle').addEventListener('click',()=>{activePhys().idle=!activePhys().idle;if(activePhys().idle&&!activePhys().on)activePhys().on=true;persist();getJiggle();physUI()});
 
 // ---------- Pose with Claude ----------
 let poser=null,SAMPLE=null,poseCtl=null;
@@ -1935,7 +1947,7 @@ function cleanSpec(o){
   if(!o||typeof o!=='object'||Array.isArray(o))return null;
   const vec=a=>Array.isArray(a)&&a.length>=3&&a.slice(0,3).every(x=>Number.isFinite(+x))?a.slice(0,3).map(Number):null;
   const out={};
-  for(const k of PARTS){const p=o[k];if(p&&typeof p==='object'){const q={};for(const f of ['dir','face','palm']){const v=vec(p[f]);if(v)q[f]=v}if(q.dir)out[k]=q}}
+  for(const k of [...PARTS,'upperArm2_L','forearm2_L','hand2_L','upperArm2_R','forearm2_R','hand2_R']){const p=o[k];if(p&&typeof p==='object'){const q={};for(const f of ['dir','face','palm']){const v=vec(p[f]);if(v)q[f]=v}if(q.dir)out[k]=q}}
   if(!Object.keys(out).length)return null;
   if(typeof o.title==='string')out.title=o.title.slice(0,40);
   if(o.ground===false)out.ground=false;
@@ -2172,7 +2184,7 @@ const lerp=(a,b,t)=>a+(b-a)*t;
 // where the glutes are right now (follows the walk), and which way is behind the model
 const _gp=new THREE.Vector3();let _gpOk=false;
 function gluteAim(){
-  const T=soft&&soft.ok?soft:(model&&S.soft.on?getSoft():null);
+  const T=soft&&soft.ok?soft:(model&&activeSoft().on?getSoft():null);
   if(T&&T.ok){const U=T.U;_gp.copy(U.uCenL.value).add(U.uCenR.value).multiplyScalar(.5);if(_gp.lengthSq()>0){_gpOk=true;return}}
   _gp.set(0,0.5*H,0);_gpOk=false;
 }
@@ -2251,7 +2263,7 @@ async function nativeRecord(){
   rec={w:info.w,h:info.h,native:true,cancel:false,mime:'video/mp4'};
   document.body.classList.add('rec');resize();
   const L=cine.L,fps=30,N=Math.max(2,Math.round(L*fps));
-  if(jiggle&&S.phys.on){for(let f=0;f<N;f++){const t=f*L/N;physPre();if(motion)driveMotion(t*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);physPost(1/fps)}}
+  if(jiggle&&activePhys().on){for(let f=0;f<N;f++){const t=f*L/N;physPre();if(motion)driveMotion(t*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);physPost(1/fps)}}
   for(let f=0;f<N;f++){
     if(rec.cancel)break;
     const t=f*L/N;
@@ -2455,9 +2467,9 @@ canvas.addEventListener('dblclick',()=>{if(!cine.on&&model)frameView('fit')});
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{if(model)frameView(b.dataset.view)}));
 
 $('aPlay').addEventListener('click',()=>{if(!action)return;paused=!paused;$('aPlay').textContent=paused?'Play':'Pause'});
-const step=s=>{if(!action)return;paused=true;$('aPlay').textContent='Play';action.time=Math.max(0,action.time+s);mixer.update(0)};
+const step=s=>{if(!action)return;if(isRanniModel(model)){jiggle?.reset();soft?.reset()}paused=true;$('aPlay').textContent='Play';action.time=Math.max(0,action.time+s);mixer.update(0)};
 $('aPrev').addEventListener('click',()=>step(-1/30));$('aNext').addEventListener('click',()=>step(1/30));
-$('aScrub').addEventListener('input',e=>{if(!action)return;paused=true;$('aPlay').textContent='Play';action.time=e.target.value/1000*action.getClip().duration;mixer.update(0)});
+$('aScrub').addEventListener('input',e=>{if(!action)return;if(isRanniModel(model)){jiggle?.reset();soft?.reset()}paused=true;$('aPlay').textContent='Play';action.time=e.target.value/1000*action.getClip().duration;mixer.update(0)});
 $('clips').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b){playClip(+b.dataset.i);labels()}});
 
 $('bCine').addEventListener('click',startCinema);

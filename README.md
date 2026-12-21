@@ -44,3 +44,7 @@ Advanced / command-line conversion:
     blender -b --factory-startup --disable-autoexec "input.blend" --python-exit-code 1 --python desktop/tools/convert_blend.py -- "output.glb" --scope character --texture-size 1024
 
 Use --scope scene for all visible meshes, add --animations --frame-step 4 for active-action export, or --no-expressions for a simpler fallback conversion. Run regression tests with node --test tests/*.test.*.
+
+### Ranni-specific motion and body calibration
+
+Ranni uses a separate saved physics profile, actual deformation-joint names for all four arms, body-measured scale and foot-support points, and surface distances on the selected body mesh rather than the cape or accessories. Fitted stockings inherit nearby body weights; hair, hat, ring, ghost and cape do not enter the tissue solver. The seven showcase motions use separate four-arm and high-heel trajectories. Compatible imported humanoid FBX and GLB clips can be retargeted by sampling the source anatomical frame and baking Ranni-only tracks, with in-place root motion support. Long clips are bounded to 1,201 sample frames for mobile memory. Procedural Blender drivers, collision simulation, exact artist-authored motion and physical Android rendering are not reproduced or verified. Nano and other characters keep their existing shared settings and generic motion path.

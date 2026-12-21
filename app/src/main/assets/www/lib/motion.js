@@ -101,3 +101,62 @@ export const MOTIONS = {
     torso(rest, o, { lean: 6 * b, proll: 7 * s(t), croll: -5 * s(t), pyaw: 6 * s(t), tilt: 4 * s(t + 0.25), nod: 5 * b });
     return o; } },
 };
+
+// Ranni keeps the different attachment height and length of each of her
+// four arms. These curves only run for the Ranni rig.
+const RANNI_GAIT={
+  walk:{arm:17,elbow:13,lower:10,lowerBend:10},
+  run:{arm:30,elbow:48,lower:16,lowerBend:32},
+  jog:{arm:22,elbow:42,lower:12,lowerBend:27},
+  catwalk:{arm:10,elbow:12,lower:6,lowerBend:6},
+  idle:{arm:2,elbow:4,lower:1.5,lowerBend:3},
+  jump:{arm:0,elbow:0,lower:0,lowerBend:0},
+  dance:{arm:0,elbow:0,lower:0,lowerBend:0},
+};
+export const RANNI_MOTIONS=Object.fromEntries(Object.entries(MOTIONS).map(([key,base])=>[key,{
+  ...base,gen(rest,t){
+    // Reuse generic cyclic lower-body timing; use Ranni's actual proportions
+    // and a separate shoulder/elbow/hand trajectory for her second arm pair.
+    const out=base.gen(rest,t),g=RANNI_GAIT[key];
+    // Use lower leg travel tuned for the source's high-heel rest angle and
+    // relatively long shins. Preserve the foot's own authored pitch.
+    const gait={
+      walk:{hip:21,hipBias:2,knee0:4,knee:36,kneePhase:.33,ank:5},
+      run:{hip:35,hipBias:8,knee0:15,knee:66,kneePhase:.3,ank:9},
+      jog:{hip:24,hipBias:10,knee0:16,knee:53,kneePhase:.28,ank:6},
+      catwalk:{hip:19,hipBias:1,knee0:3,knee:31,kneePhase:.34,ank:4,cross:4},
+    }[key];
+    if(gait)legs(rest,out,t,gait);
+    if(key==='jump'||key==='dance'||key==='idle'){
+      for(const side of ['L','R']){
+        const foot='foot_'+side;
+        // Foot orientation is kept close to the saved high-heel stance,
+        // instead of inheriting a barefoot generic animation.
+        if(rest[foot]&&out[foot])out[foot]={dir:rot(rest[foot],key==='jump'?-10*Math.sin(TAU*t):0)};
+        if(rest[foot]&&!out[foot])out[foot]={dir:rest[foot]};
+      }
+    }
+    for(const [side,sign,phase] of [['L',1,t+.5],['R',-1,t]]){
+      let pitch=g.arm*s(phase),elbow=g.elbow*(.65+.35*pos(s(phase+.1)));
+      let lowerPitch=g.lower*s(phase+.04),lowerElbow=g.lowerBend*(.65+.35*pos(s(phase+.13))),spread=3,lowerSpread=-3;
+      if(key==='jump'){
+        const crouch=t<.35?Math.sin(Math.PI*t/.35):t>.75?Math.sin(Math.PI*(t-.75)/.25):0;
+        const air=t>.35&&t<.75?Math.sin(Math.PI*(t-.35)/.4):0;
+        pitch=-25*crouch+95*air;elbow=15+12*crouch;spread=14*air;
+        lowerPitch=-12*crouch+40*air;lowerElbow=10+18*crouch;lowerSpread=-5;
+      }else if(key==='dance'){
+        pitch=18+32*s(phase);elbow=18+15*pos(s(phase+.15));spread=24+12*s(phase);
+        lowerPitch=8+13*s(phase+.15);lowerElbow=10+12*pos(s(phase));lowerSpread=-4;
+      }
+      for(const [prefix,p,e,r] of [['',pitch,elbow,spread],['2',lowerPitch,lowerElbow,lowerSpread]]){
+        const upper='upperArm'+prefix+'_'+side,fore='forearm'+prefix+'_'+side,hand='hand'+prefix+'_'+side;
+        if(rest[upper])out[upper]={dir:rot(rest[upper],p,0,-sign*r)};
+        if(rest[fore])out[fore]={dir:rot(rest[fore],p+e,0,-sign*r)};
+        if(rest[hand])out[hand]={dir:rot(rest[hand],p+e,0,-sign*r)};
+      }
+    }
+    // Keep the head and both hair/ghost rigs carried by the torso; avoid
+    // introducing a second root bob that would break foot contact.
+    return out;
+  }
+}]));
