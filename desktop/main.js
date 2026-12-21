@@ -8,6 +8,8 @@ const fs = require('fs');
 const os = require('os');
 const dgram = require('dgram');
 const crypto = require('crypto');
+const { Readable } = require('node:stream');
+const { requiresConversion, findBlender, convertBlend } = require('./blender');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } }]);
 
@@ -25,10 +27,72 @@ let cfg = {};
 function loadCfg() { try { cfg = JSON.parse(fs.readFileSync(cfgPath(), 'utf8')); } catch (e) { cfg = {}; } cfg.tokens = cfg.tokens || []; }
 function saveCfg() { try { fs.writeFileSync(cfgPath(), JSON.stringify(cfg, null, 1)); } catch (e) { } }
 
-function openPaths(list) {
-  const files = list.filter(p => p && !p.startsWith('-') && fs.existsSync(p) && fs.statSync(p).isFile());
+// A short-lived opaque URL serves a user-chosen file without sending a gigabyte
+// over Electron IPC. Only registered paths are available to the renderer.
+const modelUrls = new Map();
+function modelUrl(file, name = path.basename(file), temporaryDir = null) {
+  const id = crypto.randomUUID();
+  modelUrls.set(id, { file, temporaryDir });
+  return { name, url: 'app://reelbox/model-import/' + id };
+}
+function releaseModelUrl(url) {
+  const id = String(url || '').split('/').pop(), entry = modelUrls.get(id);
+  if (!entry) return;
+  modelUrls.delete(id);
+  if (entry.temporaryDir) fs.rm(entry.temporaryDir, { recursive: true, force: true }, () => {});
+}
+ipcMain.handle('model-release', (e, url) => releaseModelUrl(url));
+let converting = false;
+function blendProgress(message) { if (win && !win.isDestroyed()) win.webContents.send('blend-progress', message); }
+async function convertPath(source, options = {}) {
+  if (converting) throw new Error('A Blender conversion is already running.');
+  if (!source || !/\.blend$/i.test(source)) throw new Error('Select a local .blend file (extract it from any ZIP first).');
+  converting = true;
+  let dir;
+  try {
+    let executable = findBlender(cfg.blender);
+    if (!executable) {
+      const chosen = await dialog.showOpenDialog(win, { title: 'Locate Blender (blender.exe)', properties: ['openFile'], filters: process.platform === 'win32' ? [{ name: 'Blender', extensions: ['exe'] }] : [] });
+      if (chosen.canceled) return null;
+      executable = findBlender(chosen.filePaths[0]);
+      if (!executable) throw new Error('Blender was not found. Install Blender 5.1 or newer and select blender.exe.');
+      cfg.blender = executable; saveCfg();
+    }
+    dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'reelbox-blend-'));
+    const destination = path.join(dir, 'converted.glb');
+    const script = app.isPackaged ? path.join(process.resourcesPath, 'convert_blend.py') : path.join(__dirname, 'tools', 'convert_blend.py');
+    blendProgress('Opening Blender scene…');
+    await convertBlend({ executable, source, destination, script, textureSize: options.textureSize || 2048, scope: options.scope || 'character', animations: options.animations === true, expressions: options.expressions !== false, frameStep: options.frameStep || 4, progress: blendProgress });
+    return modelUrl(destination, path.basename(source, path.extname(source)) + '.glb', dir);
+  } catch (e) {
+    if (dir) fs.rm(dir,{recursive:true,force:true},()=>{});
+    throw e;
+  } finally { converting = false; blendProgress(''); }
+}
+ipcMain.handle('blend-convert', (e, source, options) => convertPath(source, options));
+ipcMain.handle('blend-pick', async (e, options) => {
+  const chosen = await dialog.showOpenDialog(win, { title: 'Open Blender scene', properties: ['openFile'], filters: [{name:'Blender scene',extensions:['blend']}] });
+  if (chosen.canceled) return null;
+  return convertPath(chosen.filePaths[0], options);
+});
+async function openPaths(list) {
+  const files = list.filter(p => p && !p.startsWith('-') && /\.(blend|glb|gltf|fbx|zip|png|jpe?g|tga|bmp|webp|gif|json|txt|bin)$/i.test(p) && fs.existsSync(p) && fs.statSync(p).isFile());
   if (!files.length || !win) return;
+  if (list.includes('--resume-backup') || list.includes('--play-on-recent')) {
   win.webContents.send('open-files', files.map(p => ({ name: path.basename(p), resume: list.includes('--resume-backup'), playRecent: list.includes('--play-on-recent'), data: fs.readFileSync(p) })));
+    return;
+  }
+  try {
+    const urls = [];
+    for (const file of files) {
+      if (requiresConversion(file, fs.statSync(file).size)) {
+        const converted = await convertPath(file);
+        if (converted) urls.push(converted);
+      } else urls.push(modelUrl(file));
+    }
+    if (urls.length && win) win.webContents.send('open-urls', urls);
+  } catch (error) { dialog.showErrorBox('Could not open model', String(error.message || error)); }
+
 }
 app.on('second-instance', (e, argv) => {   // e.g. the Start-menu icon while only the background wallpaper is running
   if (!win) { createMain(); win.webContents.once('did-finish-load', () => setTimeout(() => openPaths(argv.slice(1)), 600)); }
@@ -262,6 +326,13 @@ app.whenReady().then(() => {
   protocol.handle('app', req => {
     const u = new URL(req.url);
     let p = decodeURIComponent(u.pathname); if (p === '/' || !p) p = '/index.html';
+    if (p.startsWith('/model-import/')) {
+      const entry = modelUrls.get(p.slice('/model-import/'.length));
+      if (!entry) return new Response('Not found', { status: 404 });
+      try {
+        return new Response(Readable.toWeb(fs.createReadStream(entry.file)), { headers: {'content-type':'application/octet-stream','content-length':String(fs.statSync(entry.file).size)} });
+      } catch (_) { return new Response('Not found', { status: 404 }); }
+    }
     const f = path.normalize(path.join(ROOT, p));
     if (!f.startsWith(ROOT)) return new Response('Forbidden', { status: 403 });
     try { return new Response(fs.readFileSync(f), { headers: { 'content-type': MIME[path.extname(f).toLowerCase()] || 'application/octet-stream' } }); }
@@ -283,5 +354,5 @@ app.whenReady().then(() => {
   if (!bg) createMain();
   else if (!resume) app.quit();   // started with Windows but there is no live wallpaper to play
 });
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => { quitting = true; for (const id of [...modelUrls.keys()]) releaseModelUrl(id); });
 app.on('window-all-closed', () => { if (!wp.win) app.quit(); });

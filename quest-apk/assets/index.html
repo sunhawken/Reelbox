@@ -470,6 +470,8 @@ import {LiveCapture} from './lib/live.js';
 import {BodySolver,VRSession} from './lib/vr.js';
 import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
+import {BLEND_INPUT_LIMIT} from './lib/blend-compression.js';
+import {prepareRanni, ranniPart, makeRanniExpressions} from './lib/ranni-profile.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {Pillow,WaterDrips,FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
 import {applySkin,updateSkinLight} from './lib/skin.js';
@@ -722,7 +724,9 @@ function setupCharacter(){
     if(o.isBone)bones.set(o.name,o);
     if(!o.isMesh)return;
     for(const mat of mats(o))if(mat)materials.add(mat);
-    const part=/HAIR/.test(o.name)?'Hair':/PIERCE/.test(o.name)?'Jewelry':/CLAW|NAIL/.test(o.name)?'Claws / nails':/EAR_FLUFF/.test(o.name)?'Ear fluff':null;
+    const n=o.name.toUpperCase();
+    const part=profile.name==='RANNI'?ranniPart(o):
+      /HAIR/.test(n)?'Hair':/PIERCE/.test(n)?'Jewelry':/CLAW|NAIL/.test(n)?'Claws / nails':/EAR_FLUFF/.test(n)?'Ear fluff':null;
     if(part){if(!parts.has(part))parts.set(part,[]);parts.get(part).push(o)}
   });
   function add(tag,text,parent=controls){
@@ -777,6 +781,15 @@ function setupCharacter(){
       slider('fist'+side,(side==='l'?'Left':'Right')+' fist',0,v=>hand.amount=v);
     }
   }
+  const expressions=profile.name==='RANNI'?makeRanniExpressions(profile):null;
+  if(expressions?.available.length){
+    for(const [id,title] of expressions.available)slider('ranni-'+id,title,0,v=>expressions.set(id,v));
+    if(expressions.available.some(([id])=>id==='blinkL'||id==='blinkR')){
+      const row=add('label','');const check=add('input','',row);check.type='checkbox';row.append(' Auto blink');
+      check.onchange=()=>expressions.setAuto(check.checked);resets.push(()=>{check.checked=false;expressions.setAuto(false)});
+    }
+    resets.push(()=>expressions.reset());
+  }
   profile.restore=()=>{
     for(const [b,t] of states)if(t.used){
       b.updateMatrix();
@@ -785,6 +798,7 @@ function setupCharacter(){
     }
   };
   profile.apply=dt=>{
+    expressions?.apply(dt);
     blinkClock=(blinkClock+dt)%4.1;
     for(const layer of layers){
       let w=layer.amount;
@@ -808,8 +822,8 @@ function setupCharacter(){
     picker.oninput=()=>colors.forEach((c,i)=>c.copy(originals[i]).multiply(new THREE.Color(picker.value)));
     resets.push(()=>{picker.value='#ffffff';picker.oninput()});
   }
-  for(const [title,re] of [['Eye tint',/_EYES?$/],['Hair tint',/_HAIR/]]){
-    tint(title,[...materials].filter(m=>re.test(m.name)).map(m=>m.color));
+  for(const [title,re] of (profile.name==='RANNI'?[['Eye tint',/^irises?(?:[-_.\d]|$)|ghost[._]eye/i],['Hair tint',/hair/i]]:[['Eye tint',/_EYES?$/],['Hair tint',/_HAIR/]])){
+    tint(title,[...materials].filter(m=>m.color&&re.test(m.name)).map(m=>m.color));
   }
   profile.maskColors?.forEach((color,i)=>tint('Mask '+(i+1)+' tint',[color]));
   const partsRow=add('div','');partsRow.className='chips';
@@ -863,6 +877,7 @@ async function loadModel(buf,name){
   loadingModel=true;let ok=false;busy(true);failed.clear();
   try{
     const {obj,anims}=await parseModel(buf,name);
+    prepareRanni(obj);
     disposeModel();lastModel={buf,name};
     model=obj;
     const st={meshes:0,tris:0,bones:0,mats:new Set()};rootBone='';
@@ -956,10 +971,10 @@ async function expandZips(list){
     if(!/\.zip$/i.test(f.name)){out.push(f);continue}
     busy(true);$('busy').textContent='Unzipping '+f.name+'…';await new Promise(r=>setTimeout(r,30));
     try{
-      const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)});
+      const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>{if(/\.blend$/i.test(e.name)&&e.originalSize>=BLEND_INPUT_LIMIT)throw Error('Extract and convert large Blender files on Windows first');return KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)}});
       let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path}));n++}
       if(!n)toast(f.name+' has no models or textures inside');
-    }catch(e){toast('Couldn’t unzip '+f.name,4000)}
+    }catch(e){toast('Couldn’t unzip '+f.name+': '+(e.message||e),6000)}
     $('busy').textContent='Loading…';busy(false);
   }
   return out;
@@ -1071,6 +1086,8 @@ function openFiles(list,libId){
  return task;
 }
 async function importFiles(list,libId){
+  if(list.some(f=>/\.zip$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT)){toast('Extract large ZIPs before importing.',7000);return}
+  if(list.some(f=>/\.blend$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT)){toast('Large Blender scene: convert to GLB using Reelbox for Windows, then transfer the GLB to Quest.',7000);return}
   for(const f of list){if(/\.zip$/i.test(f.name)){const u8=await bkSniff(f);if(u8){await bkOpen(u8,f.name);list=list.filter(x=>x!==f)}}}
   if(!list.length)return;
   const poseFiles=list.filter(f=>/\.(json|txt)$/i.test(f.name));
@@ -2545,11 +2562,11 @@ window.reelDownloadsChanged=()=>{if(AND&&AND.listDownloads&&$('dlWrap').open)dlR
 if(AND&&AND.listDownloads){
   $('dlWrap').hidden=false;
   $('dlWrap').addEventListener('toggle',()=>{if($('dlWrap').open)dlRender()});
-  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it)window.reelOpenUrls([{url:it.url,name:it.name}])});
+  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it){if(/\.blend$/i.test(it.name)&&it.size>=BLEND_INPUT_LIMIT){toast('Convert this large Blender scene on Windows before transferring to Quest.',7000);return}window.reelOpenUrls([{url:it.url,name:it.name}])}});
 }
 window.reelOpenUrls=async list=>{
   busy(true);const fs=[];
-  try{for(const it of list){const r=await fetch(it.url);if(!r.ok)continue;const b=await r.blob();fs.push(new File([b],await sniffName(it.name||'file',b)))}}
+  try{for(const it of list){const r=await fetch(it.url);if(!r.ok)continue;const length=Number(r.headers.get('content-length')||it.size||0);if(length>=BLEND_INPUT_LIMIT&&/\.(blend|zip)$/i.test(it.name||'')){toast('Large Blender or ZIP file: extract and convert locally before importing.',7000);continue}const b=await r.blob();fs.push(new File([b],await sniffName(it.name||'file',b)))}}
   catch(e){toast('Couldn’t read the shared file')}
   busy(false);
   if(fs.length)openFiles(fs);else toast('Nothing could be opened from that file');

@@ -12,6 +12,10 @@ export const PARTS = ['pelvis', 'spine', 'chest', 'neck', 'head',
   'thigh_L', 'shin_L', 'foot_L', 'thigh_R', 'shin_R', 'foot_R'];
 
 export function sideOf(n) {
+  // GLTFLoader removes dots from node names for animation binding. Accept a
+  // trailing uppercase side (e.g. DEF-upper_armL001) as well.
+  const sanitized=String(n).match(/[a-z0-9_]([LR])(?:\d{3})?$/);
+  if(sanitized)return sanitized[1];
   const s = n.toLowerCase().replace(/^mixamorig\d*[:_]?/, '');
   if (/^left|left$|[._\- ]left|left[._\- ]/.test(s)) return 'L';
   if (/^right|right$|[._\- ]right|right[._\- ]/.test(s)) return 'R';
@@ -20,6 +24,9 @@ export function sideOf(n) {
   return '';
 }
 function core(n) {
+  // Preserve original Blender dotted names when available; normalize the
+  // sanitized version too without renaming the live animation targets.
+  n=String(n).replace(/(?<=[a-z0-9_])([LR])(\d{3})?$/,'.$1$2').replace(/\.([LR])(\d{3})$/,'.$1.$2');
   let s = n.toLowerCase().replace(/^mixamorig\d*[:_]?/, '').replace(/^(def|deform|bip\d*)[-_ ]/, '');
   s = s.replace(/(\.\d{3})+$/, '');
   s = s.replace(/^(left|right)/, '').replace(/(left|right)$/, '');
@@ -51,8 +58,8 @@ export class Poser {
     // all bones, parents before children
     const set = new Set();
     for (const s of this.skeletons) for (const b of s.bones) set.add(b);
-    const order = [];
-    const visit = b => { if (!set.has(b) || order.includes(b)) return; if (b.parent && b.parent.isBone) visit(b.parent); order.push(b); };
+    const order = [], visited = new Set();
+    const visit = b => { if (!set.has(b) || visited.has(b)) return; visited.add(b); if (b.parent && b.parent.isBone) visit(b.parent); order.push(b); };
     set.forEach(visit);
     this.bones = order;
     this.bindPose();
@@ -83,9 +90,10 @@ export class Poser {
     const H = Math.max(box.max.y - box.min.y, 1e-3), y0 = box.min.y;
     this.H = H;
     const big = box.clone().expandByScalar(0.25 * H);
-    const info = order.filter(b => !b.userData.static).map(b => ({ b, name: b.name, side: sideOf(b.name), core: core(b.name), p: headOf(b) })).filter(x => big.containsPoint(x.p));
+    const primary = model.character?.name==='RANNI' ? new Set(this.skeletons.reduce((a,b)=>a.bones.length>=b.bones.length?a:b).bones) : null;
+    const info = order.filter(b => !b.userData.static && (!primary || primary.has(b))).map(b => ({ b, name: b.name, side: sideOf(b.userData.name||b.name), core: core(b.userData.name||b.name), p: headOf(b) })).filter(x => big.containsPoint(x.p));
     const pick = (side, list, filt) => {
-      for (const c of list) { const m = info.filter(x => x.side === side && x.core === c && (!filt || filt(x))); if (m.length) return m[0]; }
+      for (const c of list) { const m = info.filter(x => x.side === side && x.core === c && (!filt || filt(x))); if (m.length) return m.find(x=>/^DEF-/i.test(x.b.userData.name||x.b.name))||m[0]; }
       return null;
     };
     const J = {}, found = {};
@@ -124,7 +132,7 @@ export class Poser {
         if (idx && pky) this['thumbSide_' + s] = idx.p.clone().sub(pky.p);
       }
       if (J['ankle_' + s]) {
-        const toe = info.find(x => x.side === s && x.core === (found['toe_' + s] && core(found['toe_' + s])));
+        const toe = info.find(x => x.side === s && x.b.name === found['toe_' + s]);
         let end = toe ? tailOf(toe.b) : null;
         if (!end && J['toe_' + s]) end = J['toe_' + s].clone().add(J['toe_' + s].clone().sub(J['ankle_' + s]).multiplyScalar(0.4));
         J['toeEnd_' + s] = end || J['ankle_' + s].clone().add(new V(0, -0.02 * H, 0.08 * H));
