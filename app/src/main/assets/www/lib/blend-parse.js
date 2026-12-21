@@ -4,23 +4,28 @@ export function parseBlend(u8) {
   const td = new TextDecoder('latin1');
   const asc = (o, n) => td.decode(u8.subarray(o, o + n));
   if (asc(0, 7) !== 'BLENDER') throw new Error('Not a .blend file');
-  const P = u8[7] === 95 ? 4 : 8, LE = u8[8] === 118, ver = +asc(9, 3);
+  // Blender 5.x uses a 17-byte header and 32-byte block headers.
+  const modern = asc(7, 2) === '17';
+  if (modern && asc(9, 4) !== '-01v') throw new Error('Unsupported Blender file header');
+  const P = modern ? 8 : u8[7] === 95 ? 4 : 8, LE = modern || u8[8] === 118, ver = +(modern ? asc(13, 4) : asc(9, 3));
   if (!LE) throw new Error('Big-endian .blend files are not supported');
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const i32 = o => dv.getInt32(o, true), u32 = o => dv.getUint32(o, true), i16 = o => dv.getInt16(o, true), f32 = o => dv.getFloat32(o, true);
-  const ptr = o => P === 8 ? u32(o) + u32(o + 4) * 4294967296 : u32(o);
+  // Saved addresses are opaque 64-bit identifiers, not safe JS Numbers.
+  const ptr = o => P === 8 ? dv.getBigUint64(o, true) : u32(o);
   const cstr = (o, n) => { let e = o; while (e < o + n && u8[e]) e++; return new TextDecoder('utf-8').decode(u8.subarray(o, e)); };
 
   // ---- file blocks ----
   const blocks = [], byPtr = new Map();
-  let off = 12, dna = null;
-  const bh = 16 + P;
+  let off = modern ? 17 : 12, dna = null;
+  const bh = modern ? 32 : 16 + P;
   while (off + bh <= u8.length) {
-    const code = asc(off, 4).replace(/\0/g, ''), len = i32(off + 4), old = ptr(off + 8);
-    const sdna = i32(off + 8 + P), count = i32(off + 12 + P), data = off + bh;
+    const code = asc(off, 4).replace(/\0/g, ''), len = modern ? Number(dv.getBigUint64(off + 16, true)) : i32(off + 4), old = ptr(off + 8);
+    const sdna = i32(modern ? off + 4 : off + 8 + P), count = i32(modern ? off + 24 : off + 12 + P), data = off + bh;
     if (code === 'ENDB') break;
     if(len<0||data+len>u8.length)throw Error('Invalid Blender block length');
     const b = { code, len, old, sdna, count, data };
+    if (blocks.length >= 1000000) throw new Error('Complex Blender scene: use Blender conversion on Windows, or import a converted GLB');
     blocks.push(b); if (old) byPtr.set(old, b);
     if (code === 'DNA1') dna = b;
     off = data + len;
