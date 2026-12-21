@@ -2,15 +2,8 @@ import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 // Builds a three.js scene from a .blend file (meshes, UVs incl. UDIM tiles, Principled textures).
 import * as THREE from 'three';
 import { parseBlend } from './blend-parse.js';
-import { gunzipSync } from 'three/addons/libs/fflate.module.js';
-import { decompress as zstd } from 'fzstd';
-
-export function unpackBlend(buf) {
-  let u8 = new Uint8Array(buf);
-  if (u8[0] === 0x28 && u8[1] === 0xb5 && u8[2] === 0x2f && u8[3] === 0xfd) u8 = zstd(u8);
-  else if (u8[0] === 0x1f && u8[1] === 0x8b) u8 = gunzipSync(u8);
-  return u8;
-}
+import { unpackBlend } from './blend-compression.js';
+export { unpackBlend };
 
 const base = p => (p || '').split(/[\\/]/).pop();
 
