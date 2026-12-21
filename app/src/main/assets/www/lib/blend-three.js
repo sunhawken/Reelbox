@@ -344,6 +344,7 @@ export async function loadBlend(buf, opts = {}) {
   root.updateMatrixWorld(true);
   for (const a of armCache.values()) if (a) a.skeleton = new THREE.Skeleton(a.bones);
   root.traverse(m => { if (m.isSkinnedMesh) { m.bind(m.userData.arm.skeleton, m.matrixWorld); m.frustumCulled = false; delete m.userData.arm; } });
+  if(reinette)attachBellyGem(root);
   const wrap = new THREE.Group(); wrap.add(root); wrap.userData.blend = info;
   work.sort((a,b)=>Number(b.srgb)-Number(a.srgb));
   for(let i=0;i<work.length;i++){
@@ -430,4 +431,46 @@ function raisedBrows(me,body){
     }
   }
   return {pos,idx,src,uv};
+}
+
+// Follow a small patch of skinned abdomen while keeping the jewelry rigid.
+function attachBellyGem(root) {
+  const body=root.getObjectByName('REINETTE_BOD'), gem=root.getObjectByName('REINETTE_PIERCE.001');
+  if (!body?.isSkinnedMesh || !gem?.isMesh || gem.isSkinnedMesh) return;
+  const V=THREE.Vector3, M=THREE.Matrix4, g=body.geometry;
+  gem.geometry.computeBoundingBox();
+  const center=gem.geometry.boundingBox.getCenter(new V()).applyMatrix4(gem.matrix);
+  const a=new V(), b=new V(), c=new V(), x=new V(), y=new V(), z=new V(), p=new V();
+  const tri=new THREE.Triangle(a,b,c), frame=new M(), relative=new M();
+  let best=Infinity, ids;
+  const point=(i,v)=>v.fromBufferAttribute(g.attributes.position,i).applyMatrix4(body.matrix);
+  for(let i=0;i<g.index.count;i+=3){
+    const u=g.index.getX(i),v=g.index.getX(i+1),w=g.index.getX(i+2);
+    point(u,a);point(v,b);point(w,c);
+    if(tri.getArea()<1e-12)continue;
+    const d=tri.closestPointToPoint(center,p).distanceToSquared(center);
+    if(d<best){best=d;ids=[u,v,w]}
+  }
+  if(!ids)return;
+  function basis(){
+    x.subVectors(b,a).normalize();z.crossVectors(x,y.subVectors(c,a)).normalize();
+    if(z.lengthSq()<0.99)return false;
+    y.crossVectors(z,x);
+    frame.makeBasis(x,y,z).setPosition(a);
+    return true;
+  }
+  point(ids[0],a);point(ids[1],b);point(ids[2],c);
+  if(!basis())return;
+  relative.copy(frame).invert().multiply(gem.matrix);
+  const update=root.updateMatrixWorld;
+  root.updateMatrixWorld=function(force){
+    update.call(this,force);
+    // Skeleton and bind inverses must be current before sampling the skin.
+    body.getVertexPosition(ids[0],a).applyMatrix4(body.matrix);
+    body.getVertexPosition(ids[1],b).applyMatrix4(body.matrix);
+    body.getVertexPosition(ids[2],c).applyMatrix4(body.matrix);
+    if(!basis())return;
+    gem.matrix.multiplyMatrices(frame,relative).decompose(gem.position,gem.quaternion,gem.scale);
+    gem.updateMatrixWorld(true);
+  };
 }

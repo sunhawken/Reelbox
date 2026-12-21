@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Reelbox Quest</title>
+<style>body{background:#101b2a;color:white;display:grid;place-content:center;height:90vh;font:22px system-ui;text-align:center}h1{color:#75efd4}</style>
+<h1>Reelbox Quest</h1><p id="s">Preparing the viewer on your headset…</p>
+<script>
+(async()=>{
+ try{
+  const reg=await navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'});
+  const worker=reg.installing||reg.waiting;
+  if(worker)await new Promise((ok,fail)=>{
+    worker.onstatechange=()=>{if(worker.state==='activated')ok();if(worker.state==='redundant')fail()};
+    if(worker.state==='activated')ok();
+  });
+  await navigator.serviceWorker.ready;
+  location.replace('/?quest=31');
+ }catch(e){document.querySelector('#s').textContent='Offline storage unavailable. Opening viewer…';location.replace('/?quest=31')}
+})();
+</script>

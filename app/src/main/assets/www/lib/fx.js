@@ -12,6 +12,8 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 export const FX_DEFAULTS = {
+  pillow:{on:true,depth:.85,radius:1,rim:.75},
+  water:{on:false,rate:34,size:1,speed:1,opacity:.55,trail:1},
   on: true,
   lut1: { on: false, look: 'teal', strength: 1 },
   lut2: { on: false, look: 'film', strength: 0.5 },
@@ -328,5 +330,433 @@ export class FX {
     this.grain.uniforms.uTime.value += dt || 0.016;
     const U = this.dof.uniforms; U.nearClip.value = this.camera.near; U.farClip.value = this.camera.far;
     this.c.render(dt);
+  }
+}
+
+// Follow connected faces in the current skinned pose. Weld split UV corners
+// by rest position. Only cross edges shared by two faces of the same mesh.
+function* waterEdges(src){
+  const {m,count}=src,g=m.geometry,pos=g.attributes.position,ids=new Uint32Array(pos.count);
+  const keys=new Map(),edges=new Map(),stride=pos.count+1;
+  for(let i=0;i<pos.count;i++){
+    const k=pos.getX(i)+','+pos.getY(i)+','+pos.getZ(i);
+    if(!keys.has(k))keys.set(k,i);
+    ids[i]=keys.get(k);
+    if(!(i%2048))yield;
+  }
+  keys.clear();
+  const adj=src.adj=new Int32Array(count*3).fill(-1);
+  for(let f=0;f<count*3;f+=3){
+    for(let i=0;i<3;i++){
+      const a=ids[src.index(f+(i+1)%3)],b=ids[src.index(f+(i+2)%3)];
+      if(a===b)continue;
+      const key=Math.min(a,b)*stride+Math.max(a,b),prev=edges.get(key);
+      if(prev===undefined)edges.set(key,f+i);
+      else if(prev>=0){adj[f+i]=prev;adj[prev]=f+i;edges.set(key,-prev-2)}
+      else{const first=-prev-2;adj[adj[first]]=-1;adj[first]=-1}
+    }
+    if(!(f%3072))yield;
+  }
+  src.ready=true;
+}
+export class WaterDrips {
+  constructor(scene){
+    this.scene=scene;this.drops=[];this.sources=[];this.credit=0;this.trails=[];
+    this.tmp=new THREE.Object3D();this.frame=new THREE.Matrix4();
+    this.tri=new THREE.Triangle();this.normal=new THREE.Vector3();
+    this.down=new THREE.Vector3();this.side=new THREE.Vector3();
+    this.goal=new THREE.Vector3();this.target=new THREE.Vector3();this.up=new THREE.Vector3();
+  }
+  create(){
+    const geometry=new THREE.SphereGeometry(1,10,8);
+    const material=new THREE.ShaderMaterial({
+      transparent:true,depthWrite:false,uniforms:{opacityScale:{value:1}},
+      vertexShader:`
+      varying vec3 N,V;
+      void main(){
+        mat4 mv=modelViewMatrix*instanceMatrix;
+        vec4 p=mv*vec4(position,1.);
+        mat3 m=mat3(mv);
+        N=m*(normal/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2])));
+        V=-p.xyz;gl_Position=projectionMatrix*p;
+      }`,
+      fragmentShader:`
+      uniform float opacityScale;
+      varying vec3 N,V;
+      void main(){
+        vec3 n=normalize(N),v=normalize(V),r=reflect(-v,n);
+        float edge=pow(1.-clamp(dot(n,v),0.,1.),1.55);
+        float sky=smoothstep(.13,.32,r.y);
+        float glint=pow(max(dot(r,normalize(vec3(-.35,.76,.54))),0.),21.);
+        float arc=pow(max(dot(r,normalize(vec3(.24,-.83,.51))),0.),8.);
+        vec3 col=mix(vec3(.026,.042,.055),vec3(.74,.87,.97),sky);
+        col+=glint*2.4+arc*.95;
+        float alpha=.065+.36*edge+.74*glint+.25*arc+.06*sky;
+        gl_FragColor=vec4(col,min(.95,alpha*opacityScale));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`
+    });
+    const mesh=this.mesh=new THREE.InstancedMesh(geometry,material,640);
+    mesh.name='Water Drips';mesh.frustumCulled=false;mesh.count=0;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.raycast=()=>{};this.scene.add(mesh);
+  }
+  clear(){
+    this.model=null;this.sources.length=this.trails.length=this.drops.length=this.credit=0;
+    if(this.mesh){this.mesh.count=0;this.mesh.visible=false}
+  }
+  init(model){
+    this.clear();this.model=model;this.total=0;
+    model.traverseVisible(m=>{
+      if(!m.isMesh||m.isInstancedMesh||!m.geometry?.attributes.position||m.material?.visible===false)return;
+      const idx=m.geometry.index,count=Math.floor((idx||m.geometry.attributes.position).count/3);
+      if(!count)return;
+      const src={m,count,index:i=>idx?idx.getX(i):i,end:this.total+=count};
+      src.builder=waterEdges(src);this.sources.push(src);
+    });
+    if(!this.mesh)this.create();
+    this.credit=1;
+  }
+  spawn(){
+    const x=Math.random()*this.total,src=this.sources.find(s=>s.end>x);
+    if(!src)return;
+    const u=Math.sqrt(Math.random()),v=Math.random();
+    this.drops.push({src,f:3*Math.floor(Math.random()*src.count),w:new THREE.Vector3(1-u,u*(1-v),u*v),
+      p:new THREE.Vector3(),age:0,hold:.12+Math.random()**2*1.9,life:2.5+Math.random()*3,
+      size:.3+Math.random()**2*1.13,fall:0,free:false,phase:Math.random()*6.28,speed:0,path:0});
+  }
+  sample(d){
+    const {src:s,f,w,p}=d,{m}=s,{a,b,c}=this.tri;
+    m.getVertexPosition(s.index(f),a).applyMatrix4(m.matrixWorld);
+    m.getVertexPosition(s.index(f+1),b).applyMatrix4(m.matrixWorld);
+    m.getVertexPosition(s.index(f+2),c).applyMatrix4(m.matrixWorld);
+    this.tri.getNormal(this.normal);
+    p.copy(a).multiplyScalar(w.x).addScaledVector(b,w.y).addScaledVector(c,w.z);
+    return this.normal.lengthSq()>.5&&Number.isFinite(p.x+p.y+p.z);
+  }
+  tangent(d){
+    const n=this.normal,y=this.down.set(0,-1,0).addScaledVector(n,n.y);
+    const slope=y.length();
+    if(slope<1e-5)y.set(1,0,0).projectOnPlane(n);
+    y.normalize();this.side.crossVectors(n,y);
+    y.addScaledVector(this.side,.12*Math.sin(d.phase+d.age*5)+.055*Math.sin(d.phase*2+d.age*14)).normalize();
+    this.side.crossVectors(n,y);
+    return slope;
+  }
+  slide(d,dt,height,r,trail){
+    const {src,w,p}=d, slope=this.tangent(d);
+    const flow=d.age>d.hold&&d.size>.51&&src.ready;
+    const speed=flow?height*.082*slope*d.size*(.85+.36*Math.sin(d.phase+6*d.age)):0;
+    d.speed+=(speed-d.speed)*(1-Math.exp(-dt*8));
+    let left=dt*d.speed;
+    for(let step=0;left>height*1e-6&&step<8;step++){
+      this.goal.copy(p).addScaledVector(this.down,left);
+      this.tri.getBarycoord(this.goal,this.target);
+      let frac=1,edge=-1;
+      for(let i=0;i<3;i++){
+        const a=w.getComponent(i),b=this.target.getComponent(i);
+        if(b<0&&a/(a-b)<frac){frac=a/(a-b);edge=i}
+      }
+      w.lerp(this.target,frac);p.lerp(this.goal,frac);
+      d.path+=left*frac;left*=1-frac;
+      if(edge<0)break;
+      const next=src.adj[d.f+edge];
+      if(next<0){d.boundary=true;break}
+      d.boundary=false;const old=d.f,wx=w.x,wy=w.y,wz=w.z;d.f=next-next%3;
+      this.goal.copy(p);
+      if(!this.sample(d))return false;
+      this.tri.getBarycoord(this.goal,w);w.clampScalar(0,1);
+      w.setComponent(next%3,.00001);w.divideScalar(w.x+w.y+w.z);
+      p.copy(this.goal);this.tangent(d);
+      this.tri.getBarycoord(this.target.copy(p).addScaledVector(this.down,left),this.goal);
+      if(this.goal.getComponent(next%3)<0){d.f=old;w.set(wx,wy,wz);this.sample(d);d.speed=0;break}
+    }
+    if(d.path>r*.65&&trail>0&&this.trails.length<480){
+      this.trails.push({src,f:d.f,w:w.clone(),p:p.clone(),age:0,phase:d.phase,size:r*(.2+Math.random()*.22),life:trail*(.38+Math.random()*.5)});
+      d.path=0;
+    }
+    if((d.boundary||this.normal.y<-.68)&&flow&&d.age>d.hold+.33){
+      d.free=true;d.start=p.y;
+    }
+    return true;
+  }
+  draw(d,r,stretch){
+    if(!(r>1e-7))return;
+    const t=this.tmp;
+    t.position.copy(d.p);
+    if(d.free){t.quaternion.identity();t.scale.set(r,r*stretch,r)}
+    else{
+      this.tangent(d);
+      this.frame.makeBasis(this.side,this.up.copy(this.down).negate(),this.normal);
+      t.quaternion.setFromRotationMatrix(this.frame);
+      t.position.addScaledVector(this.normal,r*.23);
+      t.scale.set(r,r*stretch,r*.72);
+    }
+    t.updateMatrix();this.mesh.setMatrixAt(this.mesh.count++,t.matrix);
+  }
+  step(dt,model,height,cfg){
+    if(!model||!cfg?.on){if(this.model)this.clear();return}
+    if(model!==this.model)this.init(model);
+    const end=performance.now()+1.4;
+    for(const src of this.sources){
+      if(!src.ready)while(performance.now()<end&&!src.builder.next().done){}
+      if(performance.now()>=end)break;
+    }
+    const mesh=this.mesh;mesh.count=0;
+    mesh.material.uniforms.opacityScale.value=(cfg.opacity??.55)/.55;
+    dt=Math.min(.1,Math.max(0,dt))*cfg.speed;
+    this.credit+=dt*cfg.rate;
+    const add=Math.min(16,Math.floor(this.credit),160-this.drops.length);
+    this.credit%=1;
+    for(let i=0;i<add;i++)this.spawn();
+    model.updateMatrixWorld(true);
+    for(let i=this.trails.length-1;i>=0;i--){
+      const t=this.trails[i];t.age+=dt;
+      if(t.age>=t.life||!t.src.m.visible||!this.sample(t)){this.trails.splice(i,1);continue}
+      this.draw(t,t.size*Math.sqrt(1-t.age/t.life),1.85);
+    }
+    for(let i=this.drops.length-1;i>=0;i--){
+      const d=this.drops[i];d.age+=dt;
+      if(d.age>d.life||!d.src.m.visible){this.drops.splice(i,1);continue}
+      const r=height*.0045*cfg.size*d.size;
+      if(!d.free){
+        if(!this.sample(d)||!this.slide(d,dt,height,r,cfg.trail??1)){this.drops.splice(i,1);continue}
+        for(let j=i+1;j<this.drops.length;j++){
+          const b=this.drops[j];
+          if(b.free||b.src!==d.src||b.age===0||d.p.distanceToSquared(b.p)>r*r*1.5)continue;
+          d.size=Math.min(1.95,Math.cbrt(d.size**3+b.size**3));d.hold=0;
+          this.drops.splice(j,1);break;
+        }
+      }else{
+        d.fall+=dt;d.p.y=d.start-height*(.08*d.fall+2.45*d.fall*d.fall);
+      }
+      if(d.fall>.72||d.p.y<0){this.drops.splice(i,1);continue}
+      this.draw(d,r*Math.min(1,d.age*9,(d.life-d.age)*3,(.72-d.fall)*12),d.free?1.2+d.fall*2:1+Math.min(1,d.speed*5/height));
+    }
+    mesh.visible=mesh.count>0;mesh.instanceMatrix.needsUpdate=true;
+  }
+}
+
+// Deform the final skinned surface, leaving animation and collision geometry intact.
+export class Pillow {
+// Project the hand envelope against the animated flank, before secondary motion.
+// Rigidly rotate all three arm segments together so wrist and elbow stay joined.
+  buildContact(P){
+    const H=P.H,inv=new THREE.Matrix4().copy(P.model.matrixWorld).invert();
+    const body=[],hands=[[],[]],v=new THREE.Vector3();
+    P.model.traverseVisible(m=>{
+      if(!m.isSkinnedMesh||/hair|brow|lash|tongue|teeth|pierce/i.test(m.name))return;
+      const {position,skinIndex}=m.geometry.attributes;
+      if(!skinIndex)return;
+      const group=m.skeleton.bones.map(b=>P.assign.get(b)?.name||'');
+      const local=inv.clone().multiply(m.matrixWorld),seen=new Set();
+      for(let i=0;i<position.count;i++){
+        const name=group[skinIndex.getX(i)],hand=name==='hand_L'?0:name==='hand_R'?1:-1;
+        if(hand<0&&!/^(pelvis|chest|spine|thigh_|shin_)/.test(name))continue;
+        v.fromBufferAttribute(position,i).applyMatrix4(local);
+        const unit=H*(hand<0?.012:.006);
+        const key=((Math.round(v.x/unit)*4096+Math.round(v.y/unit))*4096+Math.round(v.z/unit))*3+hand;
+        if(seen.has(key))continue;
+        seen.add(key);
+        (hand<0?body:hands[hand]).push({m,i,p:new THREE.Vector3()});
+      }
+    });
+    this.contactRig={P,body,hands,angles:[0,0],hits:[null,null]};
+  }
+  avoidBody(P,t,cfg){
+    this.liveContact=null;
+    if(!cfg?.on||!P?.cur||!P.basis)return;
+    P.model.updateMatrixWorld(true);
+    if(this.contactRig?.P!==P)this.buildContact(P);
+    const rig=this.contactRig,{body,hands,angles,hits}=rig,H=P.H;
+    const dt=t-rig.time;rig.time=t;
+    const inv=new THREE.Matrix4().copy(P.model.matrixWorld).invert();
+    const {left,up,fwd}=P.basis;
+    const sample=s=>{
+      const p=s.m.getVertexPosition(s.i,s.p).applyMatrix4(s.m.matrixWorld).applyMatrix4(inv);
+      s.x=p.dot(left);s.y=p.dot(up);s.z=p.dot(fwd);
+    };
+    const pad=H*.014,rr=pad*pad,lip=H*.0098;
+    let ymin=Infinity,ymax=-Infinity;
+    for(const hand of hands)for(const s of hand){sample(s);ymin=Math.min(ymin,s.y);ymax=Math.max(ymax,s.y)}
+    if(!Number.isFinite(ymin+ymax))return;
+    const grid=new Map(),step=pad*2;
+    const hash=(y,z)=>Math.floor(y/step)*16384+Math.floor(z/step);
+    for(const s of body){
+      sample(s);
+      if(s.y<ymin-H*.05||s.y>ymax+H*.08)continue;
+      const index=hash(s.y,s.z);
+      if(!grid.has(index))grid.set(index,[]);
+      grid.get(index).push(s);
+    }
+    let moved=false;
+    for(let k=0;k<2;k++){
+      const sd=k?'R':'L',sign=k?-1:1,hand=hands[k];
+      const shoulder=P.bones.find(b=>b.name===P.found['shoulder_'+sd]);
+      hits[k]=null;
+      if(!shoulder||!hand.length)continue;
+      const pivot=new THREE.Vector3().setFromMatrixPosition(shoulder.matrixWorld).applyMatrix4(inv);
+      const ax=sign*pivot.dot(left),ay=pivot.dot(up);
+      let angle=0,peak=0,hit=null;
+      const contactRadius=H*.041*cfg.radius*1.38;
+      const depth=H*.017*cfg.depth;
+      // Reject samples outside the depth and height envelope of this arm.
+      const candidates=[];
+      for(const h of hand){
+        if(h.y>ay-H*.12||sign*h.x< -H*.012)continue;
+        candidates.push(h);
+      }
+      for(let iter=0;iter<4;iter++){
+        let correction=0;
+        const sn=Math.sin(angle),cs=Math.cos(angle);
+        for(const h of candidates){
+          const x0=sign*h.x-ax,y0=h.y-ay;
+          const x=ax+cs*x0-sn*y0,y=ay+sn*x0+cs*y0;
+          if(y>ay-H*.12||x< -H*.012)continue;
+          const base=hash(y-pad,h.z-pad);
+          for(let bin=0;bin<4;bin++){
+           const rows=grid.get(base+(bin&1)+(bin>>1)*16384);
+           if(!rows)continue;
+           for(const b of rows){
+            const diff=sign*b.x-x;
+            if(diff< -pad||diff>H*.16)continue;
+            const dz=b.z-h.z,dy=b.y-y,r2=dz*dz+dy*dy;
+            if(r2>rr)continue;
+            const overlap=diff+Math.sqrt(rr-r2)-lip;
+            if(iter===0){if(overlap>peak){peak=overlap;hit=b}continue}
+            if(!hit)continue;
+            const u=Math.max(0,1-hit.p.distanceToSquared(b.p)/(contactRadius*contactRadius));
+            const sink=depth*Math.min(1,peak/(H*.04))*(u*u*u-.75*cfg.rim*u*(1-u));
+            correction=Math.max(correction,(overlap-sink)/(ay-y));
+           }
+          }
+        }
+        if(iter===0&&hit)continue;
+        if(correction<.0001)break;
+        angle=Math.min(.42,angle+correction);
+      }
+      if(dt>0&&dt<.15)angle=Math.max(angle,angles[k]*Math.exp(-dt*21));
+      angles[k]=angle;
+      if(!Number.isFinite(angle))continue;
+      const rot=new THREE.Quaternion().setFromAxisAngle(fwd,sign*angle);
+      for(const part of ['upperArm_','forearm_','hand_']){
+        const key=part+sd;
+        const q=P.cur.R.get(key);
+        if(q)P.cur.R.set(key,q.clone().premultiply(rot));
+      }
+      if(angle>.00001)moved=true;
+      if(hit){
+        const point=hit.p.clone().applyMatrix4(P.model.matrixWorld);
+        const dir=left.clone().transformDirection(P.model.matrixWorld).multiplyScalar(-sign);
+        hits[k]={point,dir,pressure:Math.min(1,peak/(H*.04))};
+      }
+    }
+    if(moved)P.applyRot(P.cur.R,P.cur.offset);
+    this.liveContact=rig;
+  }
+  constructor(){
+    this.flank=[new THREE.Vector4(0,0,0,0),new THREE.Vector4(0,0,0,0)];this.probes=Array.from({length:5},()=>new THREE.Vector4(0,0,0,0));
+    this.opts=new THREE.Vector3();this.dir=new THREE.Vector3();
+    this.materials=new WeakSet();this.tmp=new THREE.Vector3();
+  }
+  patch(mat){
+    if(!mat||this.materials.has(mat))return;
+    this.materials.add(mat);
+    const old=mat.onBeforeCompile,key=mat.customProgramCacheKey(),self=this;
+    mat.onBeforeCompile=function(sh,r){
+      old.call(this,sh,r);
+      sh.uniforms.rbFlank={value:self.flank};sh.uniforms.rbHands={value:self.probes};sh.uniforms.rbSoft={value:self.opts};sh.uniforms.rbPress={value:self.dir};
+      sh.vertexShader=`
+attribute float rbBody;
+uniform vec4 rbHands[5],rbFlank[2];
+uniform vec3 rbSoft,rbPress;
+`+sh.vertexShader.replace('#include <project_vertex>',`
+{
+ if(rbSoft.x>0. && abs(determinant(mat3(modelMatrix)))>1e-12){
+  vec3 worldP=(modelMatrix*vec4(transformed,1.)).xyz,offset=vec3(0.);
+  for(int j=0;j<5;j++){
+    float radius=rbHands[j].w;
+    if(radius<=0. || (j<4 && rbBody<.01))continue;
+    vec3 gap=worldP-rbHands[j].xyz;
+    float d=length(gap)/radius;
+    if(d>=1.)continue;
+    if(j<4 && rbFlank[j/2].w>0.){
+      vec4 flank=rbFlank[j/2];
+      float t=1.-d*d;
+      vec3 tangent=gap-flank.xyz*dot(gap,flank.xyz);
+      offset+=rbBody*rbSoft.x*flank.w*(flank.xyz*(t*t*t-.75*rbSoft.y*t*(1.-t))+tangent/radius*rbSoft.y*t*(1.-t));
+      continue;
+    }
+    vec3 axis=j==4?rbPress:gap/max(.00001,length(gap));
+    float u=1.-d*d;
+    float weight=j==4?1.:rbBody;
+    float depth=rbSoft.x*weight*(j==4?rbSoft.z:.68);
+    offset+=axis*(depth*u*u*u)+gap*(rbSoft.y*weight*u*(1.-u)*depth/radius);
+  }
+  float len=length(offset);
+  if(len>1e-7 && len<.5)transformed+=inverse(mat3(modelMatrix))*offset*min(1.,rbSoft.x/len);
+ }
+}
+#include <project_vertex>`);
+    };
+    mat.customProgramCacheKey=()=>key+'-pillow1';mat.needsUpdate=true;
+  }
+  setup(model,P){
+    this.model=model;this.hands=[];this.meshes=[];this.press=null;this.opts.set(0,0,0);
+    for(const side of ['L','R']){
+      const find=k=>P?.bones?.find(b=>b.name===P.found?.[k+'_'+side]);
+      const wrist=find('wrist');let end=null,score=0;
+      wrist?.traverse(b=>{
+        if(!b.isBone||b===wrist)return;
+        const weight=/middle|mid[._]|index/i.test(b.name)?2:1;
+        const dist=new THREE.Vector3().setFromMatrixPosition(b.matrixWorld).distanceTo(this.tmp.setFromMatrixPosition(wrist.matrixWorld));
+        if(dist*weight>score){score=dist*weight;end=b}
+      });
+      if(wrist&&end)this.hands.push({wrist,end});
+    }
+    model.traverse(m=>{
+      if(!m.isMesh||!m.geometry?.attributes.position||m.isInstancedMesh)return;
+      this.meshes.push(m);
+      const g=m.geometry,a=g.attributes.skinIndex,mask=new Float32Array(g.attributes.position.count);
+      if(a&&m.skeleton&&this.hands.length){
+        const keep=m.skeleton.bones.map(b=>/^(hand|forearm|upperArm)_/.test(P.assign?.get(b)?.name||'')?0:1);
+        for(let i=0;i<mask.length;i++)mask[i]=keep[a.getX(i)]||0;
+      }
+      g.setAttribute('rbBody',new THREE.BufferAttribute(mask,1));
+      for(const mat of [m.material].flat())this.patch(mat);
+    });
+  }
+  step(model,H,cfg,dt,vr,poser){
+    if(!model||!cfg?.on){if(!model)this.contactRig=this.liveContact=null;this.opts.x=0;this.press=null;if(!model)this.model=null;return}
+    if(this.model!==model)this.setup(model,poser());
+    const radius=H*.041*cfg.radius;
+    this.opts.x=H*.017*cfg.depth;this.opts.y=cfg.rim;
+    for(let i=0;i<4;i++)this.probes[i].w=0;
+    for(const v of this.flank)v.w=0;
+    if(this.liveContact?.P.model===model){
+      this.liveContact.hits.forEach((h,i)=>{
+        if(!h)return;
+        this.flank[i].set(h.dir.x,h.dir.y,h.dir.z,h.pressure);
+        this.probes[i*2].set(h.point.x,h.point.y,h.point.z,radius*1.38);
+      });
+    }else if(!vr&&this.hands.length){
+      model.updateMatrixWorld(true);
+      this.hands.forEach(({wrist,end},i)=>{
+        const p=this.tmp.setFromMatrixPosition(wrist.matrixWorld);
+
+        const e=new THREE.Vector3().setFromMatrixPosition(end.matrixWorld);
+        if(e.distanceToSquared(p)>H*H*.05)return;
+        p.lerp(e,.6);
+        this.probes[i*2].set(p.x,p.y,p.z,radius);
+        this.probes[i*2+1].set(e.x,e.y,e.z,radius*.75);
+      });
+    }
+    const t=this.probes[4];
+    if(this.press&&!vr){
+      const {point,dir}=this.press;t.set(point.x,point.y,point.z,radius*1.6);this.dir.copy(dir);
+    }
+    this.opts.z+=((this.press&&!vr?1:0)-this.opts.z)*(1-Math.exp(-dt*(this.press?32:12)));
+    if(this.opts.z<.001)t.w=0;
   }
 }

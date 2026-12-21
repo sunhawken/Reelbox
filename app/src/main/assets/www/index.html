@@ -15,6 +15,8 @@ button{cursor:pointer}
 h1,h2{font-family:Sora,Inter,sans-serif;margin:0;line-height:1.05}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+
+
 </head>
 <body>
 <style>
@@ -61,12 +63,12 @@ body.cine #fxPanel{display:none}
 #busy{position:absolute;z-index:4;background:#000b;padding:12px 16px;border-radius:12px;display:none}
 </style>
 <div id="app">
-<div id="stage">
+<div id="stage"><nav id="tabs" aria-label="Viewer tools"><button class="ib" data-tab="model" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5M12 12v10"/></svg>Model</button><button class="ib" data-tab="anim" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Animate</button><button class="ib" data-tab="pose" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v6l-5 7m5-7 5 7M4 7l8 3 8-3M14 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Pose</button><button class="ib" data-tab="look" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>Look</button><button class="ib" data-tab="cine" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12v12H3zM15 10l6-3v10l-6-3"/></svg>Cinema</button><button class="ib" id="bFx" aria-controls="fxPanel" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/></svg>Effects</button></nav>
   <div id="top">
     <h1>Reel<b>box</b></h1>
     <span id="fname">No model loaded</span>
     <button class="ib" id="bOpen" aria-label="Open files"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
-    <button class="ib" id="bFx" aria-label="Effects panel"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/></svg></button>
+    
     <button class="ib" id="bShot" aria-label="Save snapshot"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
     <button class="ib hot" id="bCine" aria-label="Start auto cinema"><svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg></button>
   </div>
@@ -79,7 +81,7 @@ body.cine #fxPanel{display:none}
     <div class="fxh"><b>Effects</b><button class="fxb" id="fxMaster" aria-pressed="true">FX ON</button><button class="fxb" id="fxCompare">Hold to compare</button><button class="fxb" id="fxClose" aria-label="Back to the main panel">Done</button></div>
     <div class="fxlooks"><span>Looks</span><div class="chips" id="fxLooks"></div></div>
     <div class="fxgrid" id="fxGrid"></div>
-    <div class="fxdrawer" id="fxDrawer"></div>
+    <div class="row" style="margin:6px 0;gap:6px"><button class="fxb" id="importEffects">Import effects</button><button class="fxb" id="exportEffects">Export effects</button><input id="effectsFile" type="file" accept=".json,.zip" hidden></div><div class="fxdrawer" id="fxDrawer"></div>
   </div>
   <div id="busy">Loading…</div>
   <div id="toast"></div>
@@ -88,11 +90,6 @@ body.cine #fxPanel{display:none}
 <style>
 #sheet{background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;max-height:44dvh;padding-bottom:env(safe-area-inset-bottom);overflow:hidden;min-width:0}
 #sheet.min #panes{display:none}
-#tabs{display:flex;gap:2px;padding:6px 6px;border-bottom:1px solid var(--line);overflow:hidden;flex:none;position:relative;z-index:2;background:var(--panel);container-type:inline-size}
-#tabs button{flex:1 1 0;min-width:0;min-height:44px;border:0;background:none;border-radius:10px;color:var(--mute);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px;font-size:clamp(10px,3.55cqi,15px);letter-spacing:-.01em;touch-action:manipulation}
-#tabs button[aria-selected=true]{background:var(--card);color:var(--ink)}
-#tabs #bMin{flex:none;width:40px;padding:0}
-#tabs [data-tab=anim]{flex-grow:1.35}#tabs [data-tab=cine]{flex-grow:1.2}#tabs [data-tab=pose],#tabs [data-tab=look]{flex-grow:.8}
 #panes{min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 #panes{overflow-y:auto;padding:12px 14px 18px}
 .pane{display:none;gap:14px;flex-direction:column}
@@ -151,16 +148,52 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
 .help li{margin:3px 0}
 @media (min-width:900px){#app{flex-direction:row}#sheet{width:380px;max-height:none;border-top:0;border-left:1px solid var(--line)}#bMin{display:none}}
 </style>
-<div id="sheet">
-  <div id="tabs" role="tablist">
-    <button role="tab" aria-selected="true" data-tab="model">Model</button>
-    <button role="tab" aria-selected="false" data-tab="anim">Animate</button>
-    <button role="tab" aria-selected="false" data-tab="pose">Pose</button>
-    <button role="tab" aria-selected="false" data-tab="look">Look</button>
-    <button role="tab" aria-selected="false" data-tab="cine">Cinema</button>
-    <button id="bMin" aria-label="Collapse panel">▾</button>
-  </div>
-  <div id="panes">
+<style>#panes{padding:9px 11px 14px;scrollbar-gutter:stable}
+.pane{gap:10px;overflow-wrap:anywhere}
+.pane>*{min-width:0;flex-shrink:0}
+.pane .lbl{gap:5px;flex-wrap:wrap;line-height:1.35;margin-bottom:3px}
+.pane .lbl>span:last-child{margin-left:auto}
+.pane .lbl>span:only-child{margin-left:0}
+.pane .row,.pane .chips{gap:5px}
+.pane .btn,.pane .chip,.pane .tog{font-size:13px;line-height:1.3;min-height:36px;height:auto;padding:5px 10px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pane .tog input{flex:none}
+.pane input[type=range]{min-width:0;margin:0;height:28px}
+.pane .row>select,.pane .row>input{min-width:0;max-width:100%}
+#physGroups{display:grid;gap:5px}
+.tune{display:grid;grid-template-columns: minmax(74px, .85fr) repeat(2,minmax(0,1fr));align-items:center;gap:9px;padding:5px 6px;border-radius:9px;background:var(--card)}
+.tune label{min-width:0;font-size:11px;line-height:1.4;color:var(--mute)}
+.tune output{display:block;color:var(--ink);font-variant-numeric:tabular-nums}
+.tune input[type=range]{display:block}
+.tune .chip{padding:4px;font-size:12px;border-radius:8px}
+#pulseRow .tune{grid-template-columns:repeat(2,minmax(0,1fr));margin:3px 0 7px}
+#pulseRow output{float:right;margin-left:3px}
+#pulseRow .tog{border:none;padding:2px 5px;min-height:32px}
+@media(min-width:900px){#sheet{width:358px}}
+@media(max-width:359px){#tabs button[data-tab]{font-size:11px;padding:0 3px}#panes{padding-inline:7px}}
+
+#stage{min-height:0;min-width:0;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-inset-top)) + 100px)}
+@media(max-height:480px){body:not(.cine):not(.desktopXR) #stage{padding-top:96px}}
+#tabs{container-type:inline-size;position:absolute;top:calc(max(10px,env(safe-area-inset-top)) + 48px);left:50%;transform:translateX(-50%);display:flex;width:min(416px,calc(100% - 12px));gap:4px;padding:0;border:none;background:none;z-index:4;overflow-x:auto;scrollbar-width:none}
+#tabs button.ib{display:flex;flex:1 0 46px;flex-direction:column;justify-content:center;align-items:center;gap:3px;height:48px;min-height:48px;padding:2px;font-size:clamp(10px,3cqi,12px);letter-spacing:0;line-height:1.2;border:1px solid var(--line);border-radius:10px;background:#171d2bef;color:var(--ink);white-space:nowrap;overflow:visible}
+#tabs button.ib svg{height:18px;width:18px;pointer-events:none}
+#tabs button.ib[aria-expanded=true]{border-color:var(--acc);color:var(--acc);background:#202534}
+#tabs button.ib.hot:not([aria-expanded=true]) svg{color:var(--acc)}
+#tabs button.ib:focus-visible{outline:2px solid var(--acc);outline-offset:-3px}
+#empty{top:calc(max(10px,env(safe-area-inset-top)) + 100px);bottom:0;display:flex;flex-direction:column;justify-content:safe center;overflow-y:auto;padding:10px 14px;touch-action:pan-y}
+#empty[hidden],body.cine #tabs{display:none!important}
+#empty h2{font-size:24px;margin-bottom:6px}
+#empty p{font-size:13px;margin-bottom:10px}
+#empty>*{flex-shrink:0}
+.fxh{flex-wrap:wrap}
+.fxh .fxb{white-space:normal}
+#top{gap:6px;padding-inline:9px}
+#top .ib{width:38px;height:38px}
+#top h1{font-size:17px}
+@media(max-width:359px){#tabs{gap:2px;width:calc(100% - 6px)}#tabs button.ib{font-size:10px}}
+@media(max-height:480px){#tabs{top:46px}#top{padding-block:4px}#empty{top:95px}}
+</style><div id="sheet" style="display:none">
+<div id="panes">
     <section class="pane on" data-pane="model">
       <div class="libwrap" style="display:none"><div class="lbl"><span>Recent models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
       <div class="row"><button class="btn pri" id="mZip">Import ZIP</button><button class="btn" id="mOpen">Open files</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
@@ -241,10 +274,20 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
         <b>Jiggle physics</b>
         <p class="note" id="physStatus" style="margin:4px 0 8px">Soft parts react to animation, poses and bounces.</p>
         <label class="tog"><input type="checkbox" id="physOn">Enable physics</label>
-        <div class="chips" id="physGroups" style="margin:10px 0"></div>
-        <div id="fkRow" hidden><label class="lbl" for="fkFlex">DICC_FK floppiness <span id="fkValue"></span></label>
-          <input type="range" id="fkFlex" min="0" max="1" step=".01"></div>
-        <div><div class="lbl"><span>Amount</span><span id="vAmount"></span></div><input type="range" id="physAmount" min="0" max="3" step="0.05"></div>
+        <div class="chips" id="physGroups" style="margin:6px 0"></div>
+        <div id="pulseRow" hidden><label class="tog"><input type="checkbox" id="pulseOn">ANAL_MAIN pulse</label>
+ <div class="tune"><label>Strength <output id="pulseStrengthValue"></output><input id="pulseStrength" type="range" min="0" max="1" step=".01" aria-label="ANAL_MAIN strength"></label>
+ <label>Speed <output id="pulseRateValue"></output><input id="pulseRate" type="range" min="15" max="150" step="1" aria-label="ANAL_MAIN speed"></label></div><label class="tog"><input type="checkbox" id="urethraOn">URETHRA_MAIN pulse</label>
+ <div class="tune"><label>Strength <output id="urethraStrengthValue"></output><input id="urethraStrength" type="range" min="0" max="1" step=".01" aria-label="URETHRA_MAIN strength"></label>
+ <label>Speed <output id="urethraRateValue"></output><input id="urethraRate" type="range" min="15" max="150" step="1" aria-label="URETHRA_MAIN speed"></label></div></div>
+<div id="fkRow" hidden><label class="lbl" for="fkFlex">DICC_FK floppiness <span id="fkValue"></span></label>
+          <input type="range" id="fkFlex" min="0" max="1" step=".01">
+          <label class="lbl" for="fkSag">Chain sag <span id="fkSagValue"></span></label>
+          <input type="range" id="fkSag" min="0" max="1" step=".01">
+          <label class="lbl" for="fkDamping">Chain damping <span id="fkDampingValue"></span></label>
+          <input type="range" id="fkDamping" min="0" max="1" step=".01">
+          <button class="chip" id="fkReset">Reset chain settings</button></div>
+        <div><div class="lbl"><span>Overall jiggle</span><span id="vAmount"></span></div><input type="range" id="physAmount" min="0" max="3" step="0.05"></div>
         <div><div class="lbl"><span>Softness</span><span id="vSoft"></span></div><input type="range" id="physSoft" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Bounciness</span><span id="vBounce"></span></div><input type="range" id="physBounce" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Weight (sag)</span><span id="vWeight"></span></div><input type="range" id="physWeight" min="0" max="1" step="0.02"></div>
@@ -423,7 +466,7 @@ import {BodySolver,VRSession} from './lib/vr.js';
 import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
 import {Poser,PARTS} from './lib/pose.js';
-import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
+import {Pillow,WaterDrips,FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
 import {applySkin,updateSkinLight} from './lib/skin.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
@@ -442,7 +485,7 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
@@ -494,6 +537,7 @@ const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(35,1,0.01,200);
 camera.position.set(0,1.2,5);
 const fx=new FX(renderer,scene,camera);
+const water=new WaterDrips(scene);const pillow=new Pillow();
 const controls=new OrbitControls(camera,canvas);
 controls.enableDamping=true;controls.target.set(0,1,0);controls.autoRotateSpeed=1.6;
 const pmrem=new THREE.PMREMGenerator(renderer);
@@ -836,7 +880,7 @@ async function loadModel(buf,name){
     if(clips.length)playClip(0);
     cleanTextures();
     toast(`Loaded ${name}`);ok=true;
-    if(document.querySelector('[data-tab=pose]').getAttribute('aria-selected')==='true')setTimeout(poseUI,0);
+    if(document.querySelector('[data-tab=pose]').getAttribute('aria-expanded')==='true')setTimeout(poseUI,0);
   }catch(e){console.error(e);toast('Couldn’t read that file: '+(e&&e.message?e.message:'unsupported format'),5000)}
   busy(false);return ok;
 }
@@ -970,7 +1014,7 @@ async function bkOpen(u8,name){
   let meta;try{const e=unzipSync(u8,{filter:x=>x.name===BK_NAME});meta=JSON.parse(strFromU8(e[BK_NAME]))}catch(x){meta=null}
   if(!meta||meta.format!=='reelbox-backup'){toast('That zip isn’t a Reelbox backup',4000);return}
   bkData={u8,meta};
-  document.querySelector('[data-tab=model]').click();$('bkWrap').open=true;
+  openTool('model');$('bkWrap').open=true;
   const R=$('bkRestore');R.hidden=false;
   const rows=[];
   if(meta.settings)rows.push(['set','Settings & effects']);
@@ -994,19 +1038,20 @@ async function bkRestore(){
   try{
     const want=new Set();meta.models.forEach((m,i)=>{if(on.has('m'+i))[...m.files,...m.anims].forEach(f=>want.add(f.path))});
     const ents=want.size?unzipSync(u8,{filter:x=>want.has(x.name)}):{};
-    let nm=0;const existing=await libAll();
+    let nm=0,firstRestored=null;const existing=await libAll();
     for(let i=0;i<meta.models.length;i++){
       if(!on.has('m'+i))continue;const m=meta.models[i];
       const pack=l=>l.filter(f=>ents[f.path]).map(f=>({name:f.name,blob:new Blob([ents[f.path]])}));
       const old=existing.find(x=>x.key===m.key);
       const it={id:old?old.id:m.id,key:m.key,name:m.name,added:m.added||Date.now(),ts:Date.now()-i,thumb:m.thumb,clip:m.clip,files:pack(m.files),anims:pack(m.anims)};
-      if(it.files.length){await libPut(it);nm++}
+      if(it.files.length){await libPut(it);firstRestored??=it.id;nm++}
     }
     if(on.has('pose')&&meta.poses){const a=lsJSON(PK,{});for(const [n,l] of Object.entries(meta.poses)){const cur=a[n]||[];const seen=new Set(cur.map(x=>JSON.stringify(x.spec)));a[n]=cur.concat(l.filter(x=>!seen.has(JSON.stringify(x.spec)))).slice(0,60)}localStorage.setItem(PK,JSON.stringify(a))}
     if(on.has('mot')&&meta.motions){const cur=lsJSON(MK,[]);const seen=new Set(cur.map(x=>JSON.stringify(x)));localStorage.setItem(MK,JSON.stringify(cur.concat(meta.motions.filter(x=>!seen.has(JSON.stringify(x)))).slice(-30)))}
     if(on.has('lut')&&meta.luts){localStorage.setItem('reelbox_luts',JSON.stringify({...lsJSON('reelbox_luts',{}),...meta.luts}))}
     if(on.has('set')&&meta.settings){const keep={claudeModel:S.claudeModel};localStorage.setItem('reelbox',JSON.stringify({...meta.settings,...(meta.settings.claudeModel?{}:keep)}))}
     msg.textContent=`Restored${nm?` ${nm} model${nm>1?'s':''}`:''}. Reloading…`;toast('Backup restored');
+    if(firstRestored)sessionStorage.setItem('resumeRestored',firstRestored);
     setTimeout(()=>location.reload(),1200);
   }catch(e){console.warn(e);msg.textContent='Couldn’t restore everything'+(e&&e.message?': '+e.message:'')}
 }
@@ -1138,6 +1183,8 @@ async function sniffName(name,blob){
 }
 // ---------- Effects panel ----------
 const IC={
+ pillow:'<path d="M3 6Q12 10 21 6L20 18Q12 15 4 18Z" fill="#efb2a5" stroke="#fff"/><path d="M12 1v10m-3-3 3 3 3-3" stroke="white" fill="none"/>',
+ water:'<path d="M12 2C10 6 5 11 5 15a7 7 0 0 0 14 0C19 11 14 6 12 2Z" fill="#4bbefa" stroke="#a4eaff"/><path d="M8 14q0 4 4 4" stroke="white" stroke-width="2" stroke-linecap="round" fill="none"/>',
  lut1:'<rect x="4" y="4" width="7" height="7" rx="1.5" fill="#ff6b57"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="#ffc857"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="#4fb3e8"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="#8f7bff"/>',
  lut2:'<rect x="4" y="4" width="7" height="7" rx="1.5" fill="#35d0a5"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="#ff8ac2"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="#ffb347"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="#5b8cff"/>',
  tone:'<circle cx="12" cy="12" r="8" fill="none" stroke="#e8ecf5" stroke-width="2"/><path d="M12 4a8 8 0 0 1 0 16z" fill="#e8ecf5"/>',
@@ -1156,9 +1203,11 @@ const IC={
  refl:'<path d="M4 13h16" stroke="#9aa3b5" stroke-width="1.5"/><path d="M12 3l4 8H8z" fill="#e8ecf5"/><path d="M12 23l4-8H8z" fill="#e8ecf5" opacity=".35"/>',
  glass:'<rect x="5" y="3" width="14" height="18" rx="1.5" fill="#7fd3ff" opacity=".35" stroke="#cfe9ff" stroke-width="1.4"/><path d="M8 7l4-2M8 11l7-4" stroke="#fff" stroke-width="1.3" stroke-linecap="round"/><circle cx="14" cy="15" r="1.3" fill="#fff"/><path d="M10 14v3" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/>',
  grain:'<g fill="#cfd6e6"><circle cx="6" cy="6" r="1.2"/><circle cx="12" cy="5" r=".9"/><circle cx="18" cy="7" r="1.3"/><circle cx="8" cy="12" r="1"/><circle cx="15" cy="11" r="1.4"/><circle cx="5" cy="18" r="1.1"/><circle cx="12" cy="17" r="1.3"/><circle cx="19" cy="16" r=".9"/></g>'};
-const FXN={lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain',rays:'Sun rays',fog:'Fog',shadow:'Shadows',skin:'Skin',refl:'Reflection',glass:'Glass'};
+const FXN={pillow:'Pillow',water:'Water Drips',lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain',rays:'Sun rays',fog:'Fog',shadow:'Shadows',skin:'Skin',refl:'Reflection',glass:'Glass'};
 const lookOpts=()=>[...Object.entries(LOOKS).map(([k,v])=>[k,v.name]),...Object.keys(fx.user).map(k=>[k,k.slice(5)+' (yours)'])];
 const FXS={
+ pillow:[['depth','rng',0,1.4,.05,'Indent depth'],['radius','rng',.55,1.6,.05,'Contact width'],['rim','rng',0,1.5,.05,'Edge lift'],['_act','act',()=>[[pressMode?'Stop pressing':'Press with pointer',()=>setPressMode(!pressMode)]]],['_note','note','Arm swing adjusts to the hips and thighs during motion playback. Use press mode to test skin contact.']],
+ water:[['rate','rng',2,95,1,'Drop rate'],['size','rng',.35,2.5,.05,'Drop size'],['speed','rng',.25,2,.05,'Speed'],['opacity','rng',.05,1,.05,'Opacity'],['trail','rng',0,2,.05,'Trail length']],
  lut1:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
  lut2:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
  tone:[['exposure','rng',-2,2,.05,'Exposure (EV)'],['contrast','rng',.5,1.8,.02,'Contrast'],['saturation','rng',0,2,.02,'Saturation'],['vibrance','rng',-1,1,.02,'Vibrance'],['gamma','rng',.5,2,.02,'Gamma'],['temp','rng',-1,1,.02,'Temperature'],['tint','rng',-1,1,.02,'Tint'],['lift','rng',0,.3,.01,'Lift blacks']],
@@ -1204,8 +1253,80 @@ const FX_LOOKS={
  'Steamy shower':{glass:{on:true,shape:'booth',fog:.6,drips:true,dripDensity:.6,refract:1,refl:.7},skin:{on:true,wet:.9,droplets:.7,gloss:.45,sheen:.25},bloom3:{on:true,threshold:.95,strength:.25,radius:1.4},fog:{on:true,density:.05,match:true},vig:{on:true,intensity:.3}},
  'Vintage':{lut1:{on:true,look:'vintage',strength:1},tone:{on:true,contrast:.92,saturation:.85,temp:.25},grain:{on:true,amount:.12,color:true},vig:{on:true,intensity:.55,color:'#1a1208'}}};
 let fxSel='lut1';
-function fxSave(){persist();fx.apply(S.fx);applyEnv();fxTiles();glass.apply(S.fx.glass)}
+let pressMode=false,pressId=null;
+function setPressMode(on){
+  if(on&&glassWipe)glassMode(false);
+  pressMode=on;controls.enabled=!on&&!glassWipe;pillow.press=null;pressId=null;
+  if(on){fxSel="pillow";S.fx.on=S.fx.pillow.on=true;fxSave();toast('Drag on the model to press. Stop pressing to orbit.')}
+  if(fxSel==='pillow')fxDrawer()
+}
+function pressAt(e){
+  if(!pressMode||!model||!S.fx.on||!S.fx.pillow.on)return;
+  const ray=glassPoint(e),hit=ray.intersectObject(model,true).find(h=>h.object.isMesh&&h.object.visible&&h.face);
+  pillow.press=hit?{point:hit.point,dir:ray.ray.direction.clone()}:null;
+}
+canvas.addEventListener('pointerdown',e=>{
+ if(!pressMode||pressId!==null)return;
+ pressId=e.pointerId;canvas.setPointerCapture(pressId);pressAt(e)
+});
+canvas.addEventListener('pointermove',e=>{if(pressId===e.pointerId)pressAt(e)});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{
+ if(pressId===e.pointerId){pillow.press=null;pressId=null}
+});
+function effectsFrom(data){
+ const input=data.format==='reelbox-backup'?data.settings?.fx:data.format==='reelbox-effects'?data.fx:null;
+ if(!input||typeof input.on!=='boolean')throw Error('Choose a Reelbox effects file or backup with effects.');
+ const out={on:input.on};
+ for(const [k,base] of Object.entries(FX_DEFAULTS)){
+   if(k==='on')continue;
+   const row=out[k]={...base};
+   for(const [field,def] of Object.entries(base)){
+     const val=input[k]?.[field];
+     if(typeof val!==typeof def)continue;
+     if(typeof val==='number'){
+       if(!Number.isFinite(val)||Math.abs(val)>65536)continue;
+       const range=FXS[k]?.find(a=>a[0]===field&&a[1]==='rng');
+       if(range&&(val<range[2]||val>range[3]))continue;
+     }else if(typeof val==='string'&&(!/^[^<>"\\]{0,200}$/.test(val)))continue;
+     row[field]=val;
+   }
+ }
+ return out
+}
+$('exportEffects').onclick=()=>saveFile('Reelbox-effects.json',new Blob([JSON.stringify({format:'reelbox-effects',version:1,fx:S.fx},null,2)],{type:'application/json'}));
+$('importEffects').onclick=()=>$('effectsFile').click();
+function backupMeta(bytes){
+ const entry=unzipSync(bytes,{filter:x=>x.name===BK_NAME&&x.originalSize<16000000})[BK_NAME];
+ if(!entry)throw Error('Missing backup metadata');
+ return JSON.parse(strFromU8(entry))
+}
+$('effectsFile').onchange=async e=>{
+ const file=e.target.files[0];e.target.value='';if(!file)return;
+ try{
+  const data=/\.zip$/i.test(file.name)?backupMeta(new Uint8Array(await file.arrayBuffer())):JSON.parse(await file.text());
+  const next=effectsFrom(data);setPressMode(false);S.fx=next;fxSave();fxDrawer();toast('Effects imported')
+ }catch(err){toast('Effects import failed. '+err.message,4500)}
+};
+async function resumeBackup(bytes){
+ const meta=backupMeta(bytes),fxState=effectsFrom(meta),item=meta.models?.[0];
+ if(!item?.files?.length||meta.format!=='reelbox-backup')throw Error('No saved model');
+ const paths=new Set(item.files.map(f=>f.path));
+ const entries=unzipSync(bytes,{filter:x=>paths.has(x.name)});
+ const list=item.files.map(f=>{if(!entries[f.path])throw Error('Missing model file');return new File([entries[f.path]],f.name)});
+ const restored={fx:fxState};
+ for(const k of ['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','soft','phys','cycle','bars','vig','grain']){
+  if(meta.settings[k]!=null&&typeof meta.settings[k]===typeof S[k])restored[k]=meta.settings[k];
+ }
+ applyRemoteSettings(restored);await openFiles(list);
+ if(!model)throw Error('Model did not load');
+ if(DESK)document.title='Reelbox — '+item.name+' — effects restored';
+ toast('Resumed '+item.name+' with saved effects');
+}
+
+function fxSave(){if(pressMode&&(!S.fx.on||!S.fx.pillow.on||fxSel!=='pillow'))setPressMode(false);persist();fx.apply(S.fx);applyEnv();fxTiles();glass.apply(S.fx.glass)}
 function fxTiles(){
+  S.fx.pillow??={...FX_DEFAULTS.pillow};
+  S.fx.water??={...FX_DEFAULTS.water};S.fx.water.opacity??=.55;S.fx.water.trail??=1;
   $('fxPanel').classList.toggle('off',!S.fx.on);
   $('fxMaster').setAttribute('aria-pressed',S.fx.on);$('fxMaster').textContent=S.fx.on?'FX ON':'FX OFF';
   [...$('fxGrid').children].forEach(b=>{const k=b.dataset.k;b.setAttribute('aria-pressed',!!S.fx[k].on);b.classList.toggle('sel',k===fxSel);b.querySelector('small').textContent=S.fx[k].on?'ON':'OFF'});
@@ -1215,7 +1336,7 @@ $('fxGrid').innerHTML=Object.keys(FXN).map(k=>`<button class="fxt" data-k="${k}"
 [...$('fxGrid').children].forEach(b=>b.querySelector('span').textContent=FXN[b.dataset.k]);
 $('fxLooks').innerHTML=Object.keys(FX_LOOKS).map(()=>'<button class="chip"></button>').join('');
 [...$('fxLooks').children].forEach((b,i)=>{const n=Object.keys(FX_LOOKS)[i];b.textContent=n;b.addEventListener('click',()=>{
-  const L=FX_LOOKS[n];for(const k of Object.keys(FXN)){if(['shadow','skin','fog','rays','refl','glass'].includes(k)&&!L[k]&&n!=='Clean')continue;if(k==='shadow'&&!L[k])continue;S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})}}
+  const L=FX_LOOKS[n];for(const k of Object.keys(FXN)){if(['shadow','skin','fog','rays','refl','glass','water'].includes(k)&&!L[k]&&n!=='Clean')continue;if(k==='shadow'&&!L[k])continue;S.fx[k]={...FX_DEFAULTS[k],...(k==='lut1'||k==='lut2'?{look:S.fx[k].look.startsWith('user:')?S.fx[k].look:FX_DEFAULTS[k].look}:{}),...(L[k]||{})}}
   S.fx.on=true;fxSave();fxDrawer();toast('Look: '+n)})});
 function fxDrawer(){
   const k=fxSel,d=$('fxDrawer'),cfg=S.fx[k];d.innerHTML='';
@@ -1259,7 +1380,14 @@ $('fxMaster').addEventListener('click',()=>{S.fx.on=!S.fx.on;fxSave()});
 const cmpOn=e=>{e.preventDefault();fx.bypass=true;$('fxCompare').classList.add('on')},cmpOff=()=>{fx.bypass=false;$('fxCompare').classList.remove('on')};
 $('fxCompare').addEventListener('pointerdown',cmpOn);['pointerup','pointerleave','pointercancel'].forEach(t=>$('fxCompare').addEventListener(t,cmpOff));
 $('app').insertBefore($('fxPanel'),$('sheet'));
-const fxOpen=v=>{$('fxPanel').hidden=!v;$('sheet').style.display=v?'none':'';$('bFx').setAttribute('aria-expanded',v);if(v){fxTiles();fxDrawer()}};
+function showTool(key){
+  if(key&&key!=='fx'&&pressMode)setPressMode(false);
+  if(key&&$('quest'))$('quest').open=false;
+  $('fxPanel').hidden=key!=='fx';$('sheet').style.display=key&&key!=='fx'?'':'none';
+  $('bFx').setAttribute('aria-expanded',key==='fx');
+  document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-expanded',x.dataset.tab===key));
+}
+const fxOpen=v=>{showTool(v?'fx':null);if(v){fxTiles();fxDrawer()}};
 $('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').addEventListener('click',()=>fxOpen(false));$('lookFx').addEventListener('click',()=>fxOpen(true));
 $('fLut').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)loadLutFile(f)});
 fx.apply(S.fx);fxTiles();applyEnv();
@@ -1273,6 +1401,7 @@ function driveMotion(t){
   const P=getPoser();if(!P||!P.ok||!motion)return;
   if(motion.kind==='proc'){const M=MOTIONS[motion.key];if(!P._rest)P._rest=P.describeRest();const ph=((t/M.period)%1+1)%1;P.drive(M.gen(P._rest,ph),M.lift?M.lift(ph):0)}
   else{if(!motion.keys||motion.keysFor!==P){motion.keys=P.compileKeys(motion.src.keys,motion.dur);motion.keysFor=P}P.driveKeys(motion.keys,t)}
+  pillow.avoidBody(P,t,S.fx.on&&!fx.bypass?S.fx.pillow:null);
 }
 function startMotion(m){
   if(!model){toast('Open a model first');return}
@@ -1310,7 +1439,7 @@ function importMotions(list,src){
   const l=userMotions().concat(ok);try{localStorage.setItem(MK,JSON.stringify(l.slice(-30)))}catch(e){toast('Motion too big to keep after closing')}
   motionUI();
   const i=userMotions().length-ok.length;startMotion({kind:'keys',idx:i,title:ok[0].title,dur:ok[0].duration,src:ok[0]});
-  document.querySelector('[data-tab=anim]').click();toast(`Imported ${ok.length} motion${ok.length>1?'s':''}${src?' from '+src:''}`);
+  openTool('anim');toast(`Imported ${ok.length} motion${ok.length>1?'s':''}${src?' from '+src:''}`);
   return ok.length;
 }
 motionUI();
@@ -1588,6 +1717,9 @@ function physPost(dt){
   }
   if(model&&S.soft.on){const T=getSoft();if(T&&T.ok){model.updateMatrixWorld(true);T.step(dt,S.soft)}}else if(soft)soft.step(dt,S.soft);
   glassTick(dt);
+  if(!motion)pillow.liveContact=null;
+  pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser);
+  water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null);
 }
 function getSoft(){if(!model)return null;if(!soft){const P=getPoser();soft=new Soft(model,P&&P.ok?P:null);setTimeout(softUI,0)}return soft}
 function softUI(){
@@ -1614,7 +1746,7 @@ function glassTick(dt){
   const hands=on&&G.hands&&handB?handB.map(b=>new THREE.Vector3().setFromMatrixPosition(b.matrixWorld)):null;
   glass.step(dt,{...G,on},{floorY:0,hands});
 }
-function glassMode(v){glassWipe=v;controls.enabled=!v;toast(v?'Wipe mode: drag on the glass. Tap “Stop wiping” when done.':'Wipe mode off');if(fxSel==='glass')fxDrawer()}
+function glassMode(v){if(v&&pressMode)setPressMode(false);glassWipe=v;controls.enabled=!v;toast(v?'Wipe mode: drag on the glass. Tap “Stop wiping” when done.':'Wipe mode off');if(fxSel==='glass')fxDrawer()}
 const _ray=new THREE.Raycaster(),_ndc=new THREE.Vector2();
 function glassPoint(e){const r=canvas.getBoundingClientRect();_ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);_ray.setFromCamera(_ndc,camera);return _ray}
 let wiping=false;
@@ -1622,17 +1754,84 @@ canvas.addEventListener('pointerdown',e=>{if(!glassWipe)return;wiping=true;const
 canvas.addEventListener('pointermove',e=>{if(glassWipe&&wiping)glass.wipeRay(glassPoint(e),S.fx.glass)});
 ['pointerup','pointercancel','pointerleave'].forEach(t=>canvas.addEventListener(t,()=>wiping=false));
 function physUI(){
+  S.phys.urethraStrength??=S.phys.pulseStrength??.4;
+  S.phys.urethraRate??=S.phys.pulseRate??60;
+  $('urethraStrength').value=S.phys.urethraStrength;
+  $('urethraRate').value=S.phys.urethraRate;
+  $('urethraStrengthValue').textContent=Math.round(100*S.phys.urethraStrength)+'%';
+  $('urethraRateValue').textContent=S.phys.urethraRate+' BPM';
   const J=model?getJiggle():null,n=J?J.count:0;
+  $('pulseRow').hidden=!J?.pulse&&!J?.urethraPulse;
+  $('pulseOn').disabled=!J?.pulse;
+  $('urethraOn').disabled=!J?.urethraPulse;
+  $('urethraOn').checked=!!S.phys.urethraOn;
+  $('pulseOn').checked=!!S.phys.pulseOn;
+  $('pulseStrength').value=S.phys.pulseStrength??.4;
+  $('pulseRate').value=S.phys.pulseRate??60;
+  $('pulseStrengthValue').textContent=Math.round(100*$('pulseStrength').value)+'%';
+  $('pulseRateValue').textContent=$('pulseRate').value+' BPM';
+  for(const [k,v] of [['fkSag',S.phys.weight],['fkDamping',(.55-.45*S.phys.bounce)/.7]]){
+    $(k).value=S.phys[k]??v;$(k+'Value').textContent=Math.round(+$(k).value*100)+'%';
+  }
   $('fkRow').hidden=!J?.fk;
   $('fkFlex').value=S.phys.fkFlex??.7;
   $('fkValue').textContent=Math.round($('fkFlex').value*100)+'%';
   $('physOn').checked=S.phys.on;
   $('physStatus').textContent=!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
-  $('physGroups').innerHTML=Object.keys(JIGGLE_GROUPS).filter(k=>J&&J.counts[k]).map(k=>`<button class="chip" data-g="${k}" aria-pressed="${!!S.phys.groups[k]}"></button>`).join('');
-  [...$('physGroups').children].forEach(b=>b.textContent=JIGGLE_GROUPS[b.dataset.g].name);
+
+  const groupBox=$('physGroups');
+  const keys=Object.keys(JIGGLE_GROUPS).filter(k=>J?.counts[k]);
+  if(groupBox.dataset.keys!==keys.join(',')){
+    groupBox.dataset.keys=keys.join(',');
+    groupBox.replaceChildren();
+    for(const k of keys){
+      const row=document.createElement('div');row.className='tune';
+      const name=k==='chest'?'Breasts':JIGGLE_GROUPS[k].name;
+      const button=document.createElement('button');button.className='chip';button.dataset.g=k;button.textContent=name;row.append(button);
+      for(const prop of ['Strength','Speed']){
+        const key=k+prop,label=document.createElement('label'),out=document.createElement('output'),slider=document.createElement('input');
+        label.textContent=prop;out.id=key+'Value';slider.type='range';slider.id=key;
+        slider.setAttribute('aria-label',name+' '+prop);slider.min=prop==='Speed'?.25:0;slider.max=2;slider.step=.05;
+        slider.addEventListener('input',()=>{S.phys[key]=+slider.value;out.textContent=(+slider.value).toFixed(2)+'×';persist()});
+        label.append(out,slider);row.append(label);
+      }
+      groupBox.append(row);
+    }
+  }
+  for(const k of keys){
+    groupBox.querySelector('[data-g="'+k+'"]').setAttribute('aria-pressed',!!S.phys.groups[k]);
+    for(const prop of ['Strength','Speed']){
+      const key=k+prop;$(key).value=S.phys[key]??1;$(key+'Value').textContent=(+$(key).value).toFixed(2)+'×';
+    }
+  }
   for(const [id,k] of [['physAmount','amount'],['physSoft','soft'],['physBounce','bounce'],['physWeight','weight']]){$(id).value=S.phys[k];$('v'+k[0].toUpperCase()+k.slice(1)).textContent=k==='amount'?(+S.phys[k]).toFixed(2)+'×':Math.round(S.phys[k]*100)+'%'}
   $('physIdle').textContent='Idle sway: '+(S.phys.idle?'on':'off');$('physIdle').setAttribute('aria-pressed',S.phys.idle);
 }
+$('pulseOn').addEventListener('change',e=>{
+  S.phys.pulseOn=e.target.checked;
+  if(S.phys.pulseOn)S.phys.on=true;
+  else jiggle?.pulse?.reset();
+  persist();physUI();
+});
+$('urethraOn').addEventListener('change',e=>{
+  S.phys.urethraOn=e.target.checked;
+  if(S.phys.urethraOn)S.phys.on=true;
+  else jiggle?.urethraPulse?.reset();
+  persist();physUI();
+});
+for(const key of ['pulseStrength','pulseRate','urethraStrength','urethraRate'])$(key).addEventListener('input',e=>{
+  S.phys[key]=+e.target.value;
+  if(!S.phys.pulseStrength)jiggle?.pulse?.reset();
+  if(!S.phys.urethraStrength)jiggle?.urethraPulse?.reset();
+  persist();physUI();
+});
+for(const k of ['fkSag','fkDamping'])$(k).addEventListener('input',e=>{
+  S.phys[k]=+e.target.value;persist();physUI();
+});
+$('fkReset').onclick=()=>{
+  S.phys.fkFlex=.7;delete S.phys.fkSag;delete S.phys.fkDamping;
+  jiggle?.fk?.reset();persist();physUI();
+};
 $('fkFlex').addEventListener('input',e=>{
   S.phys.fkFlex=+e.target.value;
   if(S.phys.fkFlex>0){S.phys.groups.dicc=true;S.phys.on=true}
@@ -1741,7 +1940,7 @@ async function importPoseText(text,src){
   }
   if(!n){toast('No valid poses in '+(src||'that text'));return 0}
   applyPose(first,'',false);
-  document.querySelector('[data-tab=pose]').click();
+  openTool('pose');
   $('poseMsg').textContent=`Imported ${n} pose${n>1?'s':''}${src?' from '+src:''}. Tap any of them below.`;
   return n;
 }
@@ -2055,7 +2254,7 @@ function showResult(blob,r){
 
 // ---------- resize & loop ----------
 function resize(){
-  const w=stage.clientWidth||innerWidth,h=stage.clientHeight||innerHeight;
+  const w=stage.clientWidth||innerWidth,h=Math.max(1,(stage.clientHeight||innerHeight)-parseFloat(getComputedStyle(stage).paddingTop));
   if(rec){renderer.setPixelRatio(1);renderer.setSize(rec.w,rec.h,false);const k=Math.min(w/rec.w,h/rec.h);canvas.style.width=rec.w*k+'px';canvas.style.height=rec.h*k+'px';camera.aspect=rec.w/rec.h;postMat.uniforms.uRes.value.set(rec.w,rec.h);fx.setSize(rec.w,rec.h,1)}
   else{renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*renderer.getPixelRatio(),h*renderer.getPixelRatio());fx.setSize(w,h,renderer.getPixelRatio())}
   camera.updateProjectionMatrix();
@@ -2131,13 +2330,15 @@ document.querySelectorAll('[data-k]').forEach(el=>{
 });
 syncChips();labels();applyLook();applyModelFlags();
 
+function openTool(key){
+  showTool(key);
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===key));
+  $('panes').scrollTop=0;labels();
+  if(key==='pose'){poseUI();claudeUI()}if(key==='anim'){physUI();softUI()}
+}
 document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('click',()=>{
-  $('sheet').classList.remove('min');$('bMin').textContent='▾';
-  document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-selected',x===b));
-  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.dataset.pane===b.dataset.tab));
-  labels();if(b.dataset.tab==='pose'){poseUI();claudeUI()}if(b.dataset.tab==='anim'){physUI();softUI()}
+  if(b.getAttribute('aria-expanded')==='true')showTool(null);else openTool(b.dataset.tab);
 }));
-$('bMin').addEventListener('click',()=>{const m=$('sheet').classList.toggle('min');$('bMin').textContent=m?'▴':'▾'});
 
 const pick=id=>()=>$(id).click();
 ['bOpen','eOpen','mOpen'].forEach(id=>$(id).addEventListener('click',pick('fModel')));
@@ -2148,7 +2349,27 @@ $('fZip').addEventListener('change',e=>{const l=[...e.target.files];e.target.val
 $('fModel').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
 $('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)addAnims(l)});
 stage.addEventListener('dragover',e=>e.preventDefault());
-if(DESK)DESK.onOpenFiles(list=>openFiles(list.map(f=>new File([f.data],f.name))));
+async function playOnRecent(file){
+  const m=JSON.parse(new TextDecoder().decode(file.data));
+  if(m.reelbox!=='motion'||!Array.isArray(m.keys))throw Error('Invalid motion');
+  await renderLib();
+  if(!libItems.length)throw Error('Open a model first');
+  const item=libItems[0];
+  if(!model)await libOpenItem(item.id);
+  if(!model)throw Error('Could not load recent model');
+  S.fx.on=true;S.fx.pillow.on=true;fxSave();
+  const saved=userMotions(),i=saved.findIndex(a=>a.title===m.title&&a.duration===m.duration&&a.keys.length===m.keys.length);
+  if(i>=0)startMotion({kind:'keys',idx:i,title:m.title,dur:+m.duration,src:saved[i]});
+  else importMotions([m],file.name);
+  if(!motion)throw Error('Motion failed');
+  showTool(null);
+  document.title='Reelbox — '+item.name+' — '+motion.title;
+}
+if(DESK)DESK.onOpenFiles(list=>{
+  if(list.length===1&&list[0].playRecent)return playOnRecent(list[0]).catch(err=>toast(err.message,6000));
+  if(list.length===1&&list[0].resume)return resumeBackup(new Uint8Array(list[0].data)).catch(err=>toast('Resume failed. '+err.message,6000));
+  return openFiles(list.map(f=>new File([f.data],f.name)));
+});
 stage.addEventListener('drop',e=>{e.preventDefault();const l=[...(e.dataTransfer?.files||[])];if(l.length)openFiles(l)});
 canvas.addEventListener('dblclick',()=>{if(!cine.on&&model)frameView('fit')});
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{if(model)frameView(b.dataset.view)}));
@@ -2181,7 +2402,10 @@ window.reelBack=()=>{if($('result').classList.contains('on')){$('result').classL
 $('resClose').addEventListener('click',()=>{$('result').classList.remove('on');$('resVid').pause()});
 
 $('libModel').addEventListener('click',libClick);
-renderLib();
+renderLib().then(()=>{
+ const id=sessionStorage.getItem('resumeRestored');
+ if(id){sessionStorage.removeItem('resumeRestored');return libOpenItem(id)}
+}).catch(e=>console.warn('Library restore',e));
 resize();tick();
 }
 </script>

@@ -62,19 +62,25 @@ export class Jiggle {
     }
     if(model.character?.name==='REINETTE'){
       const named=new Map(all.map(b=>[b.name,b])),root=named.get('c_spline_root.x');
+      const main=named.get('ANAL_MAIN');
+      const ring=['ANAL_BACK.001','ANAL_FRONT.001','ANAL.L.001','ANAL.R.001'].map(n=>named.get(n));
+      if(main&&ring.every(b=>b&&b.parent===main&&used.has(b)))this.pulse=new RingPulse(main,ring,bindW);
+      const urethra=named.get('URETHRA_MAIN');
+      const rim=['URETHRA_BACK.001','URETHRA_FRONT.001','URETHRA.L.001','URETHRA.R.001'].map(n=>named.get(n));
+      if(urethra&&rim.every(b=>b&&b.parent===urethra&&used.has(b)))this.urethraPulse=new RingPulse(urethra,rim,bindW);
       const links=Array.from({length:6},(_,i)=>[named.get('spline_0'+(i+1)+'.x'),named.get('DICC_FK.00'+(i+1))]);
       if(root&&links.every(([s,f],i)=>s&&f&&s.parent===(i?links[i-1][0]:root)&&f.parent===(i?links[i-1][1]:root)&&deforms(s))){
         this.fk=new FKFlex(root,links);this.counts.dicc=links.length;
       }
     }
-    this.acc = 0;
+
   }
   get count() { return this.items.length+(this.counts.dicc||0); }
   /** Undo last frame's jiggle (unless something else has written the bone since). */
-  restore() { this.fk?.restore(); for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
+  restore() { this.pulse?.restore(); this.urethraPulse?.restore(); this.fk?.restore(); for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
   /** Remember the animated/posed rotation for this frame. */
   capture() { this.fk?.capture(); for (const it of this.items) it.base.copy(it.b.quaternion); }
-  reset() { this.fk?.reset(); for (const it of this.items) { if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); it.wrote = null; it.init = false; } }
+  reset() { this.pulse?.reset(); this.urethraPulse?.reset(); this.fk?.reset(); for (const it of this.items) { if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); it.wrote = null; it.init = false; } }
   kick(amount = 1) {
     this.fk?.kick(amount);
     for (const it of this.items) { const s = this.H * 0.012 * amount * (0.6 + Math.random() * 0.8); it.pp.y += s; it.pp.x += (Math.random() - 0.5) * s * 0.6; }
@@ -82,14 +88,17 @@ export class Jiggle {
   step(dt, cfg) {
     this.model.updateMatrixWorld(true);
     this.fk?.step(dt,cfg);
-    const h = 1 / 60; this.acc = Math.min(this.acc + Math.min(dt, 0.1), 0.1);
-    let n = 0; while (this.acc >= h && n < 6) { this.acc -= h; n++; }
-    if (!n) n = 1;
+    this.pulse?.step(dt,cfg); this.urethraPulse?.step(dt,cfg,cfg.urethraOn===true,true);
+    const h=1/60;
     const soft = cfg.soft, bounce = cfg.bounce, g = cfg.weight * 9.8 * this.H / 1.7;
     for (const it of this.items) {
       const b = it.b;
-      if (!cfg.groups[it.g]) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; b.updateMatrixWorld(true); } it.init = false; continue; }
+      if (!cfg.groups[it.g]||cfg[it.g+'Strength']===0) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; b.updateMatrixWorld(true); } it.init = false; continue; }
       const G = JIGGLE_GROUPS[it.g];
+      // Keep independent fixed-step clocks, including fractional steps above 60 Hz.
+      if(!it.init)it.acc=0;
+      it.acc=Math.min(.2,it.acc+Math.max(0,Math.min(dt,.1))*(cfg[it.g+'Speed']??1));
+      const n=Math.floor(it.acc/h);it.acc-=n*h;
       b.matrixWorld.decompose(_h, _q, _s);
       const len = it.len * _s.y;
       _t.copy(it.axis).applyQuaternion(_q).multiplyScalar(len).add(_h);           // where the animation puts the tail
@@ -109,7 +118,7 @@ export class Jiggle {
       const a = _d.subVectors(_t, _h).normalize(), c = new V().subVectors(it.p, _h).normalize();
       _q2.setFromUnitVectors(a, c);
       let ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w)));
-      const amt = (cfg.amount != null ? cfg.amount : 1.2) * (G.boost || 1), maxA = G.max || 0.8;
+      const amt = (cfg.amount != null ? cfg.amount : 1.2) * (cfg[it.g+'Strength']??1) * (G.boost || 1), maxA = G.max || 0.8;
       if (ang > 1e-5 && amt !== 1) { const target = ang * amt; _q2.slerp(new Q(), 0); const axis = new V(_q2.x, _q2.y, _q2.z).normalize(); _q2.setFromAxisAngle(axis, target); ang = target; }
       it.dev = ang;
       if (ang > 1e-5) { const lim = maxA * Math.tanh(ang / maxA); if (lim < ang) { const ax = new V(_q2.x, _q2.y, _q2.z).normalize(); _q2.setFromAxisAngle(ax, lim); it.dev = lim; } }
@@ -147,14 +156,14 @@ class FKFlex {
   kick(amount){if(this.ready)for(const l of this.links)l.speed.x-=amount*1.6}
   step(dt,cfg){
     const flex=Math.min(1,Math.max(0,cfg.fkFlex??.7));
-    if(!cfg.groups.dicc||!flex||!cfg.amount||!(dt>0)){this.reset();return}
+    if(!cfg.groups.dicc||cfg.diccStrength===0||!flex||!cfg.amount||!(dt>0)){this.reset();return}
     const scale=this.root.matrixWorld.getMaxScaleOnAxis();
     if(!(scale>0))return;
     const pos=new V().setFromMatrixPosition(this.root.matrixWorld);
     if(dt>.1||(this.ready&&pos.distanceTo(this.last)>.35*scale))this.reset();
     this.last=pos;
     const span=Math.min(.05,Math.max(.001,dt)),steps=Math.ceil(span*120),h=span/steps;
-    const gravity=new V(0,-cfg.weight*9.81,0);
+    const gravity=new V(0,-(cfg.fkSag??cfg.weight)*9.81,0);
     // Measure acceleration before applying any bends, to avoid feeding simulated
     // motion back into the next link's target.
     for(const [i,l] of this.links.entries()){
@@ -166,9 +175,9 @@ class FKFlex {
       l.velocity.lerp(v,alpha);l.prev.copy(point);
       const force=gravity.clone().addScaledVector(accel,-.8).applyQuaternion(b.parent.getWorldQuaternion(new Q()).invert());
       const axis=new V(0,1,0).applyQuaternion(l.bones[0].base);
-      const omega=(24-10*flex-i*1.05)*(1.1-.25*cfg.soft);
-      const damping=2*omega*(.95-.45*cfg.bounce);
-      const target=axis.cross(force).multiplyScalar(flex*(.045+i*.007)*cfg.amount).clampLength(0,.17+i*.018);
+      const omega=(24-10*flex-i*1.05)*(1.1-.25*cfg.soft)*(cfg.diccSpeed??1);
+      const damping=2*omega*(cfg.fkDamping==null?.95-.45*cfg.bounce:.4+.7*cfg.fkDamping);
+      const target=axis.cross(force).multiplyScalar(flex*(.045+i*.007)*cfg.amount*(cfg.diccStrength??1)).clampLength(0,.17+i*.018);
       for(let j=0;j<steps;j++){
         l.speed.addScaledVector(target.clone().sub(l.bend),omega*omega*h).multiplyScalar(Math.exp(-damping*h));
         l.bend.addScaledVector(l.speed,h).clampLength(0,.21+i*.02);
@@ -183,5 +192,39 @@ class FKFlex {
       }
     }
     this.root.updateMatrixWorld(true);
+  }
+}
+
+// Each ring parent has no skin weights. Move only its four weighted children along
+// their bind-pose radii. Keep the current pose and bone scales intact.
+class RingPulse {
+  constructor(main,ring,bindW){
+    this.main=main;
+    const inverse=bindW.get(main).clone().invert();
+    this.links=ring.map(b=>({b,radius:new V().setFromMatrixPosition(bindW.get(b)).applyMatrix4(inverse),
+      base:new V(),written:new V(),active:false}));
+    this.phase=0;
+  }
+  restore(){
+    for(const t of this.links)if(t.active){
+      if(t.b.position.equals(t.written))t.b.position.copy(t.base);
+      t.active=false;
+    }
+  }
+  reset(){this.restore();this.phase=0;this.main.updateMatrixWorld(true)}
+  step(dt,cfg,enabled=cfg.pulseOn,urethra=false){
+    this.restore();
+    const strength=Math.min(1,Math.max(0,(urethra?cfg.urethraStrength:cfg.pulseStrength)??.4));
+    if(!enabled||!strength){this.phase=0;return}
+    const bpm=Math.min(150,Math.max(15,(urethra?cfg.urethraRate:cfg.pulseRate)??60));
+    if(!Number.isFinite(dt+strength+bpm))return;
+    this.phase=(this.phase+Math.max(0,dt)*bpm/60)%1;
+    const offset=.28*strength*Math.sin(Math.PI*this.phase)**2;
+    for(const t of this.links){
+      t.base.copy(t.b.position);
+      t.b.position.addScaledVector(t.radius,offset);
+      t.written.copy(t.b.position);t.active=true;
+    }
+    this.main.updateMatrixWorld(true);
   }
 }

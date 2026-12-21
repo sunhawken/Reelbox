@@ -28,7 +28,7 @@ function saveCfg() { try { fs.writeFileSync(cfgPath(), JSON.stringify(cfg, null,
 function openPaths(list) {
   const files = list.filter(p => p && !p.startsWith('-') && fs.existsSync(p) && fs.statSync(p).isFile());
   if (!files.length || !win) return;
-  win.webContents.send('open-files', files.map(p => ({ name: path.basename(p), data: fs.readFileSync(p) })));
+  win.webContents.send('open-files', files.map(p => ({ name: path.basename(p), resume: list.includes('--resume-backup'), playRecent: list.includes('--play-on-recent'), data: fs.readFileSync(p) })));
 }
 app.on('second-instance', (e, argv) => {   // e.g. the Start-menu icon while only the background wallpaper is running
   if (!win) { createMain(); win.webContents.once('did-finish-load', () => setTimeout(() => openPaths(argv.slice(1)), 600)); }
