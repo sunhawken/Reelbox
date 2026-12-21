@@ -2,6 +2,7 @@ import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 // Builds a three.js scene from a .blend file (meshes, UVs incl. UDIM tiles, Principled textures).
 import * as THREE from 'three';
 import { parseBlend } from './blend-parse.js';
+import {ranniUVs,ranniMaterialStyle,configureRanniShader} from './ranni-material.js';
 import { unpackBlend } from './blend-compression.js';
 export { unpackBlend };
 
@@ -30,15 +31,15 @@ export async function loadBlend(buf, opts = {}) {
   async function bitmapTexture(url,srgb,file){
     const response=await fetch(url);if(!response.ok)throw Error('Texture read failed');
     const blob=await response.blob();
-    const limit=Math.min(opts.maxTex||2048,opts.maxTex>2048?opts.maxTex:srgb?(work.length>32?1024:2048):(work.length>32?512:1024));
+    const limit=Math.min(opts.maxTex||2048,ranni&&/Ranni Combine (Basecolor|Normal)/i.test(file)?2048:opts.maxTex>2048?opts.maxTex:srgb?(work.length>32?1024:2048):(work.length>32?512:1024));
     let bmp;
     try{
       const header=new DataView(await blob.slice(0,24).arrayBuffer());
       const png=header.byteLength===24&&header.getUint32(0)===0x89504e47;
-      const settings={imageOrientation:'flipY',resizeQuality:'medium'};
+      const settings={imageOrientation:'flipY',resizeQuality:'high',premultiplyAlpha:'none',colorSpaceConversion:'none'};
       let source=blob;
       try{
-        if(!png)source=await createImageBitmap(blob);
+        if(!png)source=await createImageBitmap(blob,{imageOrientation:'none',premultiplyAlpha:'none',colorSpaceConversion:'none'});
         const w=png?header.getUint32(16):source.width,h=png?header.getUint32(20):source.height;
         const k=Math.min(1,limit/Math.max(w,h));
         if(k<1){settings.resizeWidth=Math.max(1,Math.round(w*k));settings.resizeHeight=Math.max(1,Math.round(h*k))}
@@ -98,6 +99,39 @@ export async function loadBlend(buf, opts = {}) {
     const name = m ? m.name : 'Default';
     const mat = new THREE.MeshStandardMaterial({ name, color: new THREE.Color().setRGB(...(m ? m.color : [0.8, 0.8, 0.8]), THREE.SRGBColorSpace),
       roughness: m && m.rough != null ? m.rough : 0.5, metalness: m && m.metal != null ? m.metal : 0 });
+    if(ranni&&m){
+      const style=ranniMaterialStyle(m);
+      mat.roughness=style.rough;mat.metalness=style.metal;mat.opacity=style.opacity;
+      if(style.doubleSide)mat.side=THREE.DoubleSide;
+      if(style.tint)mat.color.setRGB(...style.tint,THREE.LinearSRGBColorSpace);
+      else if(m.principled?.['Base Color']&&!style.slots.has('map'))mat.color.setRGB(...m.principled['Base Color'].slice(0,3),THREE.LinearSRGBColorSpace);
+      mat.transparent=style.mode==='blend';mat.depthWrite=!mat.transparent;
+      mat.alphaHash=style.mode==='hash';mat.alphaTest=style.slots.has('alphaMap')?.015:0;
+      if(mat.transparent)mat.forceSinglePass=true;
+      configureRanniShader(mat,style);
+      for(const [role,t] of style.slots){
+        const srgb=role==='map'||role==='emissiveMap';
+        const r=texture(t.img,tile,srgb);
+        if(!r)continue;
+        r.pr.then(()=>{
+          if(!r.holder.tex)return;
+          mat[role]=r.holder.tex;
+          if(role==='map'&&!style.tint)mat.color.set(0xffffff);
+          if(role==='roughnessMap'&&!style.atlas)mat.roughness=1;
+          if(role==='metalnessMap')mat.metalness=1;
+          if(role==='bumpMap')mat.bumpScale=.002;
+          if(role==='emissiveMap'){mat.emissive.set(0xffffff);mat.emissiveIntensity=style.emission;}
+          mat.needsUpdate=true;
+        });
+      }
+      // Source ghost/hair emission is procedural. A bounded tint follows the
+      // diffuse texture so the viewer retains its glow without clipping white.
+      if(style.emission&&!style.slots.has('emissiveMap')){
+        const diffuse=style.slots.get('map');
+        if(diffuse){const r=texture(diffuse.img,tile,true);r?.pr.then(()=>{if(r.holder.tex){mat.emissiveMap=r.holder.tex;mat.emissive.set(0xffffff);mat.emissiveIntensity=style.emission;mat.needsUpdate=true}})}
+      }
+      matCache.set(key,mat);return mat;
+    }
     if (/glass|cornea/i.test(name)) { mat.transparent = true; mat.opacity = 0.12; mat.roughness = 0.05; mat.depthWrite = false; }
     if (/hair|lash|brow|fur|extra/i.test(name)) mat.side = THREE.DoubleSide;
     if(reinette&&name==='REINETTE_HAIR'){
@@ -270,22 +304,26 @@ export async function loadBlend(buf, opts = {}) {
     }
     // group faces by (material slot, UDIM tile)
     const slots = Math.max(1, me.mats.length, o.obmats.length), groups = new Map();
+    const slotPointers=Array.from({length:slots},(_,slot)=>o.matbits?.[slot]&&o.obmats[slot]||me.mats[slot]||o.obmats[slot]||0);
+    const slotUVs=ranni?slotPointers.map(p=>ranniUVs(me,p?B.readMaterial(p):null)):null;
     for (let f = 0; f < me.nf; f++) {
       const s = me.faceOff[f], e = me.faceOff[f + 1];
       let tile = 0;
-      if (me.uv) { let u = 0, v = 0; for (let c = s; c < e; c++) { u += me.uv[c * 2]; v += me.uv[c * 2 + 1]; } u /= (e - s); v /= (e - s); tile = Math.max(0, Math.min(9, Math.floor(u))) + 10 * Math.max(0, Math.min(9, Math.floor(v))); }
+      if (!ranni&&me.uv) { let u = 0, v = 0; for (let c = s; c < e; c++) { u += me.uv[c * 2]; v += me.uv[c * 2 + 1]; } u /= (e - s); v /= (e - s); tile = Math.max(0, Math.min(9, Math.floor(u))) + 10 * Math.max(0, Math.min(9, Math.floor(v))); }
       const slot = me.matIdx ? Math.min(Math.max(me.matIdx[f], 0), slots - 1) : 0;
       const k = slot * 100 + tile;
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(f);
     }
     const geo = new THREE.BufferGeometry();
-    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [];
+    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [], alternateUV=[],blendWeight=[];
     let vcount = 0;
     for (const [k, faces] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
       const slot = Math.floor(k / 100), tile = k % 100, tu = tile % 10, tv = Math.floor(tile / 10);
       const useOb = o.matbits && o.matbits[slot] && o.obmats[slot];
       const mp = useOb ? o.obmats[slot] : me.mats[slot] || o.obmats[slot] || 0;
+      const selectedUV=slotUVs?.[slot];
+      const primary=selectedUV?.primary||me.uv;
       const start = idx.length;
       for (const f of faces) {
         const s = me.faceOff[f], e = me.faceOff[f + 1], flat = me.sharp && me.sharp[f], b0 = vcount;
@@ -294,7 +332,12 @@ export async function loadBlend(buf, opts = {}) {
           pos.push(P[v], P[v + 1], P[v + 2]);
           const n = flat ? [fn[f * 3], fn[f * 3 + 1], fn[f * 3 + 2]] : [vn[v], vn[v + 1], vn[v + 2]];
           nor.push(n[0], n[1], n[2]);
-          if (me.uv) uv.push(me.uv[c * 2] - tu, me.uv[c * 2 + 1] - tv); else uv.push(0, 0);
+          if (primary) uv.push(primary[c*2]-tu,primary[c*2+1]-tv); else uv.push(0,0);
+          if(ranni&&me.blendValues){
+            const alt=selectedUV?.alternate||primary;
+            alternateUV.push(alt?.[c*2]||0,alt?.[c*2+1]||0);
+            blendWeight.push(selectedUV?.blend?.[me.corner[c]*4]||0);
+          }
           vcount++;
         }
         for (let c = 1; c < e - s - 1; c++) idx.push(b0, b0 + c, b0 + c + 1);
@@ -322,6 +365,10 @@ export async function loadBlend(buf, opts = {}) {
     if(brow)nor.push(...new Float32Array(vcount*3));
     const na = new THREE.Float32BufferAttribute(nor, 3); geo.setAttribute('normal', na); na.normalized = false;
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    if(ranni&&me.blendValues){
+      geo.setAttribute('ranniAltUV',new THREE.Float32BufferAttribute(alternateUV,2));
+      geo.setAttribute('ranniBlend',new THREE.Float32BufferAttribute(blendWeight,1));
+    }
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     if(brow)geo.computeVertexNormals();else geo.normalizeNormals();
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }

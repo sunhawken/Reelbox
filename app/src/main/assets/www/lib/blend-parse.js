@@ -175,13 +175,27 @@ export function parseBlend(u8) {
     if (sf) { const b = block(sf.data); if (b) sharp = u8.subarray(b.data, b.data + Math.min(nf, b.len)); }
     // UVs: active (or first) float2 corner layer that isn't internal
     let uv = null, uvName = '';
+    const uvLayers = new Map();
     const uvs = lL.filter(l => l.type === 49 && !l.name.startsWith('.'));
     const legacy = lL.filter(l => l.type === 16);
-    if (uvs.length) { const act = uvs.find(l => (l.v.int('flag') & 0) === 0) || uvs[0]; uv = rawF32(uvs[0].data, nc * 2); uvName = uvs[0].name; }
-    else if(attrs.length){const uvAttr=attrs.find(a=>a.domain===3&&a.type===6&&!a.name.startsWith('.'));if(uvAttr){uvName=uvAttr.name;uv=attributeValues(uvAttr,nc*2)}}
+    if (uvs.length) {
+      for(const layer of uvs)uvLayers.set(layer.name,rawF32(layer.data,nc*2));
+      uvName=uvs[Math.max(0,Math.min(uvs.length-1,uvs[0].v.int('active_rnd')||0))].name;
+      uv=uvLayers.get(uvName);
+    }
+    else if(attrs.length){
+      for(const layer of attrs.filter(a=>a.domain===3&&a.type===6&&!a.name.startsWith('.')))uvLayers.set(layer.name,attributeValues(layer,nc*2));
+      const saved=block(me.p('default_uv_map_attribute'));
+      const preferred=saved?cstr(saved.data,saved.len):'';
+      // The render UV, not the first layer or the editing layer, feeds an unlinked Image Texture.
+      uvName=uvLayers.has(preferred)?preferred:uvLayers.keys().next().value||'';
+      uv=uvLayers.get(uvName)||null;
+    }
     else if (legacy.length) { const s = sByName.get('MLoopUV'), b = block(legacy[0].data); uv = new Float32Array(nc * 2); const o = s.fields.get('uv').off; for (let i = 0; i < nc; i++) { uv[i * 2] = f32(b.data + i * s.size + o); uv[i * 2 + 1] = f32(b.data + i * s.size + o + 4); } }
     const mats = rawPtrs(me.p('mat'), me.int('totcol') || 0);
-    return { name: me.name, nv, nf, nc, pos, faceOff, corner, matIdx, uv, uvName, mats, sharp };
+    const blend=attrs.find(a=>a.name==='Color.001'&&a.domain===0);
+    const blendValues=blend?attributeValues(blend,nv*4):null;
+    return { name: me.name, nv, nf, nc, pos, faceOff, corner, matIdx, uv, uvName, uvLayers, blendValues, mats, sharp };
   }
 
   // Apply the relative key values stored in the scene without executing its
@@ -252,36 +266,52 @@ export function parseBlend(u8) {
     if (nt) {
       const nodes = list(nt.sub('nodes'), 'bNode');
       const links = list(nt.sub('links'), 'bNodeLink');
-      const byP = new Map(nodes.map(n => [n.o, n]));
       const nodeOf = pt2 => { const b = block(pt2); return b ? new V('bNode', b.data) : null; };
       const sockName = pt2 => { const b = block(pt2); return b ? new V('bNodeSocket', b.data).str('name') : ''; };
-      const outLinks = n => links.filter(l => { const b = block(l.p('fromnode')); return b && b.data === n.o; });
-      // Principled base values
+      const outLinks = n => links.filter(l => nodeOf(l.p('fromnode'))?.o === n.o);
+      const inputs = (n) => list(n.sub('inputs'),'bNodeSocket');
+      const principled=nodes.find(n=>n.str('idname')==='ShaderNodeBsdfPrincipled');
+      if(principled){
+        const defaults=out.principled={};
+        for(const socket of inputs(principled)){
+          const label=socket.str('name'),value=view(socket.p('default_value'));
+          if(!value)continue;
+          if(['Alpha','Roughness','Metallic','Emission Strength','Transmission Weight'].includes(label)&&value.s.name==='bNodeSocketValueFloat')defaults[label]=value.float('value');
+          if(['Base Color','Emission Color'].includes(label)&&value.s.name==='bNodeSocketValueRGBA')defaults[label]=value.floats('value');
+        }
+      }
       for (const n of nodes) {
         if (n.str('idname') !== 'ShaderNodeTexImage') continue;
         const img = readImage(n.p('id')); if (!img) continue;
-        // walk downstream up to 4 hops to see what this image feeds
-        let role = '', frontier = [n], hops = 0, viaNormal = false;
-        while (frontier.length && hops++ < 4 && !role) {
-          const nx = [];
-          for (const f of frontier) for (const l of outLinks(f)) {
-            const to = nodeOf(l.p('tonode')); if (!to) continue;
-            const idn = to.str('idname'), sn = sockName(l.p('tosock'));
-            if (idn === 'ShaderNodeNormalMap') viaNormal = true;
-            if (idn === 'ShaderNodeBsdfPrincipled') {
-              if (/^base color$|^color$/i.test(sn)) role = 'map';
-              else if (/^normal$/i.test(sn)) role = viaNormal ? 'normalMap' : 'bumpMap';
-              else if (/^roughness$/i.test(sn)) role = 'roughnessMap';
-              else if (/^metallic$/i.test(sn)) role = 'metalnessMap';
-              else if (/^alpha$/i.test(sn)) role = 'alphaMap';
-              else if (/emission/i.test(sn)) role = 'emissiveMap';
-              else role = 'other:' + sn;
-            } else if (idn === 'ShaderNodeOutputMaterial') role = /displacement/i.test(sn) ? 'displacement' : 'map';
-            else nx.push(to);
+        const uvLink=links.find(l=>nodeOf(l.p('tonode'))?.o===n.o&&sockName(l.p('tosock'))==='Vector');
+        const uvNode=uvLink&&nodeOf(uvLink.p('fromnode'));
+        const uvName=uvNode?.str('idname')==='ShaderNodeUVMap'?viewAs(uvNode.p('storage'),'NodeShaderUVMap')?.str('uv_map')||'':'';
+        const roles=new Map(), visited=new Set();
+        const frontier=[{n,viaNormal:false,viaBump:false,source:'',hops:0}];
+        while(frontier.length){
+          const f=frontier.shift();if(f.hops>=10)continue;
+          for(const l of outLinks(f.n)){
+            const to=nodeOf(l.p('tonode'));if(!to)continue;
+            const id=to.str('idname'),sn=sockName(l.p('tosock')),source=f.source||sockName(l.p('fromsock'));
+            const normal=f.viaNormal||id==='ShaderNodeNormalMap',bump=f.viaBump||id==='ShaderNodeBump';
+            const key=[to.o,sn,source,normal,bump].join('|');if(visited.has(key))continue;visited.add(key);
+            let role='';
+            if(id==='ShaderNodeBsdfPrincipled'){
+              if(/^base color$|^color$/i.test(sn))role='map';
+              else if(sn==='Normal'||sn==='Coat Normal')role=normal?'normalMap':bump?'bumpMap':'other:'+sn;
+              else if(sn==='Roughness')role='roughnessMap';
+              else if(sn==='Metallic')role='metalnessMap';
+              else if(sn==='Alpha')role='alphaMap';
+              else if(sn==='Emission Color')role='emissiveMap';
+            }else if(id==='ShaderNodeGroup'&&/DAZ Transparent/i.test(to.str('name'))&&sn==='Fac')role='alphaMap';
+            else if(id==='ShaderNodeOutputMaterial'&&sn==='Displacement')role='displacement';
+            else frontier.push({n:to,viaNormal:normal,viaBump:bump,source,hops:f.hops+1});
+            if(role&&!roles.has(role))roles.set(role,source);
           }
-          frontier = nx;
         }
-        out.tex.push({ role: role || (viaNormal ? 'normalMap' : ''), img, node: n.str('name') });
+        const preference=['map','alphaMap','normalMap','bumpMap','roughnessMap','metalnessMap','emissiveMap','displacement'];
+        const role=preference.find(r=>roles.has(r))||'';
+        out.tex.push({ role, roles:[...roles.keys()], alphaSource:roles.get('alphaMap')||'', img, node:n.str('name'), uvName });
       }
     }
     return out;
