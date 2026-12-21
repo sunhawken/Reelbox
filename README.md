@@ -27,3 +27,20 @@ Every push to `main` builds the APK and publishes it as a new release (`v1.0.<bu
 To keep one signing key across releases, add repo secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD` and `KEY_ALIAS`.
 
 Built with three.js (MIT). Demo model: three.js example "Samba Dancing" (Mixamo).
+
+## Large Blender scenes (including Ranni The Thicc 2.0)
+
+The lightweight reader now recognizes the Blender 5.x file header and 64-bit block IDs. Very large or complex files need the **Blender conversion** path because they can exhaust a phone or WebView's memory. The original Ranni 2.0 file is approximately 974 MiB compressed and 1.7 GiB uncompressed; it is not bundled with Reelbox.
+
+1. On Windows, install **Blender 5.1 or newer** and download/extract your .blend locally.
+2. Open Reelbox → Model → **Blender conversion** (or open a large .blend through the normal file picker). Reelbox locates Blender automatically or asks you to select blender.exe.
+3. Choose **Character / visible model** for Ranni's saved visible character, or **Entire visible scene** to include the visible surroundings. Hidden variants, collision proxies and excluded collections are not deliberately enabled. Use 1K or 2K textures for a phone; 4K may require substantial GPU RAM.
+4. Reelbox opens the temporary, self-contained GLB and adds it to Recent. Select **Save GLB for Android** to save a portable copy, or use the existing phone link to send the converted model to Android.
+
+The conversion is local and does not overwrite the .blend, execute its Python scripts, or upload the asset. It evaluates the saved scene, exports skinning and bone transforms, applies non-armature modifiers (subdivision capped at one viewport level), and exports glTF-compatible materials and packed images. **Export animations** is optional and can take considerable time. Blender-only procedural material graphs, driver scripts, live simulation, and editable shape-key stacks are not reproduced exactly by GLB; the saved evaluated geometry is favored. Missing external files and invalid/uncached modifiers remain source-file limitations. Android opens the converted GLB, not the original massive scene directly.
+
+Advanced / command-line conversion:
+
+    blender -b --factory-startup --disable-autoexec "input.blend" --python-exit-code 1 --python desktop/tools/convert_blend.py -- "output.glb" --scope character --texture-size 1024
+
+Use --scope scene for all visible meshes, or add --animations for active-action export. Run regression tests with node --test tests/*.test.*.

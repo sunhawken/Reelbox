@@ -164,6 +164,8 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
     <section class="pane on" data-pane="model">
       <div class="libwrap" style="display:none"><div class="lbl"><span>Recent models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
       <div class="row"><button class="btn pri" id="mZip">Import ZIP</button><button class="btn" id="mOpen">Open files</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
+      <div class="row" id="nativeBlend" style="display:none"><button class="btn" id="mBlend">Blender conversion</button><select id="blendScope" aria-label="Blender import scope"><option value="character">Character / visible model</option><option value="scene">Entire visible scene</option></select><label><input type="checkbox" id="blendAnimations"> Export animations</label></div>
+      <button class="btn" id="saveGlb" style="display:none">Save GLB for Android</button>
       <details class="dl" id="dlWrap" hidden>
         <summary><span>From Downloads</span><span id="dlCount" class="note"></span></summary>
         <div id="dlBody"></div>
@@ -422,6 +424,7 @@ import {LiveCapture} from './lib/live.js';
 import {BodySolver,VRSession} from './lib/vr.js';
 import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
+import {BLEND_INPUT_LIMIT} from './lib/blend-compression.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
 import {applySkin,updateSkinLight} from './lib/skin.js';
@@ -655,6 +658,10 @@ async function parseModel(buf,name){
 }
 
 function setupCharacter(){
+  if(!model.character){
+    let ranni=false;model.traverse(o=>{if(/^Ranni[ _]8[._]?1$/i.test(o.name))ranni=true});
+    if(ranni)model.character={name:'RANNI',poses:{},setLook:()=>{}};
+  }
   const profile=model.character, panel=$('islaPanel'),menu=$('islaPose'),controls=$('characterControls');
   panel.hidden=!profile;
   menu.replaceChildren();menu.onchange=null;controls.replaceChildren();
@@ -673,7 +680,10 @@ function setupCharacter(){
     if(o.isBone)bones.set(o.name,o);
     if(!o.isMesh)return;
     for(const mat of mats(o))if(mat)materials.add(mat);
-    const part=/HAIR/.test(o.name)?'Hair':/PIERCE/.test(o.name)?'Jewelry':/CLAW|NAIL/.test(o.name)?'Claws / nails':/EAR_FLUFF/.test(o.name)?'Ear fluff':null;
+    const n=o.name.toUpperCase();
+    const part=profile.name==='RANNI'?
+      (/GHOST/.test(n)?'Ghost accessories':/HAT/.test(n)?'Hat':/MANT|CAPE/.test(n)?'Cape':/HAIR/.test(n)?'Hair':/RING/.test(n)?'Ring':/LASH|BROW/.test(n)?'Lashes / brows':/HEAD.PATTERN/.test(n)?'Face markings':null):
+      /HAIR/.test(n)?'Hair':/PIERCE/.test(n)?'Jewelry':/CLAW|NAIL/.test(n)?'Claws / nails':/EAR_FLUFF/.test(n)?'Ear fluff':null;
     if(part){if(!parts.has(part))parts.set(part,[]);parts.get(part).push(o)}
   });
   function add(tag,text,parent=controls){
@@ -832,6 +842,7 @@ async function loadModel(buf,name){
     srcClips=anims.slice();rebuildClips();
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
+    $('saveGlb').style.display=DESK&&/\.glb$/i.test(name)?'':'none';
     setupCharacter();renderStats(st);applyAll();applyEnv();frameView('front');if(S.phys.on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(S.soft.on)getSoft();softUI()},0);
     if(clips.length)playClip(0);
     cleanTextures();
@@ -903,10 +914,10 @@ async function expandZips(list){
     if(!/\.zip$/i.test(f.name)){out.push(f);continue}
     busy(true);$('busy').textContent='Unzipping '+f.name+'…';await new Promise(r=>setTimeout(r,30));
     try{
-      const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)});
+      const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>{if(/\.blend$/i.test(e.name)&&e.originalSize>=BLEND_INPUT_LIMIT)throw Error('Extract large Blender files first');return KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)}});
       let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path}));n++}
       if(!n)toast(f.name+' has no models or textures inside');
-    }catch(e){toast('Couldn’t unzip '+f.name,4000)}
+    }catch(e){toast('Couldn’t unzip '+f.name+': '+(e.message||e),5000)}
     $('busy').textContent='Loading…';busy(false);
   }
   return out;
@@ -1017,12 +1028,28 @@ function openFiles(list,libId){
  return task;
 }
 async function importFiles(list,libId){
+  if(list.some(f=>/\.zip$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT)){toast('Extract large ZIPs on your device first, then use Blender conversion for large Blender scenes.',7000);return}
   for(const f of list){if(/\.zip$/i.test(f.name)){const u8=await bkSniff(f);if(u8){await bkOpen(u8,f.name);list=list.filter(x=>x!==f)}}}
   if(!list.length)return;
   const poseFiles=list.filter(f=>/\.(json|txt)$/i.test(f.name));
   if(poseFiles.length){for(const f of poseFiles)await importPoseText(await f.text(),f.name);list=list.filter(f=>!poseFiles.includes(f));if(!list.length)return}
+  const huge=list.find(f=>/\.blend$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT);
+  if(huge){
+    if(!DESK?.convertBlendFile){toast('Large Blender scene: convert it to GLB with Reelbox for Windows, then open the GLB here.',7000);return}
+    busy(true);$('busy').textContent='Opening Blender conversion…';
+    try{
+      const item=await DESK.convertBlendFile(huge,{textureSize:Math.min(+S.texMax||2048,2048),scope:$('blendScope').value,animations:$('blendAnimations').checked});
+      if(!item)return;
+      const replacement=await readDesktopModel(item);
+      list=list.map(f=>f===huge?replacement:f);
+    }catch(e){toast('Blender conversion: '+(e.message||e),7000);return}
+    finally{busy(false)}
+  }
   const orig=list.slice();
   list=await expandZips(list);
+  if(list.some(f=>/\.blend$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT)){
+    toast('Extract the large .blend from its ZIP, then open it with Blender conversion on Windows.',7000);return;
+  }
   if((libId||orig.some(f=>/\.zip$/i.test(f.name)))&&list.some(f=>/\.(blend|fbx|glb|gltf)$/i.test(f.name))){
     for(const url of files.values())URL.revokeObjectURL(url);files.clear();
   }
@@ -1038,7 +1065,7 @@ async function importFiles(list,libId){
     else{const k=assetPath(f.assetPath||f.webkitRelativePath||f.name);if(files.has(k))URL.revokeObjectURL(files.get(k));files.set(k,URL.createObjectURL(f));tex++}
   }
   if(modelFile){
-    const ok=await loadModel(await modelFile.arrayBuffer(),modelFile.name);
+    let ok=false;try{ok=await loadModel(await modelFile.arrayBuffer(),modelFile.name)}catch(e){toast('Couldn’t allocate enough memory to open this model. Try the Blender conversion at 1K textures.',7000)}
     if(ok&&extra.length)await addAnims(extra,true);
     if(ok){const so=orig.reduce((x,f)=>x+f.size,0),se=list.reduce((x,f)=>x+f.size,0);libRecord(orig,modelFile,libId,orig)}
   }
@@ -1850,7 +1877,7 @@ window.reelDownloadsChanged=()=>{if(AND&&AND.listDownloads&&$('dlWrap').open)dlR
 if(AND&&AND.listDownloads){
   $('dlWrap').hidden=false;
   $('dlWrap').addEventListener('toggle',()=>{if($('dlWrap').open)dlRender()});
-  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it)window.reelOpenUrls([{url:it.url,name:it.name}])});
+  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it){if(/\.blend$/i.test(it.name)&&it.size>=BLEND_INPUT_LIMIT){toast('Convert this large Blender scene on Windows, then open the GLB on Android.',7000);return}window.reelOpenUrls([{url:it.url,name:it.name}])}});
 }
 window.reelOpenUrls=async list=>{
   busy(true);const fs=[];
@@ -2148,7 +2175,29 @@ $('fZip').addEventListener('change',e=>{const l=[...e.target.files];e.target.val
 $('fModel').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
 $('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)addAnims(l)});
 stage.addEventListener('dragover',e=>e.preventDefault());
-if(DESK)DESK.onOpenFiles(list=>openFiles(list.map(f=>new File([f.data],f.name))));
+async function readDesktopModel(item){
+  try{
+    const response=await fetch(item.url);
+    if(!response.ok)throw Error('Could not read the local model');
+    return new File([await response.blob()],item.name);
+  }finally{await DESK.releaseModelUrl(item.url).catch(()=>{})}
+}
+if(DESK){
+  DESK.onOpenFiles(list=>openFiles(list.map(f=>new File([f.data],f.name))));
+  DESK.onOpenUrls(async list=>{
+    try{openFiles(await Promise.all(list.map(readDesktopModel)))}
+    catch(e){toast(e.message||'Could not open model',6000)}
+  });
+  DESK.onBlendProgress(t=>{if(t){busy(true);$('busy').textContent=t}else busy(false)});
+  $('nativeBlend').style.display='flex';
+  $('saveGlb').onclick=()=>{if(lastModel&&/\.glb$/i.test(lastModel.name))saveFile(lastModel.name,new Blob([lastModel.buf],{type:'model/gltf-binary'}))};
+  $('mBlend').onclick=async()=>{
+    try{
+      const item=await DESK.pickBlend({textureSize:+S.texMax||2048,scope:$('blendScope').value,animations:$('blendAnimations').checked});
+      if(item)await openFiles([await readDesktopModel(item)]);
+    }catch(e){toast('Blender conversion: '+(e.message||e),7000)}
+  };
+}
 stage.addEventListener('drop',e=>{e.preventDefault();const l=[...(e.dataTransfer?.files||[])];if(l.length)openFiles(l)});
 canvas.addEventListener('dblclick',()=>{if(!cine.on&&model)frameView('fit')});
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{if(model)frameView(b.dataset.view)}));
