@@ -24,7 +24,7 @@ export function createRanniCompactor({maxBytes=180*MiB,maxImageBytes=80*MiB,resi
   const meshes=new Set(),rigs=new Set(),mats=new Set(),images=new Set(),keys=new Set();
   let group='',selected=false,rawRefs=new Set(),matRef=0n,header=new Uint8Array(17),got=0,fileHead=false,body=null,
     blockLength=0,bodyAt=0,keep=false,kind='',done=false,read=0,retained=0,count=0,dna=null;
-  let chosenMeshes=0,chosenRigs=0,chosenImages=0; const breakdown={};
+  let chosenMeshes=0,chosenRigs=0,chosenImages=0,imageName=''; const breakdown={};
   // Chunked output prevents hundreds of thousands of per-weight Uint8Array
   // objects and bounds memory. Even discarded blocks are validated.
   const pages=[],imageBlocks=[],pending=[];let endBlock=null,imageStored=0;let page=new Uint8Array(1*MiB),used=0;
@@ -50,7 +50,7 @@ export function createRanniCompactor({maxBytes=180*MiB,maxImageBytes=80*MiB,resi
         group==='ME'&&(sdna===0||[73,74,75,160,330,331,686].includes(sdna))||
         group==='AR'&&sdna===62||
         group==='KE'&&(sdna===243||sdna===0&&rawRefs.has(old))||
-        group==='MA'&&(sdna===0&&blockLength<=65536||sdna>=466&&sdna<=479||sdna===531)||
+        group==='MA'&&(sdna===0&&blockLength<=65536||sdna>=466&&sdna<=479||[531,562,563].includes(sdna))||
         group==='IM'&&([238,696].includes(sdna)||sdna===0&&blockLength<=maxImageBytes)
       );
     }
@@ -69,7 +69,7 @@ export function createRanniCompactor({maxBytes=180*MiB,maxImageBytes=80*MiB,resi
       }else if(kind==='ME'){
         selected=true;matRef=ptr(body,424);rawRefs.add(matRef);const key=ptr(body,416);if(key)keys.add(key);
       }else if(kind==='AR'||kind==='KE'||kind==='MA'||kind==='IM'){
-        selected=true;if(kind==='IM')chosenImages++;
+        selected=true;if(kind==='IM'){chosenImages++;imageName=str(body,40,258).slice(2)}
       }else if(kind==='DNA1'){dna=body.slice()}
       else if(kind==='DATA'){
         if((group==='OB'||group==='ME')&&old===matRef)collectMats(body);
@@ -87,8 +87,9 @@ export function createRanniCompactor({maxBytes=180*MiB,maxImageBytes=80*MiB,resi
           // Image payloads can be tens of MiB. Decode one at a time in the
           // worker, then store a smaller texture before continuing.
           if(resizeImage&&kind==='DATA'&&sdna===0&&body.length>8192){
+            const currentImage=imageName;
             pending.push(async()=>{
-              try{const small=await resizeImage(entry.b);if(small?.length){entry.b=small;new DataView(entry.h.buffer).setBigUint64(16,BigInt(small.length),true)}
+              try{const small=await resizeImage(entry.b,currentImage);if(small?.length){entry.b=small;new DataView(entry.h.buffer).setBigUint64(16,BigInt(small.length),true)}
                 else if(entry.b.length>2*MiB)entry.b=new Uint8Array();
               }catch(_){if(entry.b.length>2*MiB)entry.b=new Uint8Array()}
               new DataView(entry.h.buffer).setBigUint64(16,BigInt(entry.b.length),true);
