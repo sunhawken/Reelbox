@@ -9,7 +9,7 @@ const MESHES=new Set(['3DL_Valentina_Brows Mesh','BS Eyelashes','Genesis 8.1 Fem
   'Ranni 8.1  Both Futa/Normal Combine (For alter rendering)','Ranni Ghost Face','Ranni Ghost Hair',
   'Ranni Hair Mesh','Ranni Hat','Ranni Head pattern','Ranni Mant Mesh','Ranni Ring',
   'Refined Lingerie II Stockings for Genesis 8 Mesh']);
-const FACIAL=/^(Basic|Basis|facs_cbs_EyeBlink(?:Left|Right)_div2|facs_bs_Mouth(?:Smile|Frown)(?:Left|Right)_div2|facs_BrowDown(?:Left|Right)|facs_cbs_JawOpen_div2|Eye Close|Smile 1|Mouth Open 1|Frow 1)$/;
+const FACIAL=/^(Basic|Basis|facs_cbs_EyeBlink(?:Left|Right)_div2|facs_bs_Mouth(?:Smile|Frown)(?:Left|Right)_div2|facs_BrowDown(?:Left|Right)|facs_cbs_JawOpen_div2|Eye Close|Smile 1|Mouth Open 1|Frow 1|Shaft Forward|Shaft Back|Dick Detail [123])$/;
 const FILE_HEADER='BLENDER17-01v0501';
 const ptr=(a,i)=>new DataView(a.buffer,a.byteOffset,a.byteLength).getBigUint64(i,true);
 const int=(a,i)=>new DataView(a.buffer,a.byteOffset,a.byteLength).getInt32(i,true);

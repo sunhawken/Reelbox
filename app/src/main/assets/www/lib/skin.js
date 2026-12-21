@@ -2,6 +2,8 @@
 // translucency (backlit glow), rim light, oil iridescence, reflections, emission, tint.
 // Swaps materials for MeshPhysicalMaterial copies while active; restores originals when off.
 import * as THREE from 'three';
+import {isRanniModel} from './ranni-rig.js';
+import {applyRanniSkin,ranniSkinLight} from './ranni-effects.js';
 
 export const skinUniforms = {
   uRimColor: { value: new THREE.Color(1, 0.85, 0.8) }, uRimStr: { value: 0 }, uRimPow: { value: 3 },
@@ -53,6 +55,7 @@ function toPhysical(m) {
 }
 export function applySkin(model, cfg) {
   if (!model) return;
+  if(isRanniModel(model)){applyRanniSkin(model,cfg);return}
   skinUniforms.uRimStr.value = cfg.on ? cfg.rim * 1.5 : 0; skinUniforms.uRimPow.value = cfg.rimPow; skinUniforms.uRimColor.value.set(cfg.rimColor);
   skinUniforms.uTransStr.value = cfg.on ? cfg.trans * 1.4 : 0; skinUniforms.uTransColor.value.set(cfg.transColor);
   model.traverse(o => {
@@ -86,4 +89,4 @@ export function applySkin(model, cfg) {
     o.material = arr ? next : next[0];
   });
 }
-export function updateSkinLight(dirWorld, camera) { skinUniforms.uLDir.value.copy(dirWorld).transformDirection(camera.matrixWorldInverse); }
+export function updateSkinLight(dirWorld, camera) { skinUniforms.uLDir.value.copy(dirWorld).transformDirection(camera.matrixWorldInverse);ranniSkinLight.value.copy(skinUniforms.uLDir.value); }
