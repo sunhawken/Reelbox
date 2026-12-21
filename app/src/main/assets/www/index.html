@@ -74,7 +74,7 @@ body.cine #fxPanel{display:none}
   </div>
   <div id="empty">
     <h2>Drop in a model</h2>
-    <p>Open an FBX, GLB or Blender .blend — or a ZIP with the model and its textures inside. Loose texture images picked alongside attach automatically too.</p>
+    <p>Open an FBX, GLB or Blender .blend — including the original Ranni 2.0 file — or a ZIP with the model and textures.</p>
     <div class="row"><button class="btn pri" id="eOpen">Open files</button><button class="btn" id="eDemo">Try the demo dancer</button></div>
   </div>
   <div id="fxPanel" hidden>
@@ -469,6 +469,7 @@ import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
 import {prepareRanni, ranniPart, makeRanniExpressions} from './lib/ranni-profile.js';
 import {BLEND_INPUT_LIMIT} from './lib/blend-compression.js';
+import {isRanniFilename} from './lib/ranni-stream.js';
 import {Poser,PARTS} from './lib/pose.js';
 import {Pillow,WaterDrips,FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from './lib/fx.js';
 import {applySkin,updateSkinLight} from './lib/skin.js';
@@ -1079,6 +1080,24 @@ function openFiles(list,libId){
  importQueue=task.catch(()=>{});
  return task;
 }
+// Stream the source file in a worker; the original is never copied into a JS
+// ArrayBuffer. Cache only a bounded viewer subset in Reelbox's private library.
+async function directRanni(file,url,name){
+  busy(true);$('busy').textContent='Streaming Ranni Blender data…';
+  const worker=new Worker(new URL('./lib/ranni-stream-worker.js',import.meta.url),{type:'module'});
+  try{
+    const data=await new Promise((res,rej)=>{
+      worker.onmessage=e=>{
+        if(e.data.error){rej(Error(e.data.error));return}
+        if(e.data.progress){$('busy').textContent='Reading Ranni · '+Math.round(e.data.progress.raw/1048576)+' MiB unpacked';return}
+        if(e.data.data)res(e.data.data);
+      };
+      worker.onerror=e=>rej(Error(e.message||'Android direct import worker failed'));
+      worker.postMessage(file?{file}:{url});
+    });
+    return new File([data],name.replace(/\.blend$/i,'-Reelbox-mobile.blend'),{type:'application/octet-stream'});
+  }finally{worker.terminate();busy(false)}
+}
 async function importFiles(list,libId){
   if(list.some(f=>/\.zip$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT)){toast('Extract large ZIPs on your device first, then use Blender conversion for large Blender scenes.',7000);return}
   for(const f of list){if(/\.zip$/i.test(f.name)){const u8=await bkSniff(f);if(u8){await bkOpen(u8,f.name);list=list.filter(x=>x!==f)}}}
@@ -1087,7 +1106,10 @@ async function importFiles(list,libId){
   if(poseFiles.length){for(const f of poseFiles)await importPoseText(await f.text(),f.name);list=list.filter(f=>!poseFiles.includes(f));if(!list.length)return}
   const huge=list.find(f=>/\.blend$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT);
   if(huge){
-    if(!DESK?.convertBlendFile){toast('Large Blender scene: convert it to GLB with Reelbox for Windows, then open the GLB here.',7000);return}
+    if(!DESK?.convertBlendFile){
+      try{const compact=await directRanni(huge,null,huge.name);list=list.map(f=>f===huge?compact:f)}
+      catch(e){toast('Direct Ranni import: '+(e.message||e),9000);return}
+    }else{
     busy(true);$('busy').textContent='Opening Blender conversion…';
     try{
       const item=await DESK.convertBlendFile(huge,{textureSize:Math.min(+S.texMax||2048,2048),scope:$('blendScope').value,animations:$('blendAnimations').checked,expressions:$('blendExpressions').checked,frameStep:+$('blendFrameStep').value});
@@ -1096,6 +1118,7 @@ async function importFiles(list,libId){
       list=list.map(f=>f===huge?replacement:f);
     }catch(e){toast('Blender conversion: '+(e.message||e),7000);return}
     finally{busy(false)}
+    }
   }
   const orig=list.slice();
   list=await expandZips(list);
@@ -2083,12 +2106,12 @@ window.reelDownloadsChanged=()=>{if(AND&&AND.listDownloads&&$('dlWrap').open)dlR
 if(AND&&AND.listDownloads){
   $('dlWrap').hidden=false;
   $('dlWrap').addEventListener('toggle',()=>{if($('dlWrap').open)dlRender()});
-  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it){if(/\.blend$/i.test(it.name)&&it.size>=BLEND_INPUT_LIMIT){toast('Convert this large Blender scene on Windows, then open the GLB on Android.',7000);return}window.reelOpenUrls([{url:it.url,name:it.name}])}});
+  $('dlBody').addEventListener('click',e=>{const b=e.target.closest('.di');if(!b)return;const it=dlItems[+b.dataset.i];if(it){window.reelOpenUrls([{url:it.url,name:it.name,size:it.size}])}});
 }
 window.reelOpenUrls=async list=>{
   busy(true);const fs=[];
-  try{for(const it of list){const r=await fetch(it.url);if(!r.ok)continue;const length=Number(r.headers.get('content-length')||it.size||0);if(length>=BLEND_INPUT_LIMIT&&/\.(blend|zip)$/i.test(it.name||'')){toast('Large Blender or ZIP file: extract and convert locally before importing.',7000);continue}const b=await r.blob();fs.push(new File([b],await sniffName(it.name||'file',b)))}}
-  catch(e){toast('Couldn’t read the shared file')}
+  try{for(const it of list){if((isRanniFilename(it.name)||/\.blend$/i.test(it.name)&&it.size>=BLEND_INPUT_LIMIT)&&!/-Reelbox-mobile\.blend$/i.test(it.name)){fs.push(await directRanni(null,it.url,it.name));continue}const r=await fetch(it.url);if(!r.ok)continue;const length=Number(r.headers.get('content-length')||it.size||0);if(length>=BLEND_INPUT_LIMIT&&/\.(blend|zip)$/i.test(it.name||'')){toast('Large Blender or ZIP file: extract and convert locally before importing.',7000);continue}const b=await r.blob();fs.push(new File([b],await sniffName(it.name||'file',b)))}}
+  catch(e){toast('Couldn’t read the shared file: '+(e.message||e),7000)}
   busy(false);
   if(fs.length)openFiles(fs);else toast('Nothing could be opened from that file');
 };
