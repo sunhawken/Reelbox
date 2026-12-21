@@ -16,7 +16,9 @@ export function parseBlend(u8) {
   const cstr = (o, n) => { let e = o; while (e < o + n && u8[e]) e++; return new TextDecoder('utf-8').decode(u8.subarray(o, e)); };
 
   // ---- file blocks ----
-  const blocks = [], byPtr = new Map();
+  const blocks = [], byPtr = new Map(), scopedPtrs = new Map();
+  let group = 0, activeScope = 0;
+  const scoped=(g,fn)=>{const old=activeScope;activeScope=g;try{return fn()}finally{activeScope=old}};
   let off = modern ? 17 : 12, dna = null;
   const bh = modern ? 32 : 16 + P;
   while (off + bh <= u8.length) {
@@ -24,7 +26,9 @@ export function parseBlend(u8) {
     const sdna = i32(modern ? off + 4 : off + 8 + P), count = i32(modern ? off + 24 : off + 12 + P), data = off + bh;
     if (code === 'ENDB') break;
     if(len<0||data+len>u8.length)throw Error('Invalid Blender block length');
-    const b = { code, len, old, sdna, count, data };
+    if (code !== 'DATA') group=data;
+    const b = { code, len, old, sdna, count, data, group };
+    if(modern && code==='DATA' && old){let map=scopedPtrs.get(group);if(!map)scopedPtrs.set(group,map=new Map());map.set(old,b)}
     if (blocks.length >= 1000000) throw new Error('Complex Blender scene: use Blender conversion on Windows, or import a converted GLB');
     blocks.push(b); if (old) byPtr.set(old, b);
     if (code === 'DNA1') dna = b;
@@ -74,30 +78,30 @@ export function parseBlend(u8) {
 
   // ---- struct views ----
   class V {
-    constructor(s, o) { this.s = typeof s === 'string' ? sByName.get(s) : s; this.o = o; }
+    constructor(s, o, group=activeScope) { this.s = typeof s === 'string' ? sByName.get(s) : s; this.o = o; this.group=group; }
     has(f) { return this.s.fields.has(f); }
     f(f) { const d = this.s.fields.get(f); if (!d) return undefined; return d; }
-    int(f) { const d = this.f(f); if (!d) return undefined; const o = this.o + d.off; return d.type === 'short' ? i16(o) : d.type === 'char' || d.type === 'uchar' ? u8[o] : i32(o); }
+    int(f) { const d = this.f(f); if (!d) return undefined; const o = this.o + d.off; return ['short','ushort','int16_t','uint16_t'].includes(d.type) ? i16(o) : ['char','uchar','int8_t','uint8_t'].includes(d.type) ? u8[o] : i32(o); }
     float(f) { const d = this.f(f); return d ? f32(this.o + d.off) : undefined; }
     floats(f) { const d = this.f(f); if (!d) return null; const a = []; for (let i = 0; i < d.n; i++) a.push(f32(this.o + d.off + i * 4)); return a; }
     p(f) { const d = this.f(f); return d ? ptr(this.o + d.off) : 0; }
     str(f) { const d = this.f(f); return d ? cstr(this.o + d.off, d.n) : ''; }
-    sub(f) { const d = this.f(f); return d ? new V(d.type, this.o + d.off) : null; }
+    sub(f) { const d = this.f(f); return d ? new V(d.type, this.o + d.off,this.group) : null; }
     get name() { const id = this.sub('id'); return id ? id.str('name').slice(2) : ''; }
   }
-  const block = pt => pt ? byPtr.get(pt) : null;
-  const view = pt => { const b = block(pt); return b ? new V(structs[b.sdna], b.data) : null; };
-  const viewAs = (pt, sname) => { const b = block(pt); return b ? new V(sname, b.data) : null; };
+  const block = pt => pt ? scopedPtrs.get(activeScope)?.get(pt)||byPtr.get(pt) : null;
+  const view = pt => { const b = block(pt); return b ? new V(structs[b.sdna], b.data,b.group) : null; };
+  const viewAs = (pt, sname) => { const b = block(pt); return b ? new V(sname, b.data,b.group) : null; };
   function list(lb, sname) { // ListBase -> views
     const out = []; let pt = lb ? lb.p('first') : 0, guard = 0;
     while (pt && guard++ < 100000) { const v = sname ? viewAs(pt, sname) : view(pt); if (!v) break; out.push(v); pt = v.p('next'); }
     return out;
   }
-  const ofCode = code => blocks.filter(b => b.code === code).map(b => new V(structs[b.sdna], b.data));
+  const ofCode = code => blocks.filter(b => b.code === code).map(b => Object.assign(new V(structs[b.sdna], b.data,b.group),{old:b.old}));
   const rawF32 = (pt, n) => { const b = block(pt); if (!b) return null; const c = Math.min(n, b.len >> 2); const a = new Float32Array(c); for (let i = 0; i < c; i++) a[i] = f32(b.data + i * 4); return a; };
   const rawI32 = (pt, n) => { const b = block(pt); if (!b) return null; const c = Math.min(n, b.len >> 2); const a = new Int32Array(c); for (let i = 0; i < c; i++) a[i] = i32(b.data + i * 4); return a; };
   const rawPtrs = (pt, n) => { const b = block(pt); if (!b) return []; const a = []; for (let i = 0; i < n && i * P < b.len; i++) a.push(ptr(b.data + i * P)); return a; };
-  const bytes = (pt) => { const b = block(pt); return b ? u8.subarray(b.data, b.data + b.len) : null; };
+  const bytes = (pt) => { const b = block(pt); return b && b.len ? u8.subarray(b.data, b.data + b.len) : null; };
 
   // ---- CustomData layers ----
   function layers(cd) {
@@ -109,22 +113,52 @@ export function parseBlend(u8) {
     return out;
   }
 
+  function modernAttributes(me) {
+    const store=me.sub('attribute_storage');
+    if(!store)return [];
+    const b=block(store.p('dna_attributes')),S=sByName.get('Attribute');
+    const n=store.int('dna_attributes_num');
+    if(!b||!S||n<0||n>1024||n*S.size>b.len)return [];
+    const out=[];
+    for(let i=0;i<n;i++){
+      const at=new V(S,b.data+i*S.size),nameB=block(at.p('name'));
+      const name=nameB?cstr(nameB.data,nameB.len):'';
+      const row=view(at.p('data'));
+      if(!row)continue;
+      out.push({name,type:at.int('data_type'),domain:at.int('domain'),data:row.p('data'),single:row.s.name==='AttributeSingle'||!!row.int('is_single')});
+    }
+    return out;
+  }
+  function attributeValues(a,n,int=false){
+    if(!a)return null;
+    const get=int?rawI32:rawF32;
+    if(!a.single)return get(a.data,n);
+    const b=block(a.data);if(!b||b.len<4)return null;
+    const width=Math.min(b.len>>2,n),one=get(a.data,width);
+    const values=int?new Int32Array(n):new Float32Array(n);
+    for(let i=0;i<n;i++)values[i]=one[i%width];
+    return values;
+  }
   // ---- meshes ----
-  function readMesh(me) {
+  function readMesh(me) { return scoped(me.group,()=>readMeshScoped(me)); }
+  function readMeshScoped(me) {
     const nv = me.int('verts_num') ?? me.int('totvert');
     const nf = me.int('faces_num') ?? me.int('totpoly');
     const nc = me.int('corners_num') ?? me.int('totloop');
     const vL = layers(me.sub('vert_data') || me.sub('vdata'));
     const lL = layers(me.sub('corner_data') || me.sub('ldata'));
     const fL = layers(me.sub('face_data') || me.sub('pdata'));
+    const attrs=modernAttributes(me);
     let pos = null, faceOff = null, corner = null, matIdx = null;
     const pl = vL.find(l => l.name === 'position');
-    if (pl) pos = rawF32(pl.data, nv * 3);
+    if (attrs.length)pos=attributeValues(attrs.find(a=>a.name==='position'),nv*3);
+    if (!pos&&pl) pos = rawF32(pl.data, nv * 3);
     else { const mv = vL.find(l => l.type === 0); if (mv) { const s = sByName.get('MVert'), b = block(mv.data); pos = new Float32Array(nv * 3); const co = s.fields.get('co').off; for (let i = 0; i < nv; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = f32(b.data + i * s.size + co + k * 4); } }
     const fo = me.p('face_offset_indices') || me.p('poly_offset_indices');
     if (fo) faceOff = rawI32(fo, nf + 1);
     const cv = lL.find(l => l.name === '.corner_vert');
     if (cv) corner = rawI32(cv.data, nc);
+    if(!corner)corner=attributeValues(attrs.find(a=>a.name==='.corner_vert'),nc,true);
     if (!faceOff || !corner) { // legacy MPoly/MLoop
       const mp = fL.find(l => l.type === 25), ml = lL.find(l => l.type === 26);
       if (mp && ml) {
@@ -135,6 +169,7 @@ export function parseBlend(u8) {
         const vo = sl.fields.get('v').off; for (let i = 0; i < nc; i++) corner[i] = i32(bl.data + i * sl.size + vo);
       }
     }
+    if(!matIdx)matIdx=attributeValues(attrs.find(a=>a.name==='material_index'),nf,true);
     if (!matIdx) { const mi = fL.find(l => l.name === 'material_index'); if (mi) matIdx = rawI32(mi.data, nf); }
     let sharp = null; const sf = fL.find(l => l.name === 'sharp_face');
     if (sf) { const b = block(sf.data); if (b) sharp = u8.subarray(b.data, b.data + Math.min(nf, b.len)); }
@@ -143,16 +178,55 @@ export function parseBlend(u8) {
     const uvs = lL.filter(l => l.type === 49 && !l.name.startsWith('.'));
     const legacy = lL.filter(l => l.type === 16);
     if (uvs.length) { const act = uvs.find(l => (l.v.int('flag') & 0) === 0) || uvs[0]; uv = rawF32(uvs[0].data, nc * 2); uvName = uvs[0].name; }
+    else if(attrs.length){const uvAttr=attrs.find(a=>a.domain===3&&a.type===6&&!a.name.startsWith('.'));if(uvAttr){uvName=uvAttr.name;uv=attributeValues(uvAttr,nc*2)}}
     else if (legacy.length) { const s = sByName.get('MLoopUV'), b = block(legacy[0].data); uv = new Float32Array(nc * 2); const o = s.fields.get('uv').off; for (let i = 0; i < nc; i++) { uv[i * 2] = f32(b.data + i * s.size + o); uv[i * 2 + 1] = f32(b.data + i * s.size + o + 4); } }
     const mats = rawPtrs(me.p('mat'), me.int('totcol') || 0);
     return { name: me.name, nv, nf, nc, pos, faceOff, corner, matIdx, uv, uvName, mats, sharp };
   }
 
+  // Apply the relative key values stored in the scene without executing its
+  // animation drivers. Missing keys remain at the base geometry.
+  function applySavedShapes(me,positions){
+    const key=view(me.p('key'));if(!key||!positions||key.int('type')!==1)return 0;
+    return scoped(key.group,()=>{
+      const rows=list(key.sub('block'),'KeyBlock'),nv=positions.length/3;let count=0;
+      for(let j=1;j<rows.length;j++){
+        const row=rows[j],w=row.float('curval');
+        if(!Number.isFinite(w)||Math.abs(w)<1e-5||Math.abs(w)>4||row.int('totelem')!==nv)continue;
+        const basis=rows[row.int('relative')],base=basis&&rawF32(basis.p('data'),nv*3),target=rawF32(row.p('data'),nv*3);
+        if(!base||!target||base.length!==positions.length||target.length!==positions.length||!base.every(Number.isFinite)||!target.every(Number.isFinite))continue;
+        for(let i=0;i<positions.length;i++)positions[i]+=(target[i]-base[i])*w;
+        count++;
+      }
+      return count;
+    });
+  }
+  function readMorphs(me,nv){
+    const key=view(me.p('key'));if(!key)return [];
+    return scoped(key.group,()=>{
+      const names=new Map([
+        ['facs_cbs_EyeBlinkLeft_div2','Ranni Blink Left'],['facs_cbs_EyeBlinkRight_div2','Ranni Blink Right'],
+        ['facs_bs_MouthSmileLeft_div2','Ranni Smile Left'],['facs_bs_MouthSmileRight_div2','Ranni Smile Right'],
+        ['facs_bs_MouthFrownLeft_div2','Ranni Frown Left'],['facs_bs_MouthFrownRight_div2','Ranni Frown Right'],
+        ['facs_BrowDownLeft','Ranni Brow Down Left'],['facs_BrowDownRight','Ranni Brow Down Right'],
+        ['facs_cbs_JawOpen_div2','Ranni Jaw Open'],['Eye Close','Ghost Blink'],['Smile 1','Ghost Smile'],['Mouth Open 1','Ghost Jaw Open'],['Frow 1','Ghost Frown']]);
+      const rows=list(key.sub('block'),'KeyBlock'),result=[];
+      for(const row of rows){const name=names.get(row.str('name'));if(!name||row.int('totelem')!==nv)continue;
+        const basis=rows[row.int('relative')],base=basis&&rawF32(basis.p('data'),nv*3),target=rawF32(row.p('data'),nv*3);
+        if(!base||!target||base.length!==nv*3||target.length!==base.length)continue;
+        const delta=new Float32Array(base.length);let nonzero=false;
+        for(let i=0;i<base.length;i++){delta[i]=target[i]-base[i];if(Math.abs(delta[i])>1e-7)nonzero=true;}
+        if(nonzero&&delta.every(Number.isFinite))result.push({name,delta});
+      }
+      return result;
+    });
+  }
   // ---- materials / images ----
   const images = new Map();
   function readImage(pt) {
     if (!pt) return null; if (images.has(pt)) return images.get(pt);
-    const im = view(pt); if (!im) return null;
+    const im = view(pt); if (!im) return null;return scoped(im.group,()=>readImageScoped(im,pt));}
+  function readImageScoped(im,pt) {
     let packed = null;const tiles=new Map();
     const pf = viewAs(im.p('packedfile'), 'PackedFile');
     if (pf) packed = bytes(pf.p('data'));
@@ -171,7 +245,8 @@ export function parseBlend(u8) {
     images.set(pt, r); return r;
   }
   function readMaterial(pt) {
-    const m = view(pt); if (!m) return null;
+    const m = view(pt); if (!m) return null;return scoped(m.group,()=>readMaterialScoped(m));}
+  function readMaterialScoped(m) {
     const out = { name: m.name, color: [m.float('r') ?? 0.8, m.float('g') ?? 0.8, m.float('b') ?? 0.8], alpha: m.float('a') ?? 1, rough: m.float('roughness'), metal: m.float('metallic'), tex: [] };
     const nt = view(m.p('nodetree'));
     if (nt) {
@@ -214,17 +289,17 @@ export function parseBlend(u8) {
 
   // ---- objects ----
   const objectsRestrict = new Map();
-  const objects = ofCode('OB').map(ob => {
+  const objects = ofCode('OB').map(ob => scoped(ob.group,()=>{
     objectsRestrict.set(ob.o, ob.int('restrictflag') || 0);
     let mat = ob.floats('object_to_world') || ob.floats('obmat');
     return {
       name: ob.name, type: ob.int('type'), data: ob.p('data'), parent: ob.p('parent'), self: ob.o,
       matrix: mat, loc: ob.floats('loc'), rot: ob.floats('rot'), quat: ob.floats('quat'), size: ob.floats('scale') || ob.floats('size'),
-      rotmode: ob.int('rotmode'), parentinv: ob.floats('parentinv'), hidden: !!((ob.int('visibility_flag') || 0) & 1),
+      rotmode: ob.int('rotmode'), parentinv: ob.floats('parentinv'), parentType:ob.int('partype'), parentBone:ob.str('parsubstr'), old:ob.old, hidden: !!((ob.int('visibility_flag') || 0) & 1),
       matbits: ob.p('matbits') ? bytes(ob.p('matbits')) : null, obmats: rawPtrs(ob.p('mat'), ob.int('totcol') || 0),
       modifiers: list(ob.sub('modifiers')).map(md => { const base = md.sub('modifier'); return { type: base ? base.int('type') : -1, name: base ? base.str('name') : '', v: md }; })
     };
-  });
+  }));
   // ---- render visibility from the scene's collections & view layer ----
   function visibleObjects() {
     const sc = ofCode('SC')[0];
@@ -248,7 +323,8 @@ export function parseBlend(u8) {
   for (const o of objects) o.renders = (!visSet || visSet.has(o.self)) && !(((objectsRestrict.get(o.self)) || 0) & 4);
   // ---- armatures & skin weights ----
   function readArmature(dataPtr) {
-    const arm = view(dataPtr); if (!arm) return null;
+    const arm = view(dataPtr); if (!arm) return null;return scoped(arm.group,()=>readArmatureScoped(arm));}
+  function readArmatureScoped(arm) {
     const bones = [];
     const walk = (lb, parent) => {
       for (const b of list(lb, 'Bone')) {
@@ -260,7 +336,8 @@ export function parseBlend(u8) {
     walk(arm.sub('bonebase'), -1);
     return { name: arm.name, bones };
   }
-  function readWeights(meshView, nv) {
+  function readWeights(meshView, nv) { return scoped(meshView.group,()=>readWeightsScoped(meshView,nv)); }
+  function readWeightsScoped(meshView, nv) {
     const names = list(meshView.sub('vertex_group_names'), 'bDeformGroup').map(g => g.str('name'));
     let b = block(meshView.p('dvert'));
     if (!b) { const dl = layers(meshView.sub('vert_data') || meshView.sub('vdata')).find(l => l.type === 2); if (dl) b = block(dl.data); }
@@ -304,5 +381,5 @@ export function parseBlend(u8) {
     }
     return {names:cage.names,per};
   }
-  return { cageWeights, readArmature, readWeights, version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
+  return { cageWeights, readArmature, readWeights, readMorphs, applySavedShapes, version: ver, ptrSize: P, objects, readMesh, readMaterial, readImage, view, viewAs, block, sByName, blocks };
 }

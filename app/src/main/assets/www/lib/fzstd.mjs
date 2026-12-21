@@ -71,7 +71,7 @@ var rb = function (d, b, n) {
 };
 var b4 = function (d, b) { return (d[b] | (d[b + 1] << 8) | (d[b + 2] << 16) | (d[b + 3] << 24)) >>> 0; };
 // read Zstandard frame header
-var rzfh = function (dat, w) {
+var rzfh = function (dat, w, maxWindow) {
     var n3 = dat[0] | (dat[1] << 8) | (dat[2] << 16);
     if (n3 == 0x2FB528 && dat[3] == 253) {
         // Zstandard
@@ -90,15 +90,17 @@ var rzfh = function (dat, w) {
         // frame size bytes
         var fsb = fcf ? (1 << fcf) : ss;
         // frame source size
-        var fss = rb(dat, bt, fsb) + ((fcf == 1) && 256);
+        var fss = 0;
+        for(var fi=0; fi<fsb; fi++) fss += dat[bt+fi]*Math.pow(256,fi);
+        fss += ((fcf == 1) && 256);
         // window size
         var ws = fss;
         if (!ss) {
             // window descriptor
-            var wb = 1 << (10 + (dat[5] >> 3));
-            ws = wb + (wb >> 3) * (dat[5] & 7);
+            var wb = Math.pow(2,10 + (dat[5] >> 3));
+            ws = wb + (wb / 8) * (dat[5] & 7);
         }
-        if (ws > 2145386496)
+        if (!Number.isSafeInteger(ws) || ws > (maxWindow || 2145386496))
             err(1);
         var buf = new u8((w == 1 ? (fss || ws) : w ? 0 : ws) + 12);
         buf[0] = 1, buf[4] = 4, buf[8] = 8;
@@ -656,8 +658,9 @@ var Decompress = /*#__PURE__*/ (function () {
      * Creates a Zstandard decompressor
      * @param ondata The handler for stream data
      */
-    function Decompress(ondata) {
+    function Decompress(ondata, maxWindow) {
         this.ondata = ondata;
+        this.maxWindow=maxWindow;
         this.c = [];
         this.l = 0;
         this.z = 0;
@@ -696,7 +699,7 @@ var Decompress = /*#__PURE__*/ (function () {
                 this.c = [];
                 this.l = 0;
             }
-            if (typeof (this.s = rzfh(chunk)) == 'number')
+            if (typeof (this.s = rzfh(chunk,undefined,this.maxWindow)) == 'number')
                 return this.push(chunk, final);
         }
         if (typeof this.s != 'number') {

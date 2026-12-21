@@ -17,6 +17,7 @@ export async function loadBlend(buf, opts = {}) {
   const islana=['ISLANA_BOD','ISLANA_EYE','ISLANA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
   const athena=['ATHENA_BOD','ATHENA_EYES','ATHENA_CLAWS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
   const reinette=['REINETTE_BOD','REINETTE_EYES','REINETTE_NAILS'].every(name=>B.objects.some(o=>o.name===name&&o.type===1));
+  const ranni=B.objects.some(o=>o.name==='Ranni 8.1'&&o.type===25);
   const looks=[],maskColors=[new THREE.Color(0xffffff),new THREE.Color(0xffffff)];
   const root = new THREE.Group();
   root.name = 'blend';
@@ -175,7 +176,7 @@ export async function loadBlend(buf, opts = {}) {
       const want = { map: true, normalMap: false, roughnessMap: false, metalnessMap: false, alphaMap: false, emissiveMap: true };
       const used = new Set();
       // explicit roles first, then name-based guesses for unlinked images
-      const guess = t => t.role || (/diff|albedo|base.?col|color/i.test(t.img.name + t.img.path) ? 'map' : /norm/i.test(t.img.path) ? 'normalMap' : /rough/i.test(t.img.path) ? 'roughnessMap' : /metal/i.test(t.img.path) ? 'metalnessMap' : '');
+      const guess = t => ranni&&/RanniEyes/i.test(t.img.name)?'map':ranni&&/(?:\bAO\b|ambient.?occlusion)/i.test(t.img.name)?'':t.role || (/diff|albedo|base.?col|color/i.test(t.img.name + t.img.path) ? 'map' : /norm/i.test(t.img.path) ? 'normalMap' : /rough/i.test(t.img.path) ? 'roughnessMap' : /metal/i.test(t.img.path) ? 'metalnessMap' : '');
       for (const t of [...m.tex].sort((a,b)=>Number(!!b.role)-Number(!!a.role))) {
         const role = guess(t);
         if (!(role in want) || used.has(role) || /glass/i.test(name) && role === 'map') continue;
@@ -183,14 +184,41 @@ export async function loadBlend(buf, opts = {}) {
         const r = texture(t.img, tile, want[role]);
         if (!r) continue;
         used.add(role);
-        r.pr.then(() => { if (r.holder.tex) { mat[role] = r.holder.tex; if (role === 'map') { mat.color.set(0xffffff); mat.alphaTest = 0.3; } if (role === 'roughnessMap') mat.roughness = 1; if (role === 'metalnessMap') mat.metalness = 1; if (role === 'emissiveMap') mat.emissive.set(0xffffff); mat.needsUpdate = true; } });
+        r.pr.then(() => { if (r.holder.tex) { mat[role] = r.holder.tex; if (role === 'map') { mat.color.set(0xffffff); mat.alphaTest = ranni&&!/hair|lash|brow|ghost/i.test(name)?0:0.3; } if (role === 'roughnessMap') mat.roughness = 1; if (role === 'metalnessMap') mat.metalness = 1; if (role === 'emissiveMap') mat.emissive.set(0xffffff); mat.needsUpdate = true; } });
       }
     }
     matCache.set(key, mat); return mat;
   }
 
+  // 5.1 no longer persists object_to_world in Object. Compose the saved
+  // local transforms with parent-inverse and rest bone parenting.
+  const objectByPtr=new Map(B.objects.map(o=>[o.old,o]));
+  const transforms=new Map(),armData=new Map();
+  function matrixFor(o,visiting=new Set()){
+    if(transforms.has(o))return transforms.get(o).clone();
+    if(o.matrix)return new THREE.Matrix4().fromArray(o.matrix);
+    if(visiting.has(o))return new THREE.Matrix4();visiting.add(o);
+    const position=new THREE.Vector3(...(o.loc||[0,0,0])),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(...(o.size||[1,1,1]));
+    if(o.rotmode===0&&o.quat)rotation.set(o.quat[1],o.quat[2],o.quat[3],o.quat[0]).normalize();
+    else rotation.setFromEuler(new THREE.Euler(...(o.rot||[0,0,0]),['XYZ','XYZ','XZY','YXZ','YZX','ZXY','ZYX'][Math.max(1,Math.min(o.rotmode||1,6))]));
+    const result=new THREE.Matrix4().compose(position,rotation,scale),parent=objectByPtr.get(o.parent);
+    if(parent){
+      const parentMat=matrixFor(parent,visiting);
+      if((o.parentType&15)===7&&parent.type===25&&o.parentBone){
+        if(!armData.has(parent))armData.set(parent,B.readArmature(parent.data));
+        const bone=armData.get(parent)?.bones.find(b=>b.name===o.parentBone);
+        if(bone?.mat){const boneMat=new THREE.Matrix4().fromArray(bone.mat);
+          const h=new THREE.Vector3(...bone.head),t=new THREE.Vector3(...bone.tail);
+          parentMat.multiply(boneMat).multiply(new THREE.Matrix4().makeTranslation(0,h.distanceTo(t),0));
+        }
+      }
+      if(o.parentinv)parentMat.multiply(new THREE.Matrix4().fromArray(o.parentinv));
+      result.premultiply(parentMat);
+    }
+    visiting.delete(o);transforms.set(o,result.clone());return result;
+  }
   // ---- skeletons (Armature modifier -> armature object) ----
-  const armCache = new Map();
+  const armCache = new Map(), boneAttachments=[];
   function armatureFor(o) {
     const md = o.modifiers.find(m => m.type === 8);
     if (!md) return null;
@@ -201,7 +229,7 @@ export async function loadBlend(buf, opts = {}) {
     const A = ao && ao.type === 25 ? B.readArmature(ao.data) : null;
     if (!A || !A.bones.length) { armCache.set(ab.data, null); return null; }
     const group = new THREE.Group(); group.name = ao.name;
-    if (ao.matrix) new THREE.Matrix4().fromArray(ao.matrix).decompose(group.position, group.quaternion, group.scale);
+    if (ao.matrix||ranni)matrixFor(ao).decompose(group.position, group.quaternion, group.scale);
     const bones = A.bones.map(b => { const t = new THREE.Bone(); t.name = b.name; return t; });
     const mats = A.bones.map(b => new THREE.Matrix4().fromArray(b.mat));
     A.bones.forEach((b, i) => {
@@ -227,7 +255,8 @@ export async function loadBlend(buf, opts = {}) {
     if(athena&&(!o.name.startsWith('ATHENA_')||o.name.includes('CAGE')))continue;
     const mv = B.view(o.data); if (!mv) continue;
     const me = B.readMesh(mv);
-    if (!me.pos || !me.faceOff || !me.corner || !me.nf) { info.skipped++; continue; }
+    if (!me.pos || !me.faceOff || !me.corner || !me.nf || me.pos.length!==me.nv*3 || me.faceOff.length!==me.nf+1 || me.corner.length!==me.nc) { info.skipped++; continue; }
+    if(ranni)B.applySavedShapes(mv,me.pos);
     // smooth vertex normals from face normals
     const P = me.pos, vn = new Float32Array(me.nv * 3), fn = new Float32Array(me.nf * 3);
     for (let f = 0; f < me.nf; f++) {
@@ -296,6 +325,17 @@ export async function loadBlend(buf, opts = {}) {
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     if(brow)geo.computeVertexNormals();else geo.normalizeNormals();
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }
+    if(ranni){
+      const rows=B.readMorphs(mv,me.nv);
+      if(rows.length){
+        geo.morphTargetsRelative=true;
+        geo.morphAttributes.position=rows.map(({name,delta})=>{
+          const values=new Float32Array(vcount*3);
+          for(let k=0;k<vcount;k++){const v=src[k]*3;values[k*3]=delta[v];values[k*3+1]=delta[v+1];values[k*3+2]=delta[v+2]}
+          const attr=new THREE.Float32BufferAttribute(values,3);attr.name=name;return attr;
+        });
+      }
+    }
     const deform=athena&&o.modifiers.find(m=>m.type===18)?.v;
     const cage=deform&&B.objects.find(x=>x.self===B.block(deform.p('object'))?.data);
     const arm = armatureFor(cage||o);
@@ -329,16 +369,19 @@ export async function loadBlend(buf, opts = {}) {
       mesh.userData.arm = arm;
     } else mesh = new THREE.Mesh(geo, mats.length === 1 ? mats[0] : mats);
     mesh.name = o.name;
-    if (o.matrix) { mesh.matrixAutoUpdate = true; new THREE.Matrix4().fromArray(o.matrix).decompose(mesh.position, mesh.quaternion, mesh.scale); }
+    if (o.matrix||ranni) { mesh.matrixAutoUpdate = true; matrixFor(o).decompose(mesh.position, mesh.quaternion, mesh.scale); }
+    if(ranni){mesh.userData.reelboxProfile='ranni-2';mesh.updateMorphTargets();}
     root.add(mesh); info.meshes++;
+    if(ranni&&!mesh.isSkinnedMesh&&(o.parentType&15)===7&&o.parentBone)boneAttachments.push({mesh,o});
   }
   if (!info.meshes) throw new Error('No visible meshes found in this .blend');
   // bind skinned meshes at the rest pose
   root.updateMatrixWorld(true);
+  for(const {mesh,o} of boneAttachments){const parent=objectByPtr.get(o.parent),rig=parent&&armCache.get(parent.self),bone=rig?.bones[rig.byName.get(o.parentBone)];if(bone)bone.attach(mesh)}
   for (const a of armCache.values()) if (a) a.skeleton = new THREE.Skeleton(a.bones);
   root.traverse(m => { if (m.isSkinnedMesh) { m.bind(m.userData.arm.skeleton, m.matrixWorld); m.frustumCulled = false; delete m.userData.arm; } });
   if(reinette)attachBellyGem(root);
-  const wrap = new THREE.Group(); wrap.add(root); wrap.userData.blend = info;
+  const wrap = new THREE.Group(); wrap.add(root); wrap.userData.blend = info; if(ranni)wrap.userData.reelboxProfile='ranni-2';
   work.sort((a,b)=>Number(b.srgb)-Number(a.srgb));
   for(let i=0;i<work.length;i++){
     opts.progress?.(i+1,work.length);
