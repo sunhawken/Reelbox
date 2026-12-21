@@ -12,6 +12,14 @@ export const MORPH_GROUPS = [
   ['ghostFrown','Ghost frown',['Ghost Frown']],
   ['ghostJaw','Ghost jaw morph',['Ghost Jaw Open']],
 ];
+export const BODY_VARIANTS=[
+  ['Ranni Shape Variant 1','Variant 1'],['Ranni Shape Variant 2','Variant 2'],['Ranni Shape Variant 3','Variant 3'],
+  ['Ranni Shape Forward','Forward alignment'],['Ranni Shape Back','Back alignment']
+];
+export function setRanniVariant(profile,name){
+  for(const [key] of BODY_VARIANTS)for(const target of profile.morphs?.get(key)||[])
+    target.mesh.morphTargetInfluences[target.index]=key===name?1:target.base;
+}
 const GROUPS=new Set(['Ghost accessories','Hat','Cape','Hair','Ring','Lashes / brows','Face markings']);
 const RIG=/^Ranni[ _]8[._]?1$/i;
 export const originalName=o=>o?.userData?.name||o?.name||'';
@@ -57,7 +65,7 @@ export function prepareRanni(model){
   model.traverse(o=>{
     if(!o.isMesh||!o.morphTargetDictionary||!o.morphTargetInfluences)return;
     for(const [name,index] of Object.entries(o.morphTargetDictionary)){
-      if(!MORPH_GROUPS.some(([, ,names])=>names.includes(name)))continue;
+      if(!MORPH_GROUPS.some(([, ,names])=>names.includes(name))&&!BODY_VARIANTS.some(([key])=>key===name))continue;
       if(!Number.isInteger(index)||index<0||index>=o.morphTargetInfluences.length)continue;
       if(!profile.morphs.has(name))profile.morphs.set(name,[]);
       profile.morphs.get(name).push({mesh:o,index,base:o.morphTargetInfluences[index]||0});

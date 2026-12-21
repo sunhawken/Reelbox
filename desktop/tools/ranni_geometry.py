@@ -19,6 +19,9 @@ FACE = {
     "Ranni Frown Left": "facs_bs_MouthFrownLeft_div2",
     "Ranni Frown Right": "facs_bs_MouthFrownRight_div2",
 }
+BODY_VARIANTS = {"Ranni Shape Forward": "Shaft Forward", "Ranni Shape Back": "Shaft Back",
+                 "Ranni Shape Variant 1": "Dick Detail 1", "Ranni Shape Variant 2": "Dick Detail 2",
+                 "Ranni Shape Variant 3": "Dick Detail 3"}
 GHOST = {"Ghost Blink": "Eye Close", "Ghost Smile": "Smile 1",
          "Ghost Jaw Open": "Mouth Open 1", "Ghost Frown": "Frow 1"}
 
@@ -36,6 +39,8 @@ def part_for(name):
 def expression_keys(obj):
     if 'ghost' in obj.name.lower():
         return GHOST
+    if obj.name.lower().startswith('ranni 8.1') and 'combine' in obj.name.lower():
+        return {**FACE, **BODY_VARIANTS}
     return FACE
 
 def coords(mesh):

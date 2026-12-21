@@ -223,7 +223,7 @@ export function parseBlend(u8) {
         ['facs_bs_MouthSmileLeft_div2','Ranni Smile Left'],['facs_bs_MouthSmileRight_div2','Ranni Smile Right'],
         ['facs_bs_MouthFrownLeft_div2','Ranni Frown Left'],['facs_bs_MouthFrownRight_div2','Ranni Frown Right'],
         ['facs_BrowDownLeft','Ranni Brow Down Left'],['facs_BrowDownRight','Ranni Brow Down Right'],
-        ['facs_cbs_JawOpen_div2','Ranni Jaw Open'],['Eye Close','Ghost Blink'],['Smile 1','Ghost Smile'],['Mouth Open 1','Ghost Jaw Open'],['Frow 1','Ghost Frown']]);
+        ['facs_cbs_JawOpen_div2','Ranni Jaw Open'],['Eye Close','Ghost Blink'],['Smile 1','Ghost Smile'],['Mouth Open 1','Ghost Jaw Open'],['Frow 1','Ghost Frown'],['Shaft Forward','Ranni Shape Forward'],['Shaft Back','Ranni Shape Back'],['Dick Detail 1','Ranni Shape Variant 1'],['Dick Detail 2','Ranni Shape Variant 2'],['Dick Detail 3','Ranni Shape Variant 3']]);
       const rows=list(key.sub('block'),'KeyBlock'),result=[];
       for(const row of rows){const name=names.get(row.str('name'));if(!name||row.int('totelem')!==nv)continue;
         const basis=rows[row.int('relative')],base=basis&&rawF32(basis.p('data'),nv*3),target=rawF32(row.p('data'),nv*3);

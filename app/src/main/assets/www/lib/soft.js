@@ -171,7 +171,12 @@ export class Soft {
     this.pelvis = hipsB; this.down = hipsB && rest(hipsB) ? new V(0, -1, 0).transformDirection(new M().copy(rest(hipsB)).invert()) : null;
     this.apex = { L: S.L.apex, R: S.R.apex };
     this.apexA = calibrated?{L:{sample:S.L.samples},R:{sample:S.R.samples}}:{ L: anchor(hipsB, S.L.apex), R: anchor(hipsB, S.R.apex) };
-    this.feet=Object.fromEntries(sides.map(s=>[s,{b:bone(poser.found['ankle_'+s]),last:null,velocity:0,ready:false}]));
+    this.feet=Object.fromEntries(sides.map(s=>{
+      const b=bone(poser.found['ankle_'+s]),r=b&&rest(b),points=poser.footSamples?.points[s]||[];
+      // Support samples in foot-bone space; avoid judging contact at the ankle.
+      const inv=r&&new M().copy(r).invert(),local=inv?points.map(p=>p.clone().applyMatrix4(inv)):[];
+      return [s,{b,local,last:null,velocity:0,ready:false}];
+    }));
     this.rip = { L: { age: 9, amp: 0, vib: 0, vage: 9, cool: 0, ay: 0 }, R: { age: 9, amp: 0, vib: 0, vage: 9, cool: 0, ay: 0 } };
     this.U = {
       uSoftOff: { value: [new V(), new V(), new V(), new V()] }, uRipL: { value: new THREE.Vector4() }, uRipR: { value: new THREE.Vector4() },
@@ -218,12 +223,41 @@ export class Soft {
     for (const s of ['L', 'R']) {Object.assign(this.rip[s], { age: 9, amp: 0, vib: 0, vage: 9 });if(this.ranni){Object.assign(this.rip[s],{cool:0,ay:0});if(this.feet?.[s])Object.assign(this.feet[s],{last:null,velocity:0,ready:false});}}
   }
   anchorPoint(a,out){return a.sample?this.calibration.samplePoint(a.sample,out):out.copy(a.local).applyMatrix4(a.b.matrixWorld)}
+  // CPU equivalent of the GPU surface displacement for attached particles.
+  // The face normal approximates the smoothed normal used by the shader.
+  deformSurfacePoint(mesh,i,p,n){
+    if(!this.ranni||!this.ok)return p;
+    const a=mesh.geometry.attributes,U=this.U,G=a.aSoftG,T=a.aSoftT,R=a.aSoftR,S=a.aSoftSide;
+    if(!G||!T||!R||!S)return p;
+    const gL=G.getX(i),gR=G.getY(i),tL=T.getX(i),tR=T.getY(i),weight=gL+gR+tL+tR,rw=R.getY(i);
+    if(weight<=.0005&&rw<=.0005)return p;
+    const H=U.uH.value,P=U.uSoftP.value,Q=U.uSoftQ.value,r=S.getX(i)>.5?U.uRipL.value:U.uRipR.value,off=U.uSoftOff.value;
+    let h=0;
+    if(rw>.0005){
+      const dd=R.getX(i)*H,lam=P.x*H,behind=P.y*H*r.x-dd,reach=Q.x*H,m=rw*(1-sstep(reach*.6,reach,dd));
+      if(r.y>0&&behind>0&&lam>0)h+=r.y*Math.exp(-r.x*P.z)*sstep(0,lam*.6,behind)*Math.exp(-behind/(2.6*lam))*m*H*.0042*Math.sin(2*Math.PI*behind/lam);
+      h+=r.w*rw*Math.exp(-Math.pow((R.getX(i)-P.w)/.035,2))*H*.011;
+    }
+    h+=r.z*Math.min(weight,1)*H*.0022;
+    p.addScaledVector(off[0],gL).addScaledVector(off[1],gR).addScaledVector(off[2],tL).addScaledVector(off[3],tR).addScaledVector(n,h);
+    const floor=U.uFloor.value,pen=floor.x+floor.y*H-p.y;
+    if(floor.z>0&&weight>.0005&&pen>0){
+      const k=floor.z*Math.min(weight*2.5,1),c=S.getX(i)>.5?U.uCenL.value:U.uCenR.value,dx=p.x-c.x,dz=p.z-c.z,l=Math.hypot(dx,dz);
+      p.y+=pen*k*.92;if(l>1e-5){p.x+=dx/l*pen*k*.55;p.z+=dz/l*pen*k*.55}
+    }
+    return p;
+  }
+  kick(side='both',amount=1){
+    if(!this.ranni||!this.ok)return;
+    const H=this.H*this.model.matrixWorld.getMaxScaleOnAxis();
+    for(const r of this.reg)if(side==='both'||side===r.s)r.v.y+=H*(r.k==='glute'?.16:.07)*Math.min(1.5,amount);
+  }
   step(dt, cfg) {
     if (!this.ok) return;
     this.patch();
     if (!cfg.on) { this.reset(); return; }
-    if(this.ranni&&dt>.085)this.reset();
-    dt = Math.max(1 / 240, Math.min(dt, 1 / 20));
+    if(this.ranni&&dt>.25)this.reset();
+    dt = Math.max(1 / 240, Math.min(dt, this.ranni?.1:1 / 20));
     const ws = this.model.matrixWorld.getMaxScaleOnAxis(), Hw = this.H * ws, U = this.U, ex = cfg.exag || 1;
     U.uH.value = Hw;
     const tmp = new V();
@@ -257,16 +291,17 @@ export class Soft {
       const R = this.rip[s], r = this.reg[ti];
       R.cool -= dt;
       const ay = r.acc.y;
-      let impact=ay>thr&&ay>R.ay;
+      let impact=ay>thr&&ay>R.ay,impactAmp=Math.min(1.4,Math.max(.18,.3+(ay-thr)/(thr*4)));
       if(this.ranni){
-        const f=this.feet[s],y=f.b?new V().setFromMatrixPosition(f.b.matrixWorld).y:0;
+        const f=this.feet[s],y=f.local.length&&f.b?Math.min(...f.local.map(p=>tmp.copy(p).applyMatrix4(f.b.matrixWorld).y)):f.b?tmp.setFromMatrixPosition(f.b.matrixWorld).y:0;
         const v=f.last==null?0:(y-f.last)/dt;
         // Contact reversal only: ignore arbitrary acceleration of a hip,
         // camera/view changes and timeline jumps.
-        impact=f.ready&&Math.abs(y-f.last)<.09*Hw&&f.velocity<-.10*Hw&&v-f.velocity>.10*Hw&&y<(cfg.floorY||0)+.13*Hw;
+        impact=f.ready&&Math.abs(y-f.last)<.09*Hw&&f.velocity<-.045*Hw&&v-f.velocity>.06*Hw&&y<(cfg.floorY||0)+.055*Hw;
+        impactAmp=Math.min(1.4,Math.max(.25,(v-f.velocity)/Math.max(.2*Hw,1e-6)));
         f.ready=f.last!=null;f.last=y;f.velocity=v;
       }
-      if (impact && R.cool <= 0) { const amp = Math.min(1.4, 0.3 + (ay - thr) / (thr * 4)); if (R.age > 0.25 || amp > R.amp * Math.exp(-R.age * 1.6)) { R.age = 0; R.amp = amp; R.vage = 0; R.vib = amp; } R.cool = 0.28; }
+      if (impact && R.cool <= 0) { const amp = this.ranni?impactAmp:Math.min(1.4, 0.3 + (ay - thr) / (thr * 4)); if (R.age > 0.25 || amp > R.amp * Math.exp(-R.age * 1.6)) { R.age = 0; R.amp = amp; R.vage = 0; R.vib = amp; } R.cool = 0.28; }
       R.ay = ay;
       R.age += dt; R.vage += dt;
       const vib = R.vage < 2 ? R.vib * Math.exp(-R.vage * (9 - 5 * cfg.soft)) * Math.sin(2 * Math.PI * (11 + 8 * (1 - cfg.soft)) * R.vage) : 0;

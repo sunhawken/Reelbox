@@ -2,6 +2,8 @@
 // Linear HDR stage: DOF → Bloom 1 → Glint (Bloom 2) → Glow/Halation (Bloom 3) → tone map + sRGB (OutputPass)
 // Display stage:    Grade (Tone + LUT 1 + LUT 2) → Sharpen → FXAA → Pixel → Vignette → Grain
 import * as THREE from 'three';
+import {isRanniModel,isRanniBody,isRanniStocking} from './ranni-rig.js';
+import {ranniSurfaceFaces,areaFace} from './ranni-effects.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -407,12 +409,16 @@ export class WaterDrips {
     if(this.mesh){this.mesh.count=0;this.mesh.visible=false}
   }
   init(model){
-    this.clear();this.model=model;this.total=0;
+    this.clear();this.model=model;this.total=0;this.ranni=isRanniModel(model);
     model.traverseVisible(m=>{
       if(!m.isMesh||m.isInstancedMesh||!m.geometry?.attributes.position||m.material?.visible===false)return;
-      const idx=m.geometry.index,count=Math.floor((idx||m.geometry.attributes.position).count/3);
+      const idx=m.geometry.index;
+      const surface=this.ranni?ranniSurfaceFaces(m):null;
+      if(this.ranni&&!surface)return;
+      const count=surface?surface.indices.length/3:Math.floor((idx||m.geometry.attributes.position).count/3);
       if(!count)return;
-      const src={m,count,index:i=>idx?idx.getX(i):i,end:this.total+=count};
+      const mass=surface?surface.area*m.matrixWorld.getMaxScaleOnAxis()**2:count;
+      const src={m,count,index:surface?i=>surface.indices[i]:i=>idx?idx.getX(i):i,area:surface?.cdf,end:this.total+=mass};
       src.builder=waterEdges(src);this.sources.push(src);
     });
     if(!this.mesh)this.create();
@@ -422,7 +428,7 @@ export class WaterDrips {
     const x=Math.random()*this.total,src=this.sources.find(s=>s.end>x);
     if(!src)return;
     const u=Math.sqrt(Math.random()),v=Math.random();
-    this.drops.push({src,f:3*Math.floor(Math.random()*src.count),w:new THREE.Vector3(1-u,u*(1-v),u*v),
+    this.drops.push({src,f:3*(src.area?areaFace(src.area,Math.random()*src.area[src.area.length-1]):Math.floor(Math.random()*src.count)),w:new THREE.Vector3(1-u,u*(1-v),u*v),
       p:new THREE.Vector3(),age:0,hold:.12+Math.random()**2*1.9,life:2.5+Math.random()*3,
       size:.3+Math.random()**2*1.13,fall:0,free:false,phase:Math.random()*6.28,speed:0,path:0});
   }
@@ -432,6 +438,12 @@ export class WaterDrips {
     m.getVertexPosition(s.index(f+1),b).applyMatrix4(m.matrixWorld);
     m.getVertexPosition(s.index(f+2),c).applyMatrix4(m.matrixWorld);
     this.tri.getNormal(this.normal);
+    if(this.ranni&&this.soft?.ok){
+      this.soft.deformSurfacePoint(m,s.index(f),a,this.normal);
+      this.soft.deformSurfacePoint(m,s.index(f+1),b,this.normal);
+      this.soft.deformSurfacePoint(m,s.index(f+2),c,this.normal);
+      this.tri.getNormal(this.normal);
+    }
     p.copy(a).multiplyScalar(w.x).addScaledVector(b,w.y).addScaledVector(c,w.z);
     return this.normal.lengthSq()>.5&&Number.isFinite(p.x+p.y+p.z);
   }
@@ -472,7 +484,7 @@ export class WaterDrips {
       this.tri.getBarycoord(this.target.copy(p).addScaledVector(this.down,left),this.goal);
       if(this.goal.getComponent(next%3)<0){d.f=old;w.set(wx,wy,wz);this.sample(d);d.speed=0;break}
     }
-    if(d.path>r*.65&&trail>0&&this.trails.length<480){
+    if(d.path>r*.65&&trail>0&&this.trails.length<(this.ranni?220:480)){
       this.trails.push({src,f:d.f,w:w.clone(),p:p.clone(),age:0,phase:d.phase,size:r*(.2+Math.random()*.22),life:trail*(.38+Math.random()*.5)});
       d.path=0;
     }
@@ -495,7 +507,8 @@ export class WaterDrips {
     }
     t.updateMatrix();this.mesh.setMatrixAt(this.mesh.count++,t.matrix);
   }
-  step(dt,model,height,cfg){
+  step(dt,model,height,cfg,soft=null){
+    this.soft=soft;
     if(!model||!cfg?.on){if(this.model)this.clear();return}
     if(model!==this.model)this.init(model);
     const end=performance.now()+1.4;
@@ -507,7 +520,7 @@ export class WaterDrips {
     mesh.material.uniforms.opacityScale.value=(cfg.opacity??.55)/.55;
     dt=Math.min(.1,Math.max(0,dt))*cfg.speed;
     this.credit+=dt*cfg.rate;
-    const add=Math.min(16,Math.floor(this.credit),160-this.drops.length);
+    const add=Math.min(16,Math.floor(this.credit),(this.ranni?100:160)-this.drops.length);
     this.credit%=1;
     for(let i=0;i<add;i++)this.spawn();
     model.updateMatrixWorld(true);
@@ -519,7 +532,7 @@ export class WaterDrips {
     for(let i=this.drops.length-1;i>=0;i--){
       const d=this.drops[i];d.age+=dt;
       if(d.age>d.life||!d.src.m.visible){this.drops.splice(i,1);continue}
-      const r=height*.0045*cfg.size*d.size;
+      const r=height*(this.ranni?.003:.0045)*cfg.size*d.size;
       if(!d.free){
         if(!this.sample(d)||!this.slide(d,dt,height,r,cfg.trail??1)){this.drops.splice(i,1);continue}
         for(let j=i+1;j<this.drops.length;j++){
@@ -717,6 +730,7 @@ uniform vec3 rbSoft,rbPress;
     }
     model.traverse(m=>{
       if(!m.isMesh||!m.geometry?.attributes.position||m.isInstancedMesh)return;
+      if(isRanniModel(model)&&!isRanniBody(m)&&!isRanniStocking(m))return;
       this.meshes.push(m);
       const g=m.geometry,a=g.attributes.skinIndex,mask=new Float32Array(g.attributes.position.count);
       if(a&&m.skeleton&&this.hands.length){
