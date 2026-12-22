@@ -5,7 +5,7 @@ export const MOONLIT_ID='moonlit';
 export const MOONLIT_DURATION=30;
 export const moonlitStartupEnabled=v=>v===true;
 export const moonlitPhase=t=>((t%MOONLIT_DURATION)+MOONLIT_DURATION)%MOONLIT_DURATION/MOONLIT_DURATION;
-export const CELESTIAL_DEFAULTS=Object.freeze({sky:true,stars:true,nebula:true,horizon:true,particles:true,lighting:true,cameraLock:true,
+export const CELESTIAL_DEFAULTS=Object.freeze({sky:true,stars:true,nebula:true,horizon:true,particles:true,lighting:true,cameraLock:false,
  skyTop:'#1d2e45',skyBottom:'#030613',nebulaColor:'#20446b',starColor:'#aacfff',horizonColor:'#6bb8ff',particleColor:'#92e0ff',
  starDensity:.7,nebulaStrength:1,horizonRadius:.52,horizonX:-.35,horizonY:-.65,horizonGlow:1,particleCount:360,particleSize:1,particleSpeed:1,
  ambientColor:'#426cbb',keyColor:'#8cb8ff',fillColor:'#3459a5',rimColor:'#99ddff',ambient:.42,key:1.45,fill:.54,rim:2.8,exposure:.88,
@@ -65,8 +65,11 @@ void main(){vec2 p=gl_PointCoord-.5;float d=length(p);float alpha=exp(-d*d*29.)*
 }`;
 function rng(seed){return ()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}}
 export class MoonlitArrival{
- constructor({scene,camera,controls,lights,renderer,ground}){
-  this.scene=scene;this.camera=camera;this.controls=controls;this.lights=lights;this.renderer=renderer;this.ground=ground;this.active=false;this.settings=celestialSettings();
+ constructor({scene,camera,controls,lights,renderer,ground,onCameraRelease}){
+  this.scene=scene;this.camera=camera;this.controls=controls;this.lights=lights;this.renderer=renderer;this.ground=ground;this.active=false;this.cameraDriving=false;this.settings=celestialSettings();this.onCameraRelease=onCameraRelease;
+  // OrbitControls emits start for a drag, pinch, pan or wheel. Release the
+  // cinematic camera before the next rendering frame can overwrite input.
+  controls.addEventListener?.('start',()=>this.releaseCamera());
   this.sky=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.ShaderMaterial({uniforms:{uAspect:{value:1},uTime:{value:0},uSkyTop:{value:new THREE.Color()},uSkyBottom:{value:new THREE.Color()},uNebulaColor:{value:new THREE.Color()},uStarColor:{value:new THREE.Color()},uHorizonColor:{value:new THREE.Color()},uSkyLayers:{value:new THREE.Vector4()},uPlanet:{value:new THREE.Vector4()}},vertexShader:skyVertex,fragmentShader:skyFragment,depthWrite:false,depthTest:true,side:THREE.DoubleSide}));
   this.sky.frustumCulled=false;this.sky.renderOrder=-1000;this.sky.visible=false;scene.add(this.sky);
   const n=1200,r=rng(93771),a=new Float32Array(n*3),seed=new Float32Array(n);
@@ -80,7 +83,15 @@ export class MoonlitArrival{
   for(const [name,key] of [['uSkyTop','skyTop'],['uSkyBottom','skyBottom'],['uNebulaColor','nebulaColor'],['uStarColor','starColor'],['uHorizonColor','horizonColor']])u[name].value.set(q[key]);
   u.uSkyLayers.value.set(q.nebula?q.nebulaStrength:0,q.stars?q.starDensity:0,q.horizon?1:0,0);u.uPlanet.value.set(q.horizonX,q.horizonY,q.horizonRadius,q.horizonGlow);
   p.uParticleColor.value.set(q.particleColor);p.uSize.value=q.particleSize;p.uSpeed.value=q.particleSpeed;this.sparks.geometry.setDrawRange(0,q.particleCount);
+  if(!q.cameraLock)this.endCameraDrive();
   this.sky.visible=this.active&&q.sky;this.sparks.visible=this.active&&q.particles&&q.particleCount>0;return q;
+ }
+ endCameraDrive(){
+  if(this.cameraDriving){this.controls.autoRotate=this.autoBeforeLock;this.cameraDriving=false;}
+ }
+ releaseCamera(){
+  if(!this.active||!this.settings.cameraLock)return false;
+  this.settings={...this.settings,cameraLock:false};this.endCameraDrive();this.onCameraRelease?.();return true;
  }
  start(model,P,H,input=this.settings){
   if(this.active)this.stop();
@@ -99,10 +110,12 @@ export class MoonlitArrival{
   this.renderer.toneMappingExposure=q.exposure;
   }else{const s=this.saved;this.renderer.toneMappingExposure=s.exposure;this.lights.forEach((l,i)=>{const v=s.lights[i];l.color.copy(v.color);if(v.ground)l.groundColor.copy(v.ground);l.intensity=v.intensity;l.position.copy(v.position)})}
   this.ground.forEach((m,i)=>m.visible=q.sky?false:this.saved.ground[i]);
-  this.controls.autoRotate=q.cameraLock?false:this.saved.auto;
-  if(frame&&q.cameraLock){const framing=moonlitFraming(H,c.aspect,q.cameraFov),distance=framing.distance*q.cameraDistance,az=q.cameraSway*Math.sin(t*Math.PI*2/MOONLIT_DURATION);
+  if(frame&&q.cameraLock){
+   if(!this.cameraDriving){this.autoBeforeLock=this.controls.autoRotate;this.cameraDriving=true;}
+   this.controls.autoRotate=false;
+   const framing=moonlitFraming(H,c.aspect,q.cameraFov),distance=framing.distance*q.cameraDistance,az=q.cameraSway*Math.sin(t*Math.PI*2/MOONLIT_DURATION);
    this.controls.target.set(0,H*q.cameraHeight,0);c.position.copy(this.controls.target).addScaledVector(f,distance).addScaledVector(left,az*distance);c.position.y+=H*.045;
-   c.fov=framing.fov;c.near=Math.max(.005,distance/250);c.far=Math.max(40,distance*20);c.updateProjectionMatrix();this.controls.update()}
+   c.fov=framing.fov;c.near=Math.max(.005,distance/250);c.far=Math.max(40,distance*20);c.updateProjectionMatrix();this.controls.update()}else this.endCameraDrive();
   c.updateMatrixWorld(true);
   const dir=c.getWorldDirection(new V()),d=Math.min(c.far*.66,Math.max(14,H*10)),height=2*d*Math.tan(c.fov*Math.PI/360);
   this.sky.position.copy(c.position).addScaledVector(dir,d);this.sky.quaternion.copy(c.quaternion);this.sky.scale.set(height*c.aspect*1.02,height*1.02,1);
@@ -113,7 +126,11 @@ export class MoonlitArrival{
   if(!this.active)return;this.active=false;this.sky.visible=this.sparks.visible=false;
   const s=this.saved,c=this.camera;this.renderer.toneMappingExposure=s.exposure;
   this.lights.forEach((l,i)=>{const v=s.lights[i];l.color.copy(v.color);if(v.ground)l.groundColor.copy(v.ground);l.intensity=v.intensity;l.position.copy(v.position);l.castShadow=v.shadow});
-  this.ground.forEach((m,i)=>m.visible=s.ground[i]);c.position.copy(s.pos);this.controls.target.copy(s.target);c.fov=s.fov;c.near=s.near;c.far=s.far;c.updateProjectionMatrix();this.controls.autoRotate=s.auto;this.controls.update();
+  this.ground.forEach((m,i)=>m.visible=s.ground[i]);
+  this.endCameraDrive();
+  // Do not undo the user's framing when disabling a manually viewed scene.
+  // Only restore the pre-scene view if the cinematic lock still owns it.
+  if(this.settings.cameraLock){c.position.copy(s.pos);this.controls.target.copy(s.target);c.fov=s.fov;c.near=s.near;c.far=s.far;c.updateProjectionMatrix();this.controls.autoRotate=s.auto;this.controls.update();}
   this.saved=null;this.model=null;
  }
 }

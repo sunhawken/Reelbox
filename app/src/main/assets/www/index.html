@@ -553,7 +553,7 @@ S.vr={...DEF.vr,...(S.vr||{})};
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
-S.ranniMoonlitStartup=moonlitStartupEnabled(S.ranniMoonlitStartup);S.celestial=celestialSettings(S.celestial);S.celestialPresets=S.celestialPresets&&typeof S.celestialPresets==='object'?S.celestialPresets:{};S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
+S.ranniMoonlitStartup=moonlitStartupEnabled(S.ranniMoonlitStartup);S.celestial=celestialSettings(S.celestial);if(S.celestialCameraModeVersion!==1){S.celestial.cameraLock=false;S.celestialCameraModeVersion=1}S.celestialPresets=S.celestialPresets&&typeof S.celestialPresets==='object'?S.celestialPresets:{};S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const completeFX=f=>Object.fromEntries(Object.entries(FX_DEFAULTS).map(([k,v])=>[k,k==='on'?f?.on!==false:{...v,...(f?.[k]||{})}]));
 let effectProfile='generic';
@@ -797,6 +797,10 @@ function setupSceneEditor(){
     const load=add('button','Load scene',presetRow);load.type='button';load.className='chip';
     const inputs=new Map();
     const updateScene=()=>{S.celestial=celestialSettings(S.celestial);moonlitScene?.configure(S.celestial);persist()};
+    const cameraRow=add('label','',editor);cameraRow.className='tog';
+    const cameraLock=add('input','',cameraRow);cameraLock.type='checkbox';cameraLock.id='celestial-cameraLock';cameraLock.dataset.deviceSetting='true';cameraLock.checked=S.celestial.cameraLock;cameraRow.append(' Lock cinematic camera (optional)');inputs.set('cameraLock',cameraLock);
+    cameraLock.onchange=()=>{S.celestial.cameraLock=cameraLock.checked;updateScene()};
+    add('p','Drag, pinch or pan to move the camera. Touching the view also unlocks cinematic framing.',editor).className='note';
     const syncScene=()=>{for(const [k,e] of inputs){const v=S.celestial[k];if(e.type==='checkbox')e.checked=v;else e.value=v;e._refresh?.()}};
     save.onclick=()=>{const n=prompt('Scene name','My celestial scene')?.trim().slice(0,48);if(!n||['__proto__','constructor','prototype'].includes(n))return;if(Object.keys(S.celestialPresets).length>=25&&!Object.hasOwn(S.celestialPresets,n)){toast('Maximum 25 saved scenes');return}S.celestialPresets[n]={...S.celestial};listPresets();presetNames.value=n;persist();toast('Scene saved')};
     load.onclick=()=>{S.celestial=celestialSettings(presetNames.value?S.celestialPresets[presetNames.value]:CELESTIAL_DEFAULTS);syncScene();updateScene();toast('Scene loaded')};
@@ -805,8 +809,8 @@ function setupSceneEditor(){
       ['Planet horizon',[['horizon','Planet horizon','bool'],['horizonColor','Horizon colour','color'],['horizonRadius','Planet radius',.15,1.3,.05],['horizonX','Horizontal position',-1.4,1.4,.05],['horizonY','Vertical position',-1.4,.8,.05],['horizonGlow','Atmospheric glow',0,2,.05]]],
       ['Moving particles',[['particles','Particles','bool'],['particleColor','Particle colour','color'],['particleCount','Particle count',0,1200,20],['particleSize','Particle size',.25,3,.05],['particleSpeed','Particle speed',.1,3,.05]]],
       ['Lighting',[['lighting','Override lighting','bool'],['ambientColor','Ambient colour','color'],['ambient','Ambient intensity',0,2,.05],['keyColor','Key colour','color'],['key','Key intensity',0,5,.05],['fillColor','Fill colour','color'],['fill','Fill intensity',0,4,.05],['rimColor','Rim colour','color'],['rim','Rim intensity',0,6,.05],['exposure','Exposure',.2,2.5,.05]]],
-      ['Camera',[['cameraLock','Use scene camera','bool'],['cameraFov','Field of view',20,65,1],['cameraDistance','Distance multiplier',.7,2.5,.05],['cameraHeight','Target height',.25,.85,.01],['cameraSway','Camera sway',0,.25,.01]]]];
-    for(const [title,fields] of sections){const d=add('details','',editor);add('summary',title,d);for(const [k,title,type,max,step] of fields){
+      ['Camera',[['cameraFov','Field of view',20,65,1],['cameraDistance','Distance multiplier',.7,2.5,.05],['cameraHeight','Target height',.25,.85,.01],['cameraSway','Camera sway',0,.25,.01]]]];
+    for(const [title,fields] of sections){const d=add('details','',editor);add('summary',title,d);if(title==='Camera')add('p','These framing sliders apply when cinematic camera lock is on.',d).className='note';for(const [k,title,type,max,step] of fields){
       const label=add('label','',d);label.className=type==='bool'?'tog':'lbl';const el=add('input','',type==='bool'?label:d);el.id='celestial-'+k;el.dataset.deviceSetting='true';inputs.set(k,el);
       if(type==='bool'){el.type='checkbox';label.append(' '+title);el.checked=S.celestial[k];el.onchange=()=>{S.celestial[k]=el.checked;updateScene()}}
       else{label.htmlFor=el.id;add('span',title,label);if(type==='color'){el.type='color';el.value=S.celestial[k];el.oninput=()=>{S.celestial[k]=el.value;updateScene()}}
@@ -1947,7 +1951,7 @@ function setCelestialStage(on,manual=false){
   if(!on){if(moonlitScene?.active){moonlitScene.stop();applyLook();applyModelFlags();applyEnv()}return false}
   if(!model||!isRanniModel(model))return false;
   const P=getPoser();if(!P?.ok)return false;
-  moonlitScene??=new MoonlitArrival({scene,camera,controls,lights:[hemi,key,fill,rim],renderer,ground:[grid,floor,contact]});
+  moonlitScene??=new MoonlitArrival({scene,camera,controls,lights:[hemi,key,fill,rim],renderer,ground:[grid,floor,contact],onCameraRelease:()=>{S.celestial.cameraLock=false;const el=$('celestial-cameraLock');if(el)el.checked=false;persist()}});
   if(!moonlitScene.active){celestialTime=0;moonlitScene.start(model,P,H,S.celestial)}else moonlitScene.configure(S.celestial);
   return true;
 }
@@ -2729,6 +2733,7 @@ function labels(){
 
 // ---------- camera ----------
 function frameView(v){
+  moonlitScene?.releaseCamera();
   const fov=camera.fov*Math.PI/180;const d=R/Math.sin(fov/2)*0.82;
   const dir={front:[0,0.15,1],side:[1,0.15,0],back:[0,0.15,-1],top:[0.001,1,0.001],fit:null}[v];
   const vec=dir?new THREE.Vector3(...dir).normalize():camera.position.clone().sub(controls.target).normalize();
