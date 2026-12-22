@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {ARM_POSES,nextIntent,sampleIntent,clipArmCoverage} from './ranni-arm-intents.js';
 export {ARM_POSES,clipArmCoverage,specArmCoverage} from './ranni-arm-intents.js';
 import {calibrateHandContacts,handContactTarget} from './ranni-arm-contact.js';
+import {measureTorso,torsoObstacles,ellipsoidGap} from './ranni-torso-clearance.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,clearance:1,hold:4.6,mode:'adaptive',poseL:'auto',poseR:'auto'};
@@ -46,18 +47,20 @@ function collision(chain,obstacles,H,clearance,contact=null){
   const t=j===0?.27+.73*i/5:i/5,p=chain[j].clone().lerp(chain[j+1],t);
   for(const o of obstacles){
    if(o.body&&j===0&&i<2)continue;
-   let gap=pointSegment(p,o.a,o.b)-(o.r+H*.021*clearance);
+   let gap=o.strict?ellipsoidGap(p,o,H*.021*clearance):pointSegment(p,o.a,o.b)-(o.r+H*.021*clearance);
    // The broad torso/hip capsules are only conservative proxies. On the
    // chosen contact patch, use its actual measured surface plane for the
    // distal forearm. The hand must remain outside this plane; all other
    // obstacles (especially the primary arms) remain hard constraints.
-   if(contact&&j===1&&i>=2&&o.body&&o.kind!=='head'&&p.distanceTo(contact.point)<H*.145){
+   if(contact&&j===1&&i>=2&&o.body&&!o.strict&&o.kind!=='head'&&p.distanceTo(contact.point)<H*.145){
     const signed=p.clone().sub(contact.point).dot(contact.normal)-H*.012*clearance;
     gap=Math.max(gap,signed);
    }
    closest=Math.min(closest,gap);if(gap<0)penalty+=gap*gap/(H*H);
   }
  }
+ const handDir=chain[2].clone().sub(chain[1]).normalize();
+ for(const t of [0,.025,.05]){const p=chain[2].clone().addScaledVector(handDir,H*t);for(const o of obstacles)if(o.strict){const gap=ellipsoidGap(p,o,H*.019*clearance);closest=Math.min(closest,gap);if(gap<0)penalty+=gap*gap/(H*H)}}
  return {penalty,closest};
 }
 const pos=b=>b.getWorldPosition(new V());
@@ -102,7 +105,7 @@ export class RanniArms{
   this.legs={};for(const side of ['L','R'])this.legs[side]=['hip_','knee_','ankle_'].map(k=>find(k+side));
   this.boneDepth=new Map(this.bones.map(b=>{let n=0;for(let p=b.parent;p;p=p.parent)n++;return [b,n]}));
   this.bones.sort((a,b)=>this.boneDepth.get(a)-this.boneDepth.get(b));
-  this.contactAnchors=calibrateHandContacts(P);this.contacts=[];this.handDirs={};this.fingerTips={};
+  this.torsoBands=measureTorso(P);this.contactAnchors=calibrateHandContacts(P);this.contacts=[];this.handDirs={};this.fingerTips={};
   for(const side of ['L','R']){
    const wrist=this.chains[side].lower[2],tip=this.bones.find(b=>P.assign.get(b)?.name==='hand2_'+side&&/middle.*03/i.test(b.name));
    if(tip){this.fingerTips[side]=tip;const origin=P.headOf(wrist),end=P.headOf(tip);
@@ -137,7 +140,7 @@ export class RanniArms{
   this.lastHip=hip.clone();
   const rot=this.chest.getWorldQuaternion(new Q()).multiply(this.restChest),inv=rot.clone().invert();
   const up=P.basis.up.clone().applyQuaternion(rot).normalize(),left=P.basis.left.clone().applyQuaternion(rot).normalize(),front=P.basis.fwd.clone().applyQuaternion(rot).normalize();
-  const body=[{a:hip,b:chest,r:H*.067,body:true,kind:'torso'},{a:chest,b:head,r:H*.053,body:true,kind:'torso'},{a:head,b:head,r:H*.065,body:true,kind:'head'}];
+  const body=[{a:hip,b:chest,r:H*.067,body:true,kind:'torso'},{a:chest,b:head,r:H*.053,body:true,kind:'torso'},{a:head,b:head,r:H*.065,body:true,kind:'head'},...torsoObstacles(this.torsoBands,hip,chest,up,left,front,this.model.matrixWorld.getMaxScaleOnAxis())];
   for(const side of ['L','R']){const leg=this.legs[side];if(leg.every(Boolean)){const [a,b,c]=leg.map(pos);body.push({a,b,r:H*.048,body:true},{a:b,b:c,r:H*.034,body:true})}}
   const current={},primary={};
   for(const side of ['L','R']){current[side]=this.chains[side].lower.map(pos);primary[side]=this.chains[side].upper.map(pos)}
@@ -215,8 +218,18 @@ export class RanniArms{
    const beforeU=state.u.clone(),beforeF=state.f.clone();
    dampArmDirection(state.u,gu,state.tu,d,cfg.speed);
    dampArmDirection(state.f,gf,state.tf,d,cfg.speed);
-   const elbow=a.clone().addScaledVector(state.u.clone().applyQuaternion(rot),l1);
-   best=[a.clone(),elbow,elbow.clone().addScaledVector(state.f.clone().applyQuaternion(rot),l2)];
+   const fromDirections=(u,f)=>{const e=a.clone().addScaledVector(u.clone().applyQuaternion(rot),l1);return [a.clone(),e,e.clone().addScaledVector(f.clone().applyQuaternion(rot),l2)]};
+   best=fromDirections(state.u,state.f);
+   // A smooth interpolant can still cross a body obstacle. Do not advance
+   // an autonomous chain into a deeper intersection along that transition.
+   if(!follow){
+    const strict=obstacles.filter(o=>o.strict),before=fromDirections(beforeU,beforeF),prior=collision(before,strict,H,cfg.clearance),after=collision(best,strict,H,cfg.clearance);
+    if(after.penalty>prior.penalty+1e-8){
+     const nextU=state.u.clone(),nextF=state.f.clone();let chosen=false;
+     for(const mix of [.5,.25,.125]){state.u.copy(beforeU).lerp(nextU,mix).normalize();state.f.copy(beforeF).lerp(nextF,mix).normalize();const c=fromDirections(state.u,state.f);if(collision(c,strict,H,cfg.clearance).penalty<=prior.penalty+1e-8){best=c;chosen=true;break}}
+     if(!chosen){state.u.copy(beforeU);state.f.copy(beforeF);best=before}
+    }
+   }
    state.release=follow?(state.release||0)+d:0;
    if(follow&&state.release>1.8&&state.u.angleTo(gu)<.035&&state.f.angleTo(gf)<.035){
      delete this.previous[side];final[side]=old;continue;

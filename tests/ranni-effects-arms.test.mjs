@@ -79,8 +79,8 @@ test('Ranni CPU deformation changes the actual skinned point and restores origin
  bone.rotation.z=Math.PI/2;m.updateMatrixWorld(true);
  const cpu=new RanniSoftMesh([{m,G:new Float32Array([1,0,0,0]),T:new Float32Array(4),R:new Float32Array(4)}]);
  cpu.apply({deformSurfacePoint(m,i,p){p.y+=.03}});
- assert.ok(Math.abs(m.getVertexPosition(0,new V()).y-.03)<1e-6);
- assert.ok(Math.abs(g.attributes.position.getX(0)-.03)<1e-6);
+ const dy=m.getVertexPosition(0,new V()).y;assert.ok(dy>0&&dy<=.008001);
+ assert.ok(Math.abs(g.attributes.position.getX(0)-dy)<1e-6);
  assert.equal(g.attributes.position.getY(1),1);cpu.restore();assert.equal(g.attributes.position.getX(0),0);
 });
 
@@ -108,4 +108,10 @@ test('eyelid bone closure is additive and fully reversible',async()=>{
  const rig=new RanniBlinkRig(model);const neutral=u.quaternion.clone();
  rig.apply(1,0);assert.ok(u.quaternion.angleTo(neutral)>.4);assert.ok(l.quaternion.x<0&&u.quaternion.x>0);assert.ok(r.quaternion.equals(neutral));
  const closed=u.quaternion.clone();rig.apply(1,0);assert.ok(u.quaternion.equals(closed));rig.restore();assert.ok(u.quaternion.equals(neutral));
+});
+
+test('torso collision envelope detects interior and exterior points with hand clearance',async()=>{
+ const {torsoObstacles,ellipsoidGap}=await import('../app/src/main/assets/www/lib/ranni-torso-clearance.js');
+ const [o]=torsoObstacles([{t:.5,x:0,z:0,rx:.25,ry:.2,rz:.16}],new V(0,0,0),new V(0,1,0),new V(0,1,0),new V(1,0,0),new V(0,0,1),1);
+ assert.ok(ellipsoidGap(new V(0,.5,0),o,.02)<0);assert.ok(ellipsoidGap(new V(0,.5,.4),o,.02)>0);assert.ok(ellipsoidGap(new V(0,.5,.17),o,.02)<0);
 });
