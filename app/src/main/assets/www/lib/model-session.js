@@ -105,3 +105,42 @@ export class SessionStore{
     try{this.storage.setItem(SESSION_KEY,'{}');return true}catch{return false}
   }
 }
+
+// Separate IndexedDB records keep large per-model checkpoints independent.
+// The legacy localStorage map is read for migration, never pruned or rewritten.
+export class DurableSessionStore{
+  constructor(legacy,backend){this.legacy=legacy;this.backend=backend;this.data={};this.initializing=null;this.pending=Promise.resolve()}
+  ready(){
+    if(!this.initializing)this.initializing=this.initialize().catch(e=>{this.initializing=null;throw e});
+    return this.initializing;
+  }
+  async initialize(){
+    const old=this.legacy.all(),rows=await this.backend.load();
+    const data=Object.fromEntries(rows.filter(r=>validKey(r.key)&&validSession(r.state)).map(r=>[r.key,r.state]));
+    const migrate=[];
+    for(const [key,state] of Object.entries(old))if(!data[key]||data[key].savedAt<state.savedAt){data[key]=state;migrate.push({key,state})}
+    // Atomic migration; leave the legacy backup untouched even if it fails.
+    this.data=data;
+    if(migrate.length)await this.backend.write(migrate);
+  }
+  all(){return copy(this.data)}
+  get(key){return this.data[key]||null}
+  enqueue(rows){
+    const task=this.pending.then(()=>this.backend.write(rows));
+    this.pending=task.catch(()=>{});return task;
+  }
+  async put(key,state){
+    if(!validKey(key)||!validSession(state))return false;
+    // Capture the state before any async work; a model switch cannot change it.
+    const snapshot=copy(state);
+    try{await this.ready();await this.enqueue([{key,state:snapshot}]);this.data[key]=snapshot;return true}catch(e){return false}
+  }
+  async merge(input){
+    try{
+      await this.ready();
+      const rows=Object.entries(input||{}).filter(([key,state])=>validKey(key)&&validSession(state)&&(!this.data[key]||this.data[key].savedAt<state.savedAt)).map(([key,state])=>({key,state:copy(state)}));
+      if(rows.length){await this.enqueue(rows);for(const {key,state} of rows)this.data[key]=state}
+      return true;
+    }catch(e){return false}
+  }
+}

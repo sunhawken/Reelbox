@@ -33,7 +33,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/wp-test"
           javac -d "$RUNNER_TEMP/wp-test" app/src/main/java/app/reelbox/WallpaperPowerPolicy.java tests/WallpaperPowerPolicyTest.java
           java -cp "$RUNNER_TEMP/wp-test" app.reelbox.WallpaperPowerPolicyTest
-          node --test tests/wallpaper-power.test.mjs
+          node --test tests/wallpaper-power.test.mjs tests/saved-library.test.mjs tests/model-session-v2.test.mjs
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -71,8 +71,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 72
-          VERSION_NAME: 1.0.60-wallpaper-power
+          VERSION_CODE: 73
+          VERSION_NAME: 1.0.61-saved-models
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -107,13 +107,14 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.60-wallpaper-power-72
-          name: Reelbox Android 1.0.60 - Battery-friendly live wallpaper (Build 72)
+          tag_name: v1.0.61-saved-models-73
+          name: Reelbox Android 1.0.61 - Persistent saved models (Build 73)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
           files: out/Reelbox.apk
           body: |
+            Removes the 800 MiB / 24-entry automatic Recent model eviction and migrates existing per-model checkpoints to independent IndexedDB records without pruning the legacy backup. Retains model source files until explicitly removed, prevents ZIP expansion from duplicating files when reopened, preserves original model fingerprint when choosing saved assets, merges matching backup attachments, and reports storage/transaction failures without deleting existing saved models. The previous battery-friendly wallpaper features remain unchanged. Tests cover 45 independent checkpoints, legacy migration and quota failures. Models previously automatically deleted must be re-imported from the original files; already-deleted checkpoints cannot be recovered by this build.
             Wallpaper power lifecycle: only prepare and play the decoder when the wallpaper surface is visible and the screen is interactive. Pause immediately when hidden, release after 1.5 seconds, release immediately on screen off, resume saved playback position, and disable audio/subtitle tracks. Editor preview rendering, preview video, idle autosaves and automatic reconnect attempts sleep when Android backgrounds the viewer. Active recording can continue. New Cinema wallpaper recording profiles: Battery saver (up to 720x1600/24 FPS, default), Balanced (up to 1080x2400/24 FPS), and Full quality (original selected size/30 FPS). Preserves model and effects, saves the profile, preserves previously installed video. Actual battery savings and device playback require physical testing.
             Auto Arms now share a calibrated elbow hinge plane with 5–145 degree flexion, procedural elbow curls, palm roll, independent bounded wrist swing/twist and articulated hand collision checks. Existing authored animation mode, learning, floppiness and prior features retained. Physical-device motion is not verified.
             Android-only release. Ranni's weighted pectoral.L and pectoral.R bones now use the existing Chest soft-physics controls with bounded secondary motion. Driver twins are excluded.
