@@ -1,3 +1,4 @@
+import {applyRelativeShape,vertexGroupWeights} from './source-geometry.js';
 // Minimal .blend reader: SDNA-driven access to meshes, objects, materials and images.
 // No three.js dependency; works in browsers and Node.
 export function parseBlend(u8) {
@@ -203,14 +204,14 @@ export function parseBlend(u8) {
   function applySavedShapes(me,positions){
     const key=view(me.p('key'));if(!key||!positions||key.int('type')!==1)return 0;
     return scoped(key.group,()=>{
-      const rows=list(key.sub('block'),'KeyBlock'),nv=positions.length/3;let count=0;
+      const rows=list(key.sub('block'),'KeyBlock'),nv=positions.length/3;let count=0,weights=null;
       for(let j=1;j<rows.length;j++){
         const row=rows[j],w=row.float('curval');
-        if(!Number.isFinite(w)||Math.abs(w)<1e-5||Math.abs(w)>4||row.int('totelem')!==nv)continue;
+        if((row.int('flag')&1)||!Number.isFinite(w)||Math.abs(w)<1e-5||Math.abs(w)>4||row.int('totelem')!==nv)continue;
         const basis=rows[row.int('relative')],base=basis&&rawF32(basis.p('data'),nv*3),target=rawF32(row.p('data'),nv*3);
-        if(!base||!target||base.length!==positions.length||target.length!==positions.length||!base.every(Number.isFinite)||!target.every(Number.isFinite))continue;
-        for(let i=0;i<positions.length;i++)positions[i]+=(target[i]-base[i])*w;
-        count++;
+        const name=row.str('vgroup');
+        const influence=name?vertexGroupWeights(weights??=readWeights(me,nv),name,nv):null;
+        if(applyRelativeShape(positions,base,target,w,{weights:influence}))count++;
       }
       return count;
     });
@@ -317,6 +318,17 @@ export function parseBlend(u8) {
     return out;
   }
 
+  // In the compact viewer subset, unsupported modifier payloads may break the
+  // linked-list chain. Mask blocks are retained in their original object scope.
+  function savedHardMasks(ob){
+    const direct=list(ob.sub('modifiers')).filter(md=>md.s.name==='MaskModifierData');
+    const seen=new Set(direct.map(md=>md.o));
+    if(modern)for(const b of scopedPtrs.get(ob.group)?.values()||[]){
+      if(structs[b.sdna]?.name!=='MaskModifierData'||seen.has(b.data))continue;
+      direct.push(new V(structs[b.sdna],b.data,b.group));seen.add(b.data);
+    }
+    return direct.filter(md=>md.int('mode')===0&&(md.sub('modifier')?.int('mode')&1)).map(md=>({group:md.str('vgroup'),threshold:md.float('threshold')||0,invert:!!(md.int('flag')&1),smooth:!!(md.int('flag')&2)}));
+  }
   // ---- objects ----
   const objectsRestrict = new Map();
   const objects = ofCode('OB').map(ob => scoped(ob.group,()=>{
@@ -327,6 +339,7 @@ export function parseBlend(u8) {
       matrix: mat, loc: ob.floats('loc'), rot: ob.floats('rot'), quat: ob.floats('quat'), size: ob.floats('scale') || ob.floats('size'),
       rotmode: ob.int('rotmode'), parentinv: ob.floats('parentinv'), parentType:ob.int('partype'), parentBone:ob.str('parsubstr'), old:ob.old, hidden: !!((ob.int('visibility_flag') || 0) & 1),
       matbits: ob.p('matbits') ? bytes(ob.p('matbits')) : null, obmats: rawPtrs(ob.p('mat'), ob.int('totcol') || 0),
+      hardMasks:savedHardMasks(ob),
       modifiers: list(ob.sub('modifiers')).map(md => { const base = md.sub('modifier'); return { type: base ? base.int('type') : -1, name: base ? base.str('name') : '', v: md }; })
     };
   }));

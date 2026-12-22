@@ -2,6 +2,7 @@
 // animated skin matrix. Independent of WebGL shader hooks, and particles
 // sample the exact same deformed vertices. Keep immutable source geometry.
 import * as THREE from 'three';
+import {MeshDisplacementGuard} from './mesh-displacement-guard.js';
 const V=THREE.Vector3,M=THREE.Matrix4,N=THREE.Matrix3;
 export class RanniSoftMesh {
   constructor(attrs){
@@ -22,7 +23,8 @@ export class RanniSoftMesh {
       }
       if(!vertices.length)continue;
       p.setUsage(THREE.DynamicDrawUsage);
-      this.meshes.push({m,p,normal,base,groups:[...groups.values()],vertices,dirty:false,bones:m.skeleton.bones.map(()=>new M())});
+      const guard=new MeshDisplacementGuard(base,g.index,vertices);
+      this.meshes.push({m,p,normal,base,guard,groups:[...groups.values()],vertices:guard.vertices,dirty:false,bones:m.skeleton.bones.map(()=>new M())});
     }
     this.active=new Set(this.meshes.map(v=>v.m));
     this.tmp={p:new V(),q:new V(),n:new V(),morph:new V(),blend:new M(),pre:new M(),tmp:new M()};
@@ -38,7 +40,8 @@ export class RanniSoftMesh {
   apply(effect){
     const {p,q,n,morph,blend,pre,tmp}=this.tmp;
     for(const a of this.meshes){
-      const {m,base,normal,groups,bones}=a;
+      const {m,base,normal,groups,bones,guard}=a;
+      guard.clear();
       if(!m.visible)continue;
       const sk=m.skeleton;
       const morphBase=m.geometry.morphTargetsRelative?1:1-(m.morphTargetInfluences||[]).reduce((sum,w)=>sum+w,0);
@@ -65,9 +68,10 @@ export class RanniSoftMesh {
           effect.deformSurfacePoint(m,i,q,n);
           q.sub(p).applyMatrix3(group.inv).divideScalar(morphBase);
           if(!Number.isFinite(q.x+q.y+q.z))continue;
-          a.p.setXYZ(i,base[k]+q.x,base[k+1]+q.y,base[k+2]+q.z);
+          guard.write(i,q.x,q.y,q.z);
         }
       }
+      const delta=guard.resolve();for(const i of guard.vertices){const k=3*i;a.p.setXYZ(i,base[k]+delta[k],base[k+1]+delta[k+1],base[k+2]+delta[k+2]);}
       if(a.overlayAfter)a.overlayAfter.set(a.p.array);a.p.needsUpdate=true;a.dirty=true;
     }
   }

@@ -1,3 +1,4 @@
+import {faceVisibility} from './source-geometry.js';
 import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 // Builds a three.js scene from a .blend file (meshes, UVs incl. UDIM tiles, Principled textures).
 import * as THREE from 'three';
@@ -291,9 +292,12 @@ export async function loadBlend(buf, opts = {}) {
     const me = B.readMesh(mv);
     if (!me.pos || !me.faceOff || !me.corner || !me.nf || me.pos.length!==me.nv*3 || me.faceOff.length!==me.nf+1 || me.corner.length!==me.nc) { info.skipped++; continue; }
     if(ranni)B.applySavedShapes(mv,me.pos);
+    const mask=ranni&&o.hardMasks?.length?faceVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
+    if(mask?.hidden===me.nf)continue;
     // smooth vertex normals from face normals
     const P = me.pos, vn = new Float32Array(me.nv * 3), fn = new Float32Array(me.nf * 3);
     for (let f = 0; f < me.nf; f++) {
+      if(mask&&!mask.flags[f])continue;
       const s = me.faceOff[f], e = me.faceOff[f + 1]; let nx = 0, ny = 0, nz = 0;
       for (let c = s; c < e; c++) { // Newell's method
         const a = me.corner[c] * 3, b = me.corner[c + 1 < e ? c + 1 : s] * 3;
@@ -307,6 +311,7 @@ export async function loadBlend(buf, opts = {}) {
     const slotPointers=Array.from({length:slots},(_,slot)=>o.matbits?.[slot]&&o.obmats[slot]||me.mats[slot]||o.obmats[slot]||0);
     const slotUVs=ranni?slotPointers.map(p=>ranniUVs(me,p?B.readMaterial(p):null)):null;
     for (let f = 0; f < me.nf; f++) {
+      if(mask&&!mask.flags[f])continue;
       const s = me.faceOff[f], e = me.faceOff[f + 1];
       let tile = 0;
       if (!ranni&&me.uv) { let u = 0, v = 0; for (let c = s; c < e; c++) { u += me.uv[c * 2]; v += me.uv[c * 2 + 1]; } u /= (e - s); v /= (e - s); tile = Math.max(0, Math.min(9, Math.floor(u))) + 10 * Math.max(0, Math.min(9, Math.floor(v))); }
@@ -417,7 +422,7 @@ export async function loadBlend(buf, opts = {}) {
     } else mesh = new THREE.Mesh(geo, mats.length === 1 ? mats[0] : mats);
     mesh.name = o.name;
     if (o.matrix||ranni) { mesh.matrixAutoUpdate = true; matrixFor(o).decompose(mesh.position, mesh.quaternion, mesh.scale); }
-    if(ranni){mesh.userData.reelboxProfile='ranni-2';mesh.updateMorphTargets();}
+    if(ranni){mesh.userData.reelboxProfile='ranni-2';if(mask)mesh.userData.sourceHiddenFaces=mask.hidden;mesh.updateMorphTargets();}
     root.add(mesh); info.meshes++;
     if(ranni&&!mesh.isSkinnedMesh&&(o.parentType&15)===7&&o.parentBone)boneAttachments.push({mesh,o});
   }

@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 43
-          VERSION_NAME: 1.0.35-ranni-startup
+          VERSION_CODE: 44
+          VERSION_NAME: 1.0.35-ranni-meshfix
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
