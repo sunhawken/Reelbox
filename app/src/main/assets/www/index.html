@@ -2204,7 +2204,7 @@ function physUI(){
   $('fkFlex').value=activePhys().fkFlex??.7;
   $('fkValue').textContent=Math.round($('fkFlex').value*100)+'%';
   $('physOn').checked=activePhys().on;
-  $('physStatus').textContent=isRanniModel(model)?'Ranni calibration: body surface and authored hair/ear bones.':!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
+  $('physStatus').textContent=isRanniModel(model)?'Ranni calibration: body surface, weighted pectoral pair, hair and ear bones.':!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
 
   const groupBox=$('physGroups');
   const keys=Object.keys(JIGGLE_GROUPS).filter(k=>J?.counts[k]||isRanniModel(model)&&k==='glutes');
@@ -2213,7 +2213,7 @@ function physUI(){
     groupBox.replaceChildren();
     for(const k of keys){
       const row=document.createElement('div');row.className='tune';
-      const name=k==='chest'?'Breasts':JIGGLE_GROUPS[k].name;
+      const name=k==='chest'?(isRanniModel(model)?'Chest (pectoral L/R)':'Chest'):JIGGLE_GROUPS[k].name;
       const button=document.createElement('button');button.className='chip';button.dataset.g=k;button.textContent=name;row.append(button);
       for(const prop of ['Strength','Speed']){
         const key=k+prop,label=document.createElement('label'),out=document.createElement('output'),slider=document.createElement('input');

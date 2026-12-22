@@ -44,12 +44,13 @@ export class Jiggle {
     this.items = []; this.counts = {};
     for (const b of order) {
       if (SKIP.test(b.name) || !deforms(b)) continue;
-      let g = null;
-      for (const [k, G] of Object.entries(JIGGLE_GROUPS)) if (G.re.test(b.name)) { g = k; break; }
+      const pectoral = this.ranni && /^(?:DEF[-_.])?pectoral[._-]?[lr]$/i.test(ranniName(b)) && used.has(b);
+      let g = pectoral ? 'chest' : null;
+      if (!g) for (const [k, G] of Object.entries(JIGGLE_GROUPS)) if (G.re.test(b.name)) { g = k; break; }
       if (!g) continue;
-      // Ranni has hair and ear deform bones, but no independent weighted glute
-      // bones. The body surface solver handles those regions instead.
-      if(this.ranni&&!(g==='hair'&&/^hair (left|right|middle)/i.test(ranniName(b))||g==='ears'&&/^ear[._]?[lr]$/i.test(ranniName(b))))continue;
+      // Only the actual weighted pectoral pair, hair and ear bones use this solver.
+      // Unweighted driver twins and generic chest/spine controls are excluded.
+      if(this.ranni&&!(pectoral||g==='hair'&&/^hair (left|right|middle)/i.test(ranniName(b))||g==='ears'&&/^ear[._]?[lr]$/i.test(ranniName(b))))continue;
       const W0 = bindW.get(b), inv = new M().copy(W0).invert();
       let tail = null;
       if (b.userData.tail) { // .blend: tail stored in armature space
@@ -62,7 +63,7 @@ export class Jiggle {
       let local = tail ? tail.applyMatrix4(inv) : null;
       if (!local || local.lengthSq() < 1e-12) local = new V(0, 0.03 * this.H / W0.getMaxScaleOnAxis(), 0);
       const depth = (() => { let n = 0, p = b.parent; while (p && p.isBone && JIGGLE_GROUPS[g].re.test(p.name)) { n++; p = p.parent; } return n; })();
-      this.items.push({ b, g, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
+      this.items.push({ b, g, pectoral, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
       this.counts[g] = (this.counts[g] || 0) + 1;
     }
     if(model.character?.name==='REINETTE'){
@@ -130,7 +131,7 @@ export class Jiggle {
       const a = _d.subVectors(_t, _h).normalize(), c = new V().subVectors(it.p, _h).normalize();
       _q2.setFromUnitVectors(a, c);
       let ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w)));
-      const amt = (cfg.amount != null ? cfg.amount : 1.2) * (cfg[it.g+'Strength']??1) * (G.boost || 1), maxA = G.max || 0.8;
+      const amt = (cfg.amount != null ? cfg.amount : 1.2) * (cfg[it.g+'Strength']??1) * (G.boost || 1), maxA = it.pectoral ? 0.18 : (G.max || 0.8);
       if (ang > 1e-5 && amt !== 1) { const target = ang * amt; _q2.slerp(new Q(), 0); const axis = new V(_q2.x, _q2.y, _q2.z).normalize(); _q2.setFromAxisAngle(axis, target); ang = target; }
       it.dev = ang;
       if (ang > 1e-5) { const lim = maxA * Math.tanh(ang / maxA); if (lim < ang) { const ax = new V(_q2.x, _q2.y, _q2.z).normalize(); _q2.setFromAxisAngle(ax, lim); it.dev = lim; } }
