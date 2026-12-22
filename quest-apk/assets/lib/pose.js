@@ -4,6 +4,7 @@
 // Rigify, UE) and constraint-driven ones (Auto-Rig Pro), because bone world transforms are
 // written directly.
 import * as THREE from 'three';
+import {isRanniModel,ranniPrimary,ranniJoints,ranniAssignments,ranniBodyHeight,ranniFootSamples} from './ranni-rig.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, M = THREE.Matrix4;
 
@@ -90,7 +91,9 @@ export class Poser {
     const H = Math.max(box.max.y - box.min.y, 1e-3), y0 = box.min.y;
     this.H = H;
     const big = box.clone().expandByScalar(0.25 * H);
-    const primary = model.character?.name==='RANNI' ? new Set(this.skeletons.reduce((a,b)=>a.bones.length>=b.bones.length?a:b).bones) : null;
+    this.ranni=isRanniModel(model);
+    this.primary=this.ranni?ranniPrimary(this.meshes,this.skeletons):null;
+    const primary=this.primary?new Set(this.primary.bones):null;
     const info = order.filter(b => !b.userData.static && (!primary || primary.has(b))).map(b => ({ b, name: b.name, side: sideOf(b.userData.name||b.name), core: core(b.userData.name||b.name), p: headOf(b) })).filter(x => big.containsPoint(x.p));
     const pick = (side, list, filt) => {
       for (const c of list) { const m = info.filter(x => x.side === side && x.core === c && (!filt || filt(x))); if (m.length) return m.find(x=>/^DEF-/i.test(x.b.userData.name||x.b.name))||m[0]; }
@@ -144,7 +147,9 @@ export class Poser {
       const near = f => { const tgt = J.hips.clone().lerp(J.neck, f); let best = null, bd = 1e9; for (const x of sp) { const d = x.p.distanceTo(tgt); if (d < bd) { bd = d; best = x; } } return best && bd < 0.12 * H ? best.p.clone() : tgt; };
       J.spine = near(0.3); J.chest = near(0.7);
     }
+    if(this.ranni)ranniJoints(J,found,this.primary,headOf,tailOf);
     this.J = J; this.found = found;
+    if(this.ranni)this.H=ranniBodyHeight(this,this.primary);
     // character frame
     const up = new V(0, 1, 0);
     let left = J.shoulder_L && J.shoulder_R ? J.shoulder_L.clone().sub(J.shoulder_R) : J.hip_L && J.hip_R ? J.hip_L.clone().sub(J.hip_R) : new V(1, 0, 0);
@@ -160,6 +165,10 @@ export class Poser {
     for (const s of ['L', 'R']) S.push(
       seg('upperArm_' + s, 'shoulder_' + s, 'elbow_' + s, 'chest'), seg('forearm_' + s, 'elbow_' + s, 'wrist_' + s, 'upperArm_' + s), seg('hand_' + s, 'wrist_' + s, 'handEnd_' + s, 'forearm_' + s),
       seg('thigh_' + s, 'hip_' + s, 'knee_' + s, 'pelvis'), seg('shin_' + s, 'knee_' + s, 'ankle_' + s, 'thigh_' + s), seg('foot_' + s, 'ankle_' + s, 'toeEnd_' + s, 'shin_' + s));
+    if(this.ranni)for(const s of ['L','R'])S.push(
+      seg('upperArm2_'+s,'shoulder2_'+s,'elbow2_'+s,'spine'),
+      seg('forearm2_'+s,'elbow2_'+s,'wrist2_'+s,'upperArm2_'+s),
+      seg('hand2_'+s,'wrist2_'+s,'handEnd2_'+s,'forearm2_'+s));
     this.segs = new Map(S.filter(Boolean).map(s => [s.name, s]));
     // a part whose parent is missing hangs off the nearest existing ancestor
     const fixParent = s => { let p = s.parent; const chain = { spine: 'pelvis', chest: 'spine', neck: 'chest', head: 'neck' }; while (p && !this.segs.has(p)) p = chain[p] || (p.startsWith('upperArm') ? 'chest' : p.startsWith('forearm') ? 'upperArm' + p.slice(7) : p.startsWith('hand') ? 'forearm' + p.slice(4) : p.startsWith('thigh') ? 'pelvis' : p.startsWith('shin') ? 'thigh' + p.slice(4) : p.startsWith('foot') ? 'shin' + p.slice(4) : null); s.parent = p; };
@@ -193,9 +202,10 @@ export class Poser {
     const headB = found.head && order.find(b => b.name === found.head), headSeg = this.segs.get('head') || this.segs.get('neck');
     if (headB && headSeg) for (const b of order) { let p = b.parent; while (p && p.isBone && p !== headB) p = p.parent; if (p === headB) this.assign.set(b, headSeg); }
     if (headB && this.segs.get('head')) this.assign.set(headB, this.segs.get('head'));
+    if(this.ranni){ranniAssignments(this,this.primary);this.footSamples=ranniFootSamples(this);}
     // hinge planes: elbows bend toward the front of the upper arm, knees toward the back of the thigh
     this.hinge = new Map();
-    for (const sd of ['L', 'R']) for (const [up, lo, def] of [['upperArm_', 'forearm_', this.basis.fwd], ['thigh_', 'shin_', this.basis.fwd.clone().negate()]]) {
+    for (const sd of ['L', 'R']) for (const [up, lo, def] of [['upperArm_', 'forearm_', this.basis.fwd], ['thigh_', 'shin_', this.basis.fwd.clone().negate()],...(this.ranni?[['upperArm2_', 'forearm2_', this.basis.fwd]]:[])]) {
       const U = this.segs.get(up + sd), L = this.segs.get(lo + sd); if (!U || !L) continue;
       const e = L.restDir.clone().addScaledVector(U.restDir, -L.restDir.dot(U.restDir));
       if (e.lengthSq() < 0.01) e.copy(def).addScaledVector(U.restDir, -def.dot(U.restDir));
@@ -210,7 +220,7 @@ export class Poser {
     const out = {}, B = this.basis;
     for (const [n, s] of this.segs) {
       const d = s.restDir;
-      out[n] = [d.dot(B.left), d.dot(B.up), d.dot(B.fwd)].map(v => Math.round(v * 100) / 100);
+      out[n] = [d.dot(B.left), d.dot(B.up), d.dot(B.fwd)].map(v => this.ranni?v:Math.round(v * 100) / 100);
     }
     return out;
   }
@@ -229,6 +239,7 @@ export class Poser {
   solve(spec) {
     const R = new Map(), B = this.basis;
     const order = ['pelvis', 'spine', 'chest', 'neck', 'head', 'upperArm_L', 'forearm_L', 'hand_L', 'upperArm_R', 'forearm_R', 'hand_R', 'thigh_L', 'shin_L', 'foot_L', 'thigh_R', 'shin_R', 'foot_R'];
+    if(this.ranni)order.push('upperArm2_L','forearm2_L','hand2_L','upperArm2_R','forearm2_R','hand2_R');
     for (const n of order) {
       const s = this.segs.get(n); if (!s) continue;
       const pr = s.parent ? R.get(s.parent) || new Q() : new Q();
@@ -261,6 +272,15 @@ export class Poser {
             const ang = Math.atan2(new V().crossVectors(a, b).dot(t), a.dot(b));
             q = new Q().setFromAxisAngle(t, ang).multiply(q);
           }
+        }
+      }
+      if(this.ranni&&!p&&/^(upperArm|forearm|hand)2_/.test(n)){
+        const other=n.replace('2_','_'),src=this.segs.get(other);
+        if(src){
+          const parent=src.parent?R.get(src.parent)||new Q():new Q();
+          const delta=parent.clone().invert().multiply(R.get(other)||parent);
+          // Offset is relative to this chain's own rest pose; never shift the lower shoulder.
+          q=pr.clone().multiply(new Q().slerp(delta,.72));
         }
       }
       R.set(n, q);
@@ -303,12 +323,16 @@ export class Poser {
 
   /** Cheap ground lift from joint positions (no mesh skinning) — used for per-frame motions. */
   groundLift(R, offset) {
-    if (this.restLow == null) { let m = Infinity; for (const s of this.segs.values()) m = Math.min(m, s.a.y, s.b.y); this.restLow = m; }
+    if (this.restLow == null) { let m = Infinity; for (const s of this.segs.values()) if(!this.ranni||s.name.startsWith('foot_'))m = Math.min(m, s.a.y, s.b.y); this.restLow = m; }
     const D = new Map(); let low = Infinity;
     for (const [n, s] of this.segs) {
       let st; if (!s.parent) st = s.a.clone().add(offset); else st = s.a.clone().applyMatrix4(D.get(s.parent));
       const m = new M().makeTranslation(st.x, st.y, st.z).multiply(new M().makeRotationFromQuaternion(R.get(n) || new Q())).multiply(new M().makeTranslation(-s.a.x, -s.a.y, -s.a.z));
-      D.set(n, m); low = Math.min(low, st.y, s.b.clone().applyMatrix4(m).y);
+      D.set(n, m); if(!this.ranni||n.startsWith('foot_'))low = Math.min(low, st.y, s.b.clone().applyMatrix4(m).y);
+    }
+    if(this.footSamples){
+      let sole=Infinity;for(const side of ['L','R']){const d=D.get('foot_'+side);if(d)for(const p of this.footSamples.points[side])sole=Math.min(sole,p.clone().applyMatrix4(d).y);}
+      if(Number.isFinite(sole))return this.footSamples.low-sole;
     }
     return this.restLow - low;
   }

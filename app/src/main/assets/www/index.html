@@ -3065,7 +3065,7 @@ function showResult(blob,r){
 function resize(){
   const w=stage.clientWidth||innerWidth,h=Math.max(1,(stage.clientHeight||innerHeight)-parseFloat(getComputedStyle(stage).paddingTop));
   if(rec){renderer.setPixelRatio(1);renderer.setSize(rec.w,rec.h,false);const k=Math.min(w/rec.w,h/rec.h);canvas.style.width=rec.w*k+'px';canvas.style.height=rec.h*k+'px';camera.aspect=rec.w/rec.h;postMat.uniforms.uRes.value.set(rec.w,rec.h);fx.setSize(rec.w,rec.h,1)}
-  else{const pr=AND?previewPerformance.value(S.previewQuality,devicePixelRatio):Math.min(devicePixelRatio||1,2);if(renderer.getPixelRatio()!==pr)renderer.setPixelRatio(pr);renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*pr,h*pr);fx.setSize(w,h,pr)}
+  else{const pr=(AND||DESK)?previewPerformance.value(S.previewQuality,devicePixelRatio):Math.min(devicePixelRatio||1,2);if(renderer.getPixelRatio()!==pr)renderer.setPixelRatio(pr);renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*pr,h*pr);fx.setSize(w,h,pr)}
   if(mirror){const rt=mirror.getRenderTarget(),mw=Math.max(1,Math.round(canvas.width*mirrorRes)),mh=Math.max(1,Math.round(canvas.height*mirrorRes));if(rt.width!==mw||rt.height!==mh)rt.setSize(mw,mh)}
   camera.updateProjectionMatrix();
 }
@@ -3090,7 +3090,7 @@ function tick(){
   if(renderer.xr.isPresenting)return;
   const elapsed=clock.getDelta(),dt=Math.min(elapsed,0.1);
   if(rec&&rec.native)return;
-  if(AND&&!rec&&!document.hidden){
+  if((AND||DESK)&&!rec&&!document.hidden){
     if(previewPerformance.sample(elapsed,S.previewQuality,devicePixelRatio))resize();
     const fps=previewPerformance.fps;if(fps){const label=Math.round(fps)+' FPS · '+Math.round(renderer.getPixelRatio()*100)+'% render scale';if($('previewFps').textContent!==label)$('previewFps').textContent=label;}
   }
@@ -3251,7 +3251,7 @@ renderLib().then(()=>{
  const id=sessionStorage.getItem('resumeRestored');
  if(id){sessionStorage.removeItem('resumeRestored');return libOpenItem(id)}
 }).catch(e=>console.warn('Library restore',e));
-if(AND){$('previewPerf').hidden=false;$('previewQuality').value=S.previewQuality;$('previewQuality').addEventListener('change',e=>{S.previewQuality=e.target.value;previewPerformance.reset();persist();resize()});document.addEventListener('visibilitychange',()=>previewPerformance.reset());}
+if(AND||DESK){$('previewPerf').hidden=false;$('previewQuality').value=S.previewQuality;$('previewQuality').addEventListener('change',e=>{S.previewQuality=e.target.value;previewPerformance.reset();persist();resize()});document.addEventListener('visibilitychange',()=>previewPerformance.reset());}
 const paneRail=installScrollRail($('panes')),fxRail=installScrollRail($('fxPanel'));refreshSettingsRails=()=>{paneRail();fxRail()};
 resize();tick();
 }
