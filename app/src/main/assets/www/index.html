@@ -278,12 +278,12 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       <label class="tog"><input type="checkbox" data-k="inplace">In place (stop root motion walking off)</label>
       <div class="help" id="motionBox">
         <b>Showcase motions</b>
-        <p class="note" id="motionStatus" style="margin:4px 0 8px">In-place walk and run cycles for any rigged model, great with jiggle physics on.</p>
+        <p class="note" id="motionStatus" style="margin:4px 0 8px">In-place walk and run cycles for any rigged model, great with soft physics on.</p>
         <div class="chips" id="motionChips"></div>
         <div class="row" style="margin-top:8px"><button class="btn" id="motionStop">Stop motion</button><button class="btn" id="motionImport">Import motion file</button></div>
       </div>
       <div class="help" id="physBox">
-        <b>Jiggle physics</b>
+        <b>Soft physics</b>
         <p class="note" id="physStatus" style="margin:4px 0 8px">Soft parts react to animation, poses and bounces.</p>
         <label class="tog"><input type="checkbox" id="physOn">Enable physics</label>
         <div class="chips" id="physGroups" style="margin:6px 0"></div>
@@ -299,7 +299,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
           <label class="lbl" for="fkDamping">Chain damping <span id="fkDampingValue"></span></label>
           <input type="range" id="fkDamping" min="0" max="1" step=".01">
           <button class="chip" id="fkReset">Reset chain settings</button></div>
-        <div><div class="lbl"><span>Overall jiggle</span><span id="vAmount"></span></div><input type="range" id="physAmount" min="0" max="3" step="0.05"></div>
+        <div><div class="lbl"><span>Overall soft motion</span><span id="vAmount"></span></div><input type="range" id="physAmount" min="0" max="3" step="0.05"></div>
         <div><div class="lbl"><span>Softness</span><span id="vSoft"></span></div><input type="range" id="physSoft" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Bounciness</span><span id="vBounce"></span></div><input type="range" id="physBounce" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Weight (sag)</span><span id="vWeight"></span></div><input type="range" id="physWeight" min="0" max="1" step="0.02"></div>
@@ -307,10 +307,10 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       </div>
       <div class="help" id="softBox">
         <b>Soft tissue: thighs &amp; glutes</b>
-        <p class="note" id="softStatus" style="margin:4px 0 8px">Thigh jiggle, skin ripples, impact vibrations and compression.</p>
+        <p class="note" id="softStatus" style="margin:4px 0 8px">Thigh soft motion, skin ripples, impact vibrations and compression.</p>
         <label class="tog"><input type="checkbox" id="softOn">Soft thighs &amp; glutes</label>
-        <div style="margin-top:8px"><div class="lbl"><span>Thigh jiggle</span><span id="v_softThigh"></span></div><input type="range" id="softThigh" min="0" max="2" step="0.05"></div>
-        <div><div class="lbl"><span>Glute jiggle</span><span id="v_softGlute"></span></div><input type="range" id="softGlute" min="0" max="2" step="0.05"></div>
+        <div style="margin-top:8px"><div class="lbl"><span>Thigh soft motion</span><span id="v_softThigh"></span></div><input type="range" id="softThigh" min="0" max="2" step="0.05"></div>
+        <div><div class="lbl"><span>Glute soft motion</span><span id="v_softGlute"></span></div><input type="range" id="softGlute" min="0" max="2" step="0.05"></div>
         <div><div class="lbl"><span>Softness</span><span id="v_softSoft"></span></div><input type="range" id="softSoft" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Bounciness</span><span id="v_softBounce"></span></div><input type="range" id="softBounce" min="0" max="1" step="0.02"></div>
         <div><div class="lbl"><span>Ripple strength</span><span id="v_softRipple"></span></div><input type="range" id="softRipple" min="0" max="2" step="0.05"></div>
@@ -1801,7 +1801,7 @@ function motionUI(){
   $('motionChips').innerHTML=items.map(()=>'<button class="chip"><span></span></button>').join('');
   [...$('motionChips').children].forEach((b,i)=>{const it=items[i];b.dataset.id=it.id;b.firstChild.textContent=it.name;if(it.user){const x=document.createElement('i');x.textContent=' ×';x.style.cssText='font-style:normal;color:var(--mute)';b.append(x)}
     const cur=motion&&(motion.kind==='proc'?'p:'+motion.key:'u:'+motion.idx);b.setAttribute('aria-pressed',cur===it.id)});
-  $('motionStatus').textContent=motion?`Playing: ${motion.kind==='proc'?activeMotions()[motion.key].name:motion.title} — speed follows the Speed slider; cinema and wallpaper loops snap to its cycle.`:'In-place walk and run cycles for any rigged model, great with jiggle physics on.';
+  $('motionStatus').textContent=motion?`Playing: ${motion.kind==='proc'?activeMotions()[motion.key].name:motion.title} — speed follows the Speed slider; cinema and wallpaper loops snap to its cycle.`:'In-place walk and run cycles for any rigged model, great with soft physics on.';
 }
 $('motionChips').addEventListener('click',e=>{
   const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.id;
@@ -2090,7 +2090,7 @@ $('liveSmooth').addEventListener('input',e=>{S.live.smooth=+e.target.value;persi
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&live.on)liveStop()});
 liveUI();
 
-// ---------- Jiggle physics ----------
+// ---------- Soft physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
 function physPre(){

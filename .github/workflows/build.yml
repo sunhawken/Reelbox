@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 46
-          VERSION_NAME: 1.0.35-ranni-torso
+          VERSION_CODE: 47
+          VERSION_NAME: 1.0.35-ranni-soft
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -69,3 +69,27 @@ jobs:
           name: Reelbox-apk
           path: Reelbox.apk
 
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/build/ranni-android'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Reelbox-apk
+          path: out
+      - name: Publish Android-only release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.35-ranni-soft-47
+          name: Reelbox Android 1.0.35 - Soft physics (Build 47)
+          target_commitish: ${{ github.sha }}
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: out/Reelbox.apk
+          body: |
+            Android-only release. User-facing physics terminology now uses Soft physics and Soft motion. Saved settings, existing model compatibility and physics behavior are unchanged.
+            Previous Android, Windows and Quest releases are unchanged.
+            51 automated tests passed; physical Android device rendering is not verified.
