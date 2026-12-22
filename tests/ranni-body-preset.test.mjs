@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import {reg
 const base=new URL('../app/src/main/assets/www/three/',import.meta.url);
 registerHooks({resolve(s,c,n){return n(s==='three'?new URL('three.module.js',base).href:s,c)}});
 const THREE=await import('three');
-const {silhouetteFrame,silhouetteOffset,installSilhouettePreset,applySilhouettePreset}=await import('../app/src/main/assets/www/lib/ranni-body-preset.js');
+const {silhouetteFrame,silhouetteOffset,slimSilhouetteOffset,installSilhouettePreset,applySilhouettePreset}=await import('../app/src/main/assets/www/lib/ranni-body-preset.js');
 const V=THREE.Vector3;
 function fixture(){
  const J={hip_L:new V(.1,0,0),hip_R:new V(-.1,0,0),knee_L:new V(.1,-.5,0),knee_R:new V(-.1,-.5,0),chest:new V(0,.4,0)};
@@ -31,5 +31,19 @@ test('new morph preserves the source geometry, existing shapes, rig and accessor
  const targets=installSilhouettePreset(P);assert.equal(targets.length,1);assert.equal(body.morphTargetInfluences[0],.37);assert.equal(g.morphAttributes.position[0],old);
  const delta=g.morphAttributes.position[1];assert.ok(delta.getX(0)>0);assert.ok(delta.getX(1)<0);assert.ok(delta.getX(2)>0);assert.equal(delta.getX(3),0);assert.deepEqual(g.attributes.position.array,p);
  applySilhouettePreset(targets,'curvy');assert.equal(body.morphTargetInfluences[1],1);assert.equal(body.morphTargetInfluences[0],.37);
- applySilhouettePreset(targets,'original');assert.equal(body.morphTargetInfluences[1],0);assert.equal(body.morphTargetInfluences[0],.37);assert.deepEqual(body.skeleton.bones,bones);
+ applySilhouettePreset(targets,'slim');assert.equal(body.morphTargetInfluences[1],0);assert.equal(body.morphTargetInfluences[2],1);assert.equal(body.morphTargetInfluences[0],.37);
+ applySilhouettePreset(targets,'original');assert.equal(body.morphTargetInfluences[1],0);assert.equal(body.morphTargetInfluences[2],0);assert.equal(body.morphTargetInfluences[0],.37);assert.deepEqual(body.skeleton.bones,bones);
+});
+
+test('slim option substantially reduces torso width and front depth and upper-leg radius without moving unrelated joints',()=>{
+ const F=silhouetteFrame(fixture()),out=new V();
+ const torso={torso:1,chest:0,L:0,R:0},chest={torso:0,chest:1,L:0,R:0},leg={torso:0,chest:0,L:1,R:0};
+ assert.ok(slimSilhouetteOffset(F,new V(.20,0,0),torso,out).x<-.04);
+ assert.ok(slimSilhouetteOffset(F,new V(.20,.18,0),torso,out).x<-.05);
+ const p=new V(.18,.35,.20);
+ const d=slimSilhouetteOffset(F,p,chest,out).clone();
+ assert.ok(d.z<-.12);assert.ok(d.x<-.035);assert.ok(p.z+d.z>0);
+ assert.ok(slimSilhouetteOffset(F,new V(.20,-.20,.05),leg,out).x<-.03);
+ assert.equal(slimSilhouetteOffset(F,new V(.20,-.5,0),leg,out).length(),0);
+ assert.equal(slimSilhouetteOffset(F,new V(.60,.35,.20),{torso:0,chest:0,L:0,R:0},out).length(),0);
 });

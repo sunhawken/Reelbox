@@ -940,7 +940,7 @@ function setupCharacter(){
     if(profile.silhouetteTargets?.length){
       const row=add('label','Body proportions');row.className='lbl';row.htmlFor='ranni-silhouette-preset';
       const preset=add('select','');preset.id='ranni-silhouette-preset';preset.setAttribute('aria-label','Body proportions');
-      preset.add(new Option('Original proportions','original'));preset.add(new Option('Curvy','curvy'));
+      preset.add(new Option('Original proportions','original'));preset.add(new Option('Curvy','curvy'));preset.add(new Option('Slim · smaller chest','slim'));
       preset.onchange=()=>{
         pillow.restoreRanniContact();soft?.cpu?.restore();
         applySilhouettePreset(profile.silhouetteTargets,preset.value);
