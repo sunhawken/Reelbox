@@ -176,7 +176,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (web != null) web.evaluateJavascript("window.reelSaveSession&&window.reelSaveSession()", null);
+        if (web != null) web.evaluateJavascript("window.reelSaveSession&&window.reelSaveSession();window.reelAppForeground&&window.reelAppForeground(false)", null);
         super.onPause();
     }
 
@@ -394,7 +394,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (web != null) web.evaluateJavascript("window.reelDownloadsChanged&&reelDownloadsChanged()", null);
+        if (web != null) web.evaluateJavascript("window.reelAppForeground&&window.reelAppForeground(true);window.reelDownloadsChanged&&reelDownloadsChanged()", null);
     }
 
     static void copy(File a, File b) throws IOException {
@@ -630,3 +630,4 @@ public class MainActivity extends Activity {
         }
     }
 }
+

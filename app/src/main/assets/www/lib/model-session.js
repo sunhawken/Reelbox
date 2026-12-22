@@ -2,7 +2,7 @@
 import {cinemaPackSettings} from './cinema-packs.js';
 export const SESSION_KEY='reelbox_model_sessions_v1'; // retained for in-place migration
 export const SESSION_VERSION=2;
-export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','live','vr','cinemaPacks'];
+export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','wallpaperProfile','live','vr','cinemaPacks'];
 const MAX_COUNT=32,MAX_CHARS=1500000;
 export const copy=v=>JSON.parse(JSON.stringify(v));
 const record=v=>v&&typeof v==='object'&&!Array.isArray(v);

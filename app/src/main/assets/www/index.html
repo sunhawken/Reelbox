@@ -444,6 +444,11 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         <div><div class="lbl">Letterbox</div><select data-k="bars"><option value="0">Off</option><option value="0.05">Slim</option><option value="0.11">Wide</option></select></div>
         <div><div class="lbl">Record size</div><select data-k="recSize"><option value="screen">This screen</option><option value="1080x2400">1080 × 2400</option><option value="1080x1920">1080 × 1920</option><option value="1440x3120">1440 × 3120</option><option value="1920x1080">1920 × 1080</option></select></div>
       </div>
+      <div id="wallpaperPower" hidden>
+        <label class="lbl" for="wallpaperProfile">Wallpaper recording quality</label>
+        <select id="wallpaperProfile" data-k="wallpaperProfile"><option value="eco">Battery saver · up to 720p / 24 FPS</option><option value="balanced">Balanced · up to 1080p / 24 FPS</option><option value="full">Full quality · selected size / 30 FPS</option></select>
+        <p class="note">Lower resolution and frame rate use less decoding work during wallpaper playback. Applies to new recordings; existing wallpaper loops automatically sleep when hidden or the screen is off.</p>
+      </div>
       <div><div class="lbl"><span>Vignette</span><span id="vVig"></span></div><input type="range" data-k="vig" min="0" max="1" step="0.05"></div>
       <div><div class="lbl"><span>Film grain</span><span id="vGrain"></span></div><input type="range" data-k="grain" min="0" max="0.5" step="0.01"></div>
       <div class="help" id="winWp" hidden style="margin-bottom:10px"><b>Windows desktop wallpaper</b>
@@ -454,10 +459,10 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       <div class="row"><button class="btn pri" id="cWatch">Watch auto cinema</button><button class="btn" id="cRec">Record wallpaper loop</button></div>
       <div class="help"><b>Make it your live wallpaper</b>
         <ol>
-          <li>Pick shots and a look, then tap <b>Record wallpaper loop</b>. It records one loop or the configured pack reel at your screen size.</li>
+          <li>Pick shots and a look, then tap <b>Record wallpaper loop</b>. It records one loop or the configured pack reel at the selected quality.</li>
           <li>Save the video (MP4 where your browser supports it, otherwise WebM).</li>
           <li>Samsung: open it in Gallery › ⋮ › <i>Set as wallpaper</i>. Lock-screen videos are short, so keep the loop around 15 s or less.</li>
-          <li>Other Android phones: use any “video live wallpaper” app from Google Play and pick the saved file.</li>
+          <li>Android: tap <b>Set as live wallpaper</b> in Reelbox to use its power-aware wallpaper player.</li>
           <li>Windows: save the video, then set it as an animated desktop background with a free wallpaper app such as Lively Wallpaper (Microsoft Store).</li>
         </ol>
         <p class="note" id="wpStatus" style="margin-top:8px"></p>
@@ -546,6 +551,7 @@ import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
 import {retargetXP32Hkx,applyXP32Pose} from './lib/xp32-animation.js';
 import {packInfo,importedGroups,unloadedIds,unloadImported,uniqueArchiveEntries} from './lib/animation-packs.js';
+import {wallpaperProfile,wallpaperRecordSpec,previewCanRun} from './lib/wallpaper-power.js';
 import {cinemaPackSettings,buildPackReel,packReelAt} from './lib/cinema-packs.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
 import {RanniCloth,clothSettings} from './lib/ranni-cloth.js';
@@ -571,10 +577,10 @@ const PRESETS={
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
 const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,motionSide:1,motionUp:1,motionDepth:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{mode:'full',calTime:5,facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
-DEF.previewQuality='auto';DEF.cinemaPacks=cinemaPackSettings();
+DEF.previewQuality='auto';DEF.cinemaPacks=cinemaPackSettings();DEF.wallpaperProfile='eco';
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
-delete S.eyes;S.cinemaPacks=cinemaPackSettings(S.cinemaPacks);
+delete S.eyes;S.cinemaPacks=cinemaPackSettings(S.cinemaPacks);S.wallpaperProfile=wallpaperProfile(S.wallpaperProfile);
 S.soft={...DEF.soft,...(S.soft||{})};
 S.live={...DEF.live,...(S.live||{})};S.live.mode=liveMode(S.live.mode);if(S.live.upper&&S.live.mode==='full')S.live.mode='upper';S.live.upper=S.live.mode==='upper';
 S.vr={...DEF.vr,...(S.vr||{})};
@@ -599,6 +605,7 @@ function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('on
 let DL=null;
 if(window.claude&&window.claude.use){window.claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}
 const AND=window.Android||null;
+let appForeground=true;
 const previewPerformance=new PreviewPerformance();
 if(!['auto','performance','quality'].includes(S.previewQuality))S.previewQuality='auto';
 const DESK=window.Desktop||null;if(DESK)document.documentElement.classList.add('desk');
@@ -1235,7 +1242,7 @@ function rebuildClips(){
   clips=srcClips.map(c=>S.inplace?inPlace(c):c);action=null;renderClips();
 }
 function updateCinemaPackSummary(){
- const cfg=S.cinemaPacks,plan=buildPackReel(clips,cfg,S.speed,30,S.loop);
+ const cfg=S.cinemaPacks,plan=buildPackReel(clips,cfg,S.speed,AND?wallpaperRecordSpec(720,1600,S.wallpaperProfile).fps:30,S.loop);
  const n=plan.segments.filter(s=>s.kind==='pack').length,sec=plan.duration;$('cinePackNone').disabled=!cfg.selected.length;
  $('cinePackRatio').textContent=cfg.current+'% motion / '+(100-cfg.current)+'% packs';
  $('cinePackSummary').textContent=plan.frames? (plan.baseFrames/30).toFixed(1)+'s current motion + '+(plan.packFrames/30).toFixed(1)+'s packs · '+n+' pack segments · '+sec.toFixed(1)+'s total'+(plan.unique<plan.available?' · '+plan.unique+' of '+plan.available+' clips fit': '')+(sec>120?' · Long recording':''):'Select at least one loaded animation pack.';
@@ -1739,7 +1746,7 @@ function finishModelSession(key,state,fresh=false,legacyClip){
   else if(fresh)toast('Started a fresh session');
 }
 $('sessionSave').addEventListener('click',()=>saveModelSession(true));
-setInterval(()=>saveModelSession(),2500);
+setInterval(()=>{if(!AND||(appForeground&&!document.hidden))saveModelSession()},2500);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveModelSession()});
 window.addEventListener('pagehide',()=>saveModelSession());
 window.reelSaveSession=()=>saveModelSession();
@@ -2269,12 +2276,12 @@ $('resLink').addEventListener('click',async()=>{
 // addresses), look for the same PC on the network now and then. A refused token (PC made a new code) stops it.
 let linkRetryT=null,linkTries=0,linkManualDrop=false,linkBusy=false;
 function linkAuto(){
-  clearTimeout(linkRetryT);if(link.isPC||link.connected||linkBusy||linkManualDrop)return;
+  clearTimeout(linkRetryT);if(link.isPC||link.connected||linkBusy||linkManualDrop||(AND&&(!appForeground||document.hidden)))return;
   const sv=linkSaved();if(!sv||!sv.token)return;
   linkBusy=true;
   link.connect(sv.ip,sv.port,undefined,sv.token).then(()=>{linkTries=0;linkUI()}).catch(e=>{
     linkUI();if(e&&e.denied){linkMsg('The PC no longer knows this phone (it made a new code). Find my PC and enter the code again.');return}
-    if(++linkTries%3===0&&AND&&AND.discover){   // every ~3rd try: is the same PC somewhere else now?
+    if(++linkTries%3===0&&AND&&AND.discover&&appForeground&&!document.hidden){   // every ~3rd try: is the same PC somewhere else now?
       let r=[];try{r=JSON.parse(AND.discover())}catch(x){}
       const pc=Array.isArray(r)&&r.find(p=>p.name===sv.name);
       if(pc&&pc.ip!==sv.ip)localStorage.setItem(LK,JSON.stringify({...sv,ip:pc.ip,port:pc.port||sv.port}));
@@ -2928,11 +2935,12 @@ function loopLen(){
 // ---------- cinema & recording ----------
 const cine={on:false,t:0,L:12,lap:0,saved:null,lock:null,clip0:0,packPlan:null,baseSource:null,lastSegment:-1};
 let rec=null;
-async function startCinema(){
+async function startCinema(recordFps=30){
+  recordFps=recordFps===24?24:30;
   saveModelSession();
   if(!model){toast('Open a model (or the demo) first');return false}
   if(cine.on||live.on||renderer.xr.isPresenting){toast('Stop the current cinema, VR or live capture first');return false}
-  const plan=S.cinemaPacks.on?buildPackReel(clips,S.cinemaPacks,S.speed,30,S.loop):null;
+  const plan=S.cinemaPacks.on?buildPackReel(clips,S.cinemaPacks,S.speed,recordFps,S.loop):null;
   if(plan&&!plan.segments.length){toast('Select at least one loaded animation pack in Cinema.',4000);return false}
   const playback=snapshotPlayback();
   const baseSource=plan?.baseFrames?(motion?{kind:'motion',value:motion}:posed()?{kind:'pose',spec:poser.spec}:clips[clipIdx]?{kind:'clip',index:clipIdx}: {kind:'rest'}):null;
@@ -2996,13 +3004,13 @@ function pickMime(){
 }
 const NATIVE_REC=!!(AND&&AND.encBegin);
 async function nativeRecord(){
-  if(!await startCinema())return;
-  const [w0,h0]=recDims();
-  let info;try{info=JSON.parse(AND.encBegin(w0,h0,30))}catch(e){info={err:String(e)}}
+  const [rw,rh]=recDims(),{w:w0,h:h0,fps}=wallpaperRecordSpec(rw,rh,S.wallpaperProfile);
+  if(!await startCinema(fps))return;
+  let info;try{info=JSON.parse(AND.encBegin(w0,h0,fps))}catch(e){info={err:String(e)}}
   if(!info||info.err){stopCinema();toast('Recorder couldn’t start: '+((info&&info.err)||'unknown'),6000);return}
   rec={w:info.w,h:info.h,native:true,cancel:false,mime:'video/mp4',packCount:cine.packPlan?.segments.filter(s=>s.kind==='pack').length||0,mixed:!!cine.packPlan?.baseFrames,length:cine.L};
   document.body.classList.add('rec');resize();
-  const L=cine.L,fps=30,N=Math.max(2,Math.round(L*fps));
+  const L=cine.L,N=Math.max(2,Math.round(L*fps));
   if(jiggle&&activePhys().on){const warm=cine.packPlan?Math.min(N,30):N;for(let f=0;f<warm;f++){const t=cine.packPlan?0:f*L/N;physPre();driveCinemaAt(t,{cameraOn:false,loop:false});physPost(1/fps)}}
   for(let f=0;f<N;f++){
     if(rec.cancel)break;
@@ -3026,9 +3034,9 @@ async function nativeRecord(){
   const nm=(lastModel?lastModel.name.replace(/\.\w+$/,''):'reel').replace(/[^\w\- ]+/g,'').trim()||'reel';
   resName=`${nm} ${r.mixed?'mixed reel':r.packCount?'pack reel':'wallpaper loop'}.mp4`;
   const v=$('resVid');v.src='/encoded/latest.mp4?'+Date.now();
-  $('resInfo').textContent=`${L.toFixed(1)} s ${r.mixed?'mixed motion reel':r.packCount?r.packCount+'-clip pack reel':'seamless loop'} · ${res.w} × ${res.h} · MP4 · ${res.frames} frames · ${(res.bytes/1048576).toFixed(1)} MB`;
+  $('resInfo').textContent=`${L.toFixed(1)} s ${r.mixed?'mixed motion reel':r.packCount?r.packCount+'-clip pack reel':'seamless loop'} · ${res.w} × ${res.h} · MP4 · ${fps} FPS · ${res.frames} frames · ${(res.bytes/1048576).toFixed(1)} MB`;
   $('resMsg').textContent=res.dark?'Heads-up: the first frame came out almost completely black. Try a brighter look preset, or tell Claude this happened.':'';
-  $('result').classList.add('on');
+  $('result').classList.add('on');if(AND&&(!appForeground||document.hidden)){$('resVid').pause();previewWasPlaying=true}
 }
 async function startRec(){
   if(NATIVE_REC){nativeRecord();return}
@@ -3084,9 +3092,27 @@ function renderFrame(dt){
     fx.render(dt);
   }else{renderer.clear();renderer.render(scene,camera)}
 }
-const clock=new THREE.Clock();let uiTick=0;
+const clock=new THREE.Clock();let uiTick=0,previewRaf=0,previewWasPlaying=false;
+function syncPreviewPower(){
+  if(!AND)return;
+  const active=appForeground&&!document.hidden,canRun=previewCanRun(AND,appForeground,document.hidden,rec);
+  if(!active){
+    const video=$('resVid');if(!video.paused){previewWasPlaying=true;video.pause()}
+    clearTimeout(linkRetryT);
+  }else{
+    if(previewWasPlaying&&$('result').classList.contains('on'))$('resVid').play().catch(()=>{});
+    previewWasPlaying=false;
+  }
+  if(!canRun&&previewRaf){cancelAnimationFrame(previewRaf);previewRaf=0}
+  else if(canRun&&!previewRaf){clock.getDelta();previewRaf=requestAnimationFrame(tick)}
+}
+$('resVid').addEventListener('play',()=>{if(AND&&(!appForeground||document.hidden)){previewWasPlaying=true;$('resVid').pause()}});
+window.reelAppForeground=active=>{appForeground=!!active;syncPreviewPower();if(appForeground){linkTries=0;linkAuto();wpStatus()}};
+document.addEventListener('visibilitychange',syncPreviewPower);
 function tick(){
-  requestAnimationFrame(tick);
+  previewRaf=0;
+  if(!previewCanRun(AND,appForeground,document.hidden,rec)){clock.getDelta();return}
+  previewRaf=requestAnimationFrame(tick);
   if(renderer.xr.isPresenting)return;
   const elapsed=clock.getDelta(),dt=Math.min(elapsed,0.1);
   if(rec&&rec.native)return;
@@ -3138,6 +3164,7 @@ document.querySelectorAll('[data-k]').forEach(el=>{
   if(el.type==='checkbox')el.checked=!!S[k];else el.value=S[k];
   el.addEventListener('input',()=>{
     S[k]=el.type==='checkbox'?el.checked:el.type==='range'?+el.value:el.value;persist();
+    if(k==='wallpaperProfile')renderCinemaPackControls();
     if(k==='inplace'){const i=clipIdx;rebuildClips();if(clips.length)playClip(i,0)}
     if(['bgTop','bgBot','exposure','lightAz','env'].includes(k)){applyLook();applyEnv()}
     if(['grid','shadow','wire','skel','dbl','opaque','normals','autorot'].includes(k))applyModelFlags();
@@ -3243,7 +3270,7 @@ if(AND||DESK){$('resWall').hidden=false;$('resSave').classList.remove('pri')}if(
 $('resWall').addEventListener('click',async()=>{if(DESK){if(!resBlob)return;$('resMsg').textContent='Setting your desktop wallpaper…';const r=await DESK.setWallpaper(resName,await resBlob.arrayBuffer(),'video');$('resMsg').textContent=r==='ok'?'Done — it now plays behind your desktop icons. Close Reelbox and it keeps running from the tray.':'Couldn’t set it: '+r;winWpUI();return}if(resNative){const r=AND.encWallpaper();$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r;setTimeout(wpStatus,4000);return}if(!resBlob)return;$('resMsg').textContent='Preparing…';try{const r=await sendToAndroid(resBlob,resName,'wallpaper');$('resMsg').textContent=r==='ok'?'Tap “Set wallpaper” on the next screen.':'Couldn’t set it: '+r}catch(e){$('resMsg').textContent='Couldn’t set the wallpaper'}});
 function wpStatus(){if(AND&&AND.wallpaperStatus)try{$('wpStatus').textContent='Wallpaper status: '+AND.wallpaperStatus()}catch(e){}}
 wpStatus();document.addEventListener('visibilitychange',()=>{if(!document.hidden)wpStatus()});
-window.reelBack=()=>{saveModelSession();if($('resumeDialog').open){$('resumeYes').click();return true}if($('result').classList.contains('on')){$('result').classList.remove('on');return true}if(cine.on){if(rec)finishRec(true);else stopCinema();return true}return false};
+window.reelBack=()=>{saveModelSession();if($('resumeDialog').open){$('resumeYes').click();return true}if($('result').classList.contains('on')){$('result').classList.remove('on');$('resVid').pause();return true}if(cine.on){if(rec)finishRec(true);else stopCinema();return true}return false};
 $('resClose').addEventListener('click',()=>{$('result').classList.remove('on');$('resVid').pause()});
 
 $('libModel').addEventListener('click',libClick);
@@ -3251,9 +3278,9 @@ renderLib().then(()=>{
  const id=sessionStorage.getItem('resumeRestored');
  if(id){sessionStorage.removeItem('resumeRestored');return libOpenItem(id)}
 }).catch(e=>console.warn('Library restore',e));
-if(AND){$('previewPerf').hidden=false;$('previewQuality').value=S.previewQuality;$('previewQuality').addEventListener('change',e=>{S.previewQuality=e.target.value;previewPerformance.reset();persist();resize()});document.addEventListener('visibilitychange',()=>previewPerformance.reset());}
+if(AND){$('wallpaperPower').hidden=false;$('previewPerf').hidden=false;$('previewQuality').value=S.previewQuality;$('previewQuality').addEventListener('change',e=>{S.previewQuality=e.target.value;previewPerformance.reset();persist();resize()});document.addEventListener('visibilitychange',()=>previewPerformance.reset());}
 const paneRail=installScrollRail($('panes')),fxRail=installScrollRail($('fxPanel'));refreshSettingsRails=()=>{paneRail();fxRail()};
-resize();tick();
+resize();if(!previewRaf)tick();
 }
 </script>
 </body>

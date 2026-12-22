@@ -1,6 +1,10 @@
 package app.reelbox;
 
 import android.content.SharedPreferences;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Bitmap;
@@ -10,6 +14,8 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Build;
+import android.os.PowerManager;
 import android.service.wallpaper.WallpaperService;
 import android.view.SurfaceHolder;
 
@@ -33,6 +39,22 @@ public class VideoWallpaperService extends WallpaperService {
         ExoPlayer player;
         SharedPreferences sp;
         boolean hasSurface;
+        boolean visible, screenOn, destroyed, receiverRegistered;
+        long resumeMs;
+        PowerManager power;
+        final Runnable hiddenRelease = () -> {
+            if (policy() != WallpaperPowerPolicy.Action.PLAY && player != null) {
+                release();
+                status("sleeping — decoder released");
+            }
+        };
+        final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) screenOn = false;
+                else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) screenOn = true;
+                reconcile();
+            }
+        };
         boolean drewMessage;
         String curPath;
 
@@ -49,39 +71,95 @@ public class VideoWallpaperService extends WallpaperService {
             setTouchEventsEnabled(false);
             sp = getSharedPreferences(PREFS, MODE_PRIVATE);
             sp.registerOnSharedPreferenceChangeListener(this);
+            power = (PowerManager) getSystemService(POWER_SERVICE);
+            screenOn = power == null || power.isInteractive();
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
+            filter.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33)
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenReceiver, filter);
+            receiverRegistered = true;
         }
 
         @Override
         public void onSurfaceCreated(SurfaceHolder h) {
             super.onSurfaceCreated(h);
             hasSurface = true;
+            visible = isVisible();
             drewMessage = false;
-            start();
+            reconcile();
+        }
+
+        @Override public void onSurfaceChanged(SurfaceHolder h, int format, int width, int height) {
+            super.onSurfaceChanged(h, format, width, height);
+            reconcile();
+        }
+
+        WallpaperPowerPolicy.Action policy() {
+            if (destroyed || !hasSurface) return WallpaperPowerPolicy.Action.RELEASE;
+            android.view.Surface surface = getSurfaceHolder().getSurface();
+            return WallpaperPowerPolicy.action(surface != null && surface.isValid(),
+                    visible, screenOn && (power == null || power.isInteractive()), destroyed);
+        }
+
+        void reconcile() {
+            main.removeCallbacks(hiddenRelease);
+            WallpaperPowerPolicy.Action action = policy();
+            if (action == WallpaperPowerPolicy.Action.RELEASE) {
+                if (player != null) {
+                    release();
+                    status("sleeping — decoder released");
+                }
+                return;
+            }
+            if (action == WallpaperPowerPolicy.Action.PAUSE_THEN_RELEASE) {
+                if (player != null) {
+                    player.pause();
+                    main.postDelayed(hiddenRelease, WallpaperPowerPolicy.HIDDEN_RELEASE_MS);
+                    status("paused — wallpaper hidden");
+                }
+                return;
+            }
+            String path = sp.getString("video", null);
+            if (!java.util.Objects.equals(path, curPath)) {
+                release();
+                resumeMs = 0;
+                curPath = path;
+            }
+            if (player == null) start();
+            else if (!player.getPlayWhenReady()) { player.play(); status("playing — resumed"); }
         }
 
         void start() {
-            release();
-            if (!hasSurface) return;
+            if (policy() != WallpaperPowerPolicy.Action.PLAY || player != null) return;
             String path = sp.getString("video", null);
+            if (drewMessage) { status("waiting for the wallpaper to be re-applied"); return; }
             File f = path == null ? null : new File(path);
             if (f == null || !f.exists() || f.length() == 0) {
                 status("no video file found");
                 message("No loop yet", "Open Reelbox, record a wallpaper loop and tap “Set as live wallpaper”.", null);
                 return;
             }
-            if (drewMessage) { status("waiting for the wallpaper to be re-applied"); return; }
             curPath = path;
             status("loading " + f.getName() + " (" + (f.length() / 1024) + " KB)");
             player = new ExoPlayer.Builder(VideoWallpaperService.this)
                     .setLooper(Looper.getMainLooper()).build();
             player.setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
+            // Wallpaper is silent: avoid starting audio or subtitle renderers.
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
             player.setVolume(0f);
             player.setRepeatMode(Player.REPEAT_MODE_ALL);
+            final ExoPlayer active = player;
             player.addListener(new Player.Listener() {
                 @Override
                 public void onPlayerError(PlaybackException e) {
                     main.post(() -> {
+                        if (destroyed || player != active) return;
                         release();
+                        if (policy() != WallpaperPowerPolicy.Action.PLAY) return;
                         status("error " + e.getErrorCodeName() + ": " + e.getMessage());
                         message("Couldn’t play this loop", e.getErrorCodeName() + " — showing a still frame instead.", stillFrame(curPath));
                     });
@@ -89,13 +167,15 @@ public class VideoWallpaperService extends WallpaperService {
 
                 @Override
                 public void onRenderedFirstFrame() {
-                    VideoSize v = player == null ? null : player.getVideoSize();
+                    if (player != active || policy() != WallpaperPowerPolicy.Action.PLAY) return;
+                    VideoSize v = active.getVideoSize();
                     status("playing" + (v == null ? "" : " " + v.width + "×" + v.height));
                 }
             });
             player.setVideoSurface(getSurfaceHolder().getSurface());
             player.setMediaItem(MediaItem.fromUri(Uri.fromFile(f)));
-            player.setPlayWhenReady(isVisible());
+            if (resumeMs > 0) player.seekTo(resumeMs);
+            player.setPlayWhenReady(true);
             player.prepare();
         }
 
@@ -152,25 +232,38 @@ public class VideoWallpaperService extends WallpaperService {
 
         void release() {
             if (player != null) {
-                try { player.clearVideoSurface(); player.release(); } catch (Exception ignored) { }
-                player = null;
+                ExoPlayer old = player;
+                player = null; // invalidate pending callbacks before release
+                try { resumeMs = Math.max(0, old.getCurrentPosition()); } catch (Exception ignored) { }
+                try { old.pause(); } catch (Exception ignored) { }
+                try { old.clearVideoSurface(); } catch (Exception ignored) { }
+                try { old.release(); } catch (Exception ignored) { }
             }
         }
 
         @Override
         public void onVisibilityChanged(boolean visible) {
-            if (player != null) player.setPlayWhenReady(visible);
+            super.onVisibilityChanged(visible);
+            this.visible = visible;
+            reconcile();
         }
 
         @Override
         public void onSurfaceDestroyed(SurfaceHolder h) {
             hasSurface = false;
+            main.removeCallbacks(hiddenRelease);
             release();
             super.onSurfaceDestroyed(h);
         }
 
         @Override
         public void onDestroy() {
+            destroyed = true;
+            main.removeCallbacksAndMessages(null);
+            if (receiverRegistered) {
+                unregisterReceiver(screenReceiver);
+                receiverRegistered = false;
+            }
             if (sp != null) sp.unregisterOnSharedPreferenceChangeListener(this);
             release();
             super.onDestroy();
@@ -178,7 +271,14 @@ public class VideoWallpaperService extends WallpaperService {
 
         @Override
         public void onSharedPreferenceChanged(SharedPreferences p, String key) {
-            if ("video".equals(key)) main.post(this::start);
+            if ("video".equals(key)) main.post(() -> {
+                if (destroyed) return;
+                release();
+                resumeMs = 0;
+                curPath = null;
+                reconcile();
+            });
         }
     }
 }
+
