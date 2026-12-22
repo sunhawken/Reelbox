@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import {calibrateRanniSoft} from './ranni-soft.js';
 import {RanniSoftMesh} from './ranni-soft-mesh.js';
+import {MotionFrame,newMotionState,resetMotion,spring3D} from './motion-3d.js';
 const V = THREE.Vector3, M = THREE.Matrix4;
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -70,7 +71,7 @@ export class Soft {
     if (!poser || !poser.ok) { this.reason = 'Needs a rig with legs.'; return; }
     const J = poser.J, H = poser.H, B = poser.basis;
     if (!J.hip_L || !J.hip_R || !J.knee_L || !J.knee_R || !J.hips) { this.reason = 'Couldn’t find the hips and knees in this rig.'; return; }
-    this.H = H;
+    this.H = H;this.motionFrame=new MotionFrame(model,poser,'hips');this.kickDir=new V();
     const fwd = B.fwd, left = B.left, back = fwd.clone().negate();
     const bone = n => n && poser.bones.find(b => b.name === n);
     const hipsB = bone(poser.found.hips);
@@ -165,7 +166,7 @@ export class Soft {
     for (const [k, s] of [['glute', 'L'], ['glute', 'R'], ['thigh', 'L'], ['thigh', 'R']]) {
       const q = S[s];
       const a = k === 'glute' ? (calibrated?{sample:q.samples}:anchor(hipsB, q.apex) || anchor(q.thighB, q.apex)) : anchor(q.thighB, q.hip.clone().addScaledVector(q.ax, 0.4));
-      this.reg.push({ k, s, a, x: new V(), v: new V(), p1: null, v1: null, acc: new V(), w: new V() });
+      this.reg.push({ k, s, a, ...newMotionState() });
     }
     this.hipDir = {};
     for (const s of sides) { const kb = bone(poser.found['knee_' + s]); this.hipDir[s] = { hb: S[s].thighB, kb }; }
@@ -220,7 +221,7 @@ export class Soft {
   reset() {
     if (!this.ok) return;
     this.cpu?.restore();
-    for (const r of this.reg) { r.x.set(0, 0, 0); r.v.set(0, 0, 0); if(this.ranni)r.acc.set(0,0,0); r.p1 = null; r.v1 = null; r.w.set(0, 0, 0); }
+    for (const r of this.reg) resetMotion(r);
     for (const v of this.U.uSoftOff.value) v.set(0, 0, 0);
     this.U.uRipL.value.set(0, 0, 0, 0); this.U.uRipR.value.set(0, 0, 0, 0); this.U.uFloor.value.z = 0;
     for (const s of ['L', 'R']) {Object.assign(this.rip[s], { age: 9, amp: 0, vib: 0, vage: 9 });if(this.ranni){Object.assign(this.rip[s],{cool:0,ay:0});if(this.feet?.[s])Object.assign(this.feet[s],{last:null,velocity:0,ready:false});}}
@@ -250,10 +251,11 @@ export class Soft {
     }
     return p;
   }
-  kick(side='both',amount=1){
-    if(!this.ranni||!this.ok)return;
-    const H=this.H*this.model.matrixWorld.getMaxScaleOnAxis();
-    for(const r of this.reg)if(side==='both'||side===r.s)r.v.y+=H*(r.k==='glute'?.29:.12)*Math.min(1.5,amount);
+  kick(side='both',amount=1,direction='up'){
+    if(!this.ok)return;
+    this.model.updateMatrixWorld(true);this.motionFrame.update();
+    const H=this.H*this.model.matrixWorld.getMaxScaleOnAxis(),d=this.motionFrame.direction(direction,this.kickDir);
+    for(const r of this.reg)if(side==='both'||side===r.s)r.v.addScaledVector(d,H*(r.k==='glute'?.24:.12)*Math.min(1.5,amount));
   }
   step(dt, cfg) {
     if (!this.ok) return;
@@ -264,30 +266,17 @@ export class Soft {
     dt = Math.max(1 / 240, Math.min(dt, this.ranni?.1:1 / 20));
     const ws = this.model.matrixWorld.getMaxScaleOnAxis(), Hw = this.H * ws, U = this.U, ex = cfg.exag || 1;
     U.uH.value = Hw;
-    const tmp = new V(),springAcc=new V();
-    // springs
-    this.reg.forEach((r, i) => {
-      if (!r.a) return;
-      const p = this.anchorPoint(r.a,tmp);
-      if (!r.p1) { r.p1 = p.clone(); r.v1 = new V(); return; }
-      if(this.ranni&&p.distanceTo(r.p1)>.12*Hw){r.p1.copy(p);r.v1.set(0,0,0);r.acc.set(0,0,0);r.x.set(0,0,0);r.v.set(0,0,0);U.uSoftOff.value[i].set(0,0,0);return;}
-      const v = p.clone().sub(r.p1).divideScalar(dt);
-      const a = v.clone().sub(r.v1).divideScalar(dt);
-      r.p1.copy(p); r.v1.copy(v);
-      const lim = 60 * Hw; if (a.length() > lim) a.setLength(lim);
-      r.acc.lerp(a, 0.5);
-      const isG = r.k === 'glute';
-      const amt = (isG ? cfg.glute : cfg.thigh) * ex;
-      const f = (isG ? 2.6 : 3.6) * (1.6 - cfg.soft)*(this.ranni&&isG?Math.max(.4,Math.min(2,cfg.gluteSpeed??1)):1) , w = 2 * Math.PI * f, z = 0.06 + (1 - cfg.bounce) * 0.45;
-      const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
-      for (let k = 0; k < n; k++) {
-        const acc = springAcc.copy(r.x).multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).addScaledVector(r.acc, this.ranni?-0.39:-0.15);
-        r.v.addScaledVector(acc, h); r.x.addScaledVector(r.v, h);
-      }
-      const max = (this.ranni?(isG?.023:.013):(isG ? 0.022 : 0.015)) * Hw, xl = r.x.length();
-      if (xl > 2 * max) { r.x.setLength(2 * max); r.v.multiplyScalar(0.5); }
-      const o = U.uSoftOff.value[i].copy(r.x); if (xl > 1e-9) o.setLength(max * Math.tanh(xl / max));
-      o.y *= 1.15; o.multiplyScalar(amt);
+    const tmp = new V();this.motionFrame.update();
+    // Four independent, fully three-dimensional damped springs. The world
+    // anchor acceleration includes moving, turning and animated limb motion.
+    this.reg.forEach((r,i)=>{
+      if(!r.a)return;
+      const point=this.anchorPoint(r.a,tmp),isG=r.k==='glute';
+      const frequency=(isG?2.6:3.6)*(1.6-cfg.soft)*(this.ranni&&isG?Math.max(.4,Math.min(2,cfg.gluteSpeed??1)):1);
+      spring3D(r,point,dt,Hw,this.motionFrame,cfg,{
+        frequency,damping:.09+(1-cfg.bounce)*.48,response:this.ranni?.52:.24,
+        cap:isG?.023:.014,amount:(isG?cfg.glute:cfg.thigh)*ex,maxGain:1.75
+      },U.uSoftOff.value[i]);
     });
     // impacts → ripple + vibration, per side, from the thigh anchor's upward acceleration spike
     const thr = 10 * Hw / Math.max(0.2, cfg.sens);

@@ -338,7 +338,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         <div><div class="lbl"><span>Compression</span><span id="v_softComp"></span></div><input type="range" id="softComp" min="0" max="1.5" step="0.05"></div>
         <div><div class="lbl"><span>Ripple shading</span><span id="v_softShade"></span></div><input type="range" id="softShade" min="0" max="4" step="0.1"></div>
         <div><div class="lbl"><span>Effect exaggeration</span><span id="v_softExag"></span></div><input type="range" id="softExag" min="1" max="3" step="0.05"></div>
-        <div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button></div>
+        <div class="lbl">3D motion response</div><p class="note">Follows model movement automatically. These controls also affect Ranni’s pectoral translation when Chest soft physics is enabled.</p><div><div class="lbl"><span>Left / right</span><span id="v_softMotionSide"></span></div><input type="range" id="softMotionSide" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Up / down</span><span id="v_softMotionUp"></span></div><input type="range" id="softMotionUp" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Forward / backward</span><span id="v_softMotionDepth"></span></div><input type="range" id="softMotionDepth" min="0" max="2" step="0.05"></div><div class="lbl">Test movement direction</div><div class="chips" id="softDirectionTests"><button class="chip" data-motion-dir="left">Left</button><button class="chip" data-motion-dir="right">Right</button><button class="chip" data-motion-dir="up">Up</button><button class="chip" data-motion-dir="down">Down</button><button class="chip" data-motion-dir="forward">Forward</button><button class="chip" data-motion-dir="backward">Backward</button></div><div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button></div>
       </div>
     </section>
 
@@ -530,7 +530,7 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,motionSide:1,motionUp:1,motionDepth:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 DEF.previewQuality='auto';
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
@@ -2142,7 +2142,7 @@ $('xp32Import').addEventListener('click',()=>$('xp32File').click());
 $('xp32File').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)void loadXP32(model,f)});
 // ---------- Soft physics ----------
 let jiggle=null,idleT=0;
-function getJiggle(){if(!model)return null;if(!jiggle){jiggle=new Jiggle(model);if(xp32Aligned)jiggle.setReferenceAxes(xp32Aligned.axes)}return jiggle}
+function getJiggle(){if(!model)return null;if(!jiggle){jiggle=new Jiggle(model,isRanniModel(model)?getPoser():null);if(xp32Aligned)jiggle.setReferenceAxes(xp32Aligned.axes)}return jiggle}
 function physPre(){
   physicsStage('contact restore',()=>pillow.restoreRanniContact());
   physicsStage('surface restore',()=>soft?.cpu?.restore());
@@ -2179,7 +2179,7 @@ function physPost(dt){
   if(jiggle&&activePhys().on){
     jiggle.capture();
     if(activePhys().idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6)){jiggle.kick(.35);if(isRanniModel(model)&&effectiveSoft().on)getSoft()?.kick( Math.floor(idleT/1.6)%2?"L":"R",.42)}}
-    jiggle.step(dt,activePhys());
+    const p=activePhys(),s=activeSoft();jiggle.step(dt,{...p,motionSide:s.motionSide,motionUp:s.motionUp,motionDepth:s.motionDepth});
   }});
   physicsStage('surface deformation',()=>{const cfg=effectiveSoft();
     if(model&&cfg.on){const T=getSoft();if(T&&T.ok){model.updateMatrixWorld(true);T.step(dt,cfg)}}else if(soft)soft.step(dt,cfg);
@@ -2201,15 +2201,16 @@ function getSoft(){if(!model)return null;if(!soft){const P=getPoser();soft=new S
 function softUI(){
   const T=model&&effectiveSoft().on?getSoft():soft;
   $('softOn').checked=activeSoft().on;
-  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!effectiveSoft().on?'Off.':T&&T.ok?(isRanniModel(model)?'Ranni mesh deformation active; use Bounce! or a ripple button to test. Cape and hair are excluded.':'Thighs and glutes are soft. Ripples start on footfalls and landings.'):'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
-  for(const [id,k,fmt] of SOFTS){$(id).value=activeSoft()[k];$('v_'+id).textContent=fmt(activeSoft()[k])}
+  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!effectiveSoft().on?'Off.':T&&T.ok?(isRanniModel(model)?'Ranni mesh deformation active in all six directions. Use directional tests or ripples. Cape and hair are excluded.':'Thighs and glutes follow all three movement axes. Ripples start on footfalls and landings.'):'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
+  for(const [id,k,fmt] of SOFTS){const v=activeSoft()[k]??DEF.soft[k];$(id).value=v;$('v_'+id).textContent=fmt(v)}
 }
 const pct=v=>Math.round(v*100)+'%';
-const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softSoft','soft',pct],['softBounce','bounce',pct],['softRipple','ripple',pct],['softSens','sens',v=>(+v).toFixed(2)+'×'],['softSpeed','speed',v=>Math.round(56*v)+' cm/s'],['softReach','reach',v=>Math.round(v)+' cm'],['softVib','vib',pct],['softComp','compress',pct],['softShade','shade',v=>(+v).toFixed(1)],['softExag','exag',v=>(+v).toFixed(2)+'×']];
+const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softMotionSide','motionSide',pct],['softMotionUp','motionUp',pct],['softMotionDepth','motionDepth',pct],['softSoft','soft',pct],['softBounce','bounce',pct],['softRipple','ripple',pct],['softSens','sens',v=>(+v).toFixed(2)+'×'],['softSpeed','speed',v=>Math.round(56*v)+' cm/s'],['softReach','reach',v=>Math.round(v)+' cm'],['softVib','vib',pct],['softComp','compress',pct],['softShade','shade',v=>(+v).toFixed(1)],['softExag','exag',v=>(+v).toFixed(2)+'×']];
 for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{activeSoft()[k]=+e.target.value;persist();softUI()});
 $('softOn').addEventListener('change',e=>{activeSoft().on=e.target.checked;if(activeSoft().on)getSoft();persist();softUI()});
 for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!activeSoft().on){activeSoft().on=true;persist()}const T=getSoft();if(T&&T.ok)T.ripple(side,1);softUI()});
-// ---------- glass ----------
+$('softDirectionTests').addEventListener('click',e=>{const b=e.target.closest('[data-motion-dir]');if(!b||!model)return;const direction=b.dataset.motionDir,T=effectiveSoft().on?getSoft():null;T?.kick('both',1,direction);const p=activePhys();if(isRanniModel(model)&&p.on&&p.groups.chest)getJiggle()?.kickDirectional(direction,1);if(!T&&!p.on)toast('Enable soft physics first');});
+ // ---------- glass ----------
 function glassTick(dt){
   const G=S.fx.glass,on=S.fx.on&&G.on&&!!model;
   if(on){

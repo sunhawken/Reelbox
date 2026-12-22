@@ -3,6 +3,7 @@
 // the bone is then rotated to aim at the point. Works on top of the mixer and the Poser.
 import * as THREE from 'three';
 import {isRanniBody,isRanniModel,ranniName} from './ranni-rig.js';
+import {MotionFrame,newMotionState,resetMotion,spring3D} from './motion-3d.js';
 
 export const JIGGLE_GROUPS = {
   dicc: {name:'DICC_FK',re:/^DICC_FK[.]00[1-6]$/},
@@ -19,10 +20,10 @@ const V = THREE.Vector3, Q = THREE.Quaternion, M = THREE.Matrix4;
 const _h = new V(), _t = new V(), _d = new V(), _q = new Q(), _q2 = new Q(), _s = new V(), _p = new V(), _m = new M();
 
 export class Jiggle {
-  constructor(model) {
+  constructor(model,poser=null) {
     this.model = model;
     this.ranni=isRanniModel(model);
-    model.updateMatrixWorld(true);
+    model.updateMatrixWorld(true);this.motionFrame=new MotionFrame(model,poser,'chest');this.pecOffset=new V();this.pecLocal=new V();this.pecInverse=new THREE.Matrix3();this.kickDir=new V();
     const meshes = [];
     model.traverse(o => { if (o.isSkinnedMesh && o.skeleton) meshes.push(o); });
     // bind-pose world matrix of every bone, and which bones actually deform vertices
@@ -63,7 +64,7 @@ export class Jiggle {
       let local = tail ? tail.applyMatrix4(inv) : null;
       if (!local || local.lengthSq() < 1e-12) local = new V(0, 0.03 * this.H / W0.getMaxScaleOnAxis(), 0);
       const depth = (() => { let n = 0, p = b.parent; while (p && p.isBone && JIGGLE_GROUPS[g].re.test(p.name)) { n++; p = p.parent; } return n; })();
-      this.items.push({ b, g, pectoral, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
+      this.items.push({ b, g, pectoral, translation:pectoral?newMotionState():null,basePosition:b.position.clone(),wrotePosition:null, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
       this.counts[g] = (this.counts[g] || 0) + 1;
     }
     if(model.character?.name==='REINETTE'){
@@ -89,23 +90,24 @@ export class Jiggle {
     return count;
   }
   /** Undo last frame's jiggle (unless something else has written the bone since). */
-  restore() { this.pulse?.restore(); this.urethraPulse?.restore(); this.fk?.restore(); for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
+  restore() { this.pulse?.restore(); this.urethraPulse?.restore(); this.fk?.restore(); for (const it of this.items) {if(it.wrote&&it.b.quaternion.equals(it.wrote))it.b.quaternion.copy(it.base);if(it.wrotePosition&&it.b.position.equals(it.wrotePosition))it.b.position.copy(it.basePosition);it.wrotePosition=null;} }
   /** Remember the animated/posed rotation for this frame. */
-  capture() { this.fk?.capture(); for (const it of this.items) it.base.copy(it.b.quaternion); }
-  reset() { this.pulse?.reset(); this.urethraPulse?.reset(); this.fk?.reset(); for (const it of this.items) { if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); it.wrote = null; it.init = false; } }
+  capture() { this.fk?.capture(); for (const it of this.items) {it.base.copy(it.b.quaternion);it.basePosition.copy(it.b.position);} }
+  reset() { this.restore();this.pulse?.reset(); this.urethraPulse?.reset(); this.fk?.reset(); for (const it of this.items) { it.wrote=null;it.init=false;if(it.translation)resetMotion(it.translation); } }
+  kickDirectional(direction='up',amount=1){if(!this.ranni)return;this.model.updateMatrixWorld(true);this.motionFrame.update();const d=this.motionFrame.direction(direction,this.kickDir);for(const it of this.items)if(it.translation)it.translation.v.addScaledVector(d,this.H*.085*Math.min(1.5,amount));}
   kick(amount = 1) {
-    this.fk?.kick(amount);
+    this.kickDirectional('up',amount);this.fk?.kick(amount);
     for (const it of this.items) { const s = this.H * 0.012 * amount * (0.6 + Math.random() * 0.8); it.pp.y += s; it.pp.x += (Math.random() - 0.5) * s * 0.6; }
   }
   step(dt, cfg) {
-    this.model.updateMatrixWorld(true);
+    this.model.updateMatrixWorld(true);if(this.ranni)this.motionFrame.update();
     this.fk?.step(dt,cfg);
     this.pulse?.step(dt,cfg); this.urethraPulse?.step(dt,cfg,cfg.urethraOn===true,true);
     const h=1/60;
     const soft = cfg.soft, bounce = cfg.bounce, g = cfg.weight * 9.8 * this.H / 1.7;
     for (const it of this.items) {
       const b = it.b;
-      if (!cfg.groups[it.g]||cfg[it.g+'Strength']===0) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; b.updateMatrixWorld(true); } it.init = false; continue; }
+      if (!cfg.groups[it.g]||cfg[it.g+'Strength']===0||cfg.amount===0) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; }if(it.wrotePosition&&b.position.equals(it.wrotePosition))b.position.copy(it.basePosition);it.wrotePosition=null;if(it.translation)resetMotion(it.translation);b.updateMatrixWorld(true);it.init = false; continue; }
       const G = JIGGLE_GROUPS[it.g];
       // Keep independent fixed-step clocks, including fractional steps above 60 Hz.
       if(!it.init)it.acc=0;
@@ -144,6 +146,13 @@ export class Jiggle {
       const pw = b.parent.getWorldQuaternion(new Q());
       _q.premultiply(_q2);
       b.quaternion.copy(pw.invert().multiply(_q));
+      if(it.translation){
+        // Preserve the XP32-aligned rotation spring while adding bounded
+        // translation in every direction, expressed in the animated parent frame.
+        spring3D(it.translation,_h,dt,this.H,this.motionFrame,cfg,{frequency:3.3*(1.6-soft)*(cfg.chestSpeed??1),damping:.13+(1-bounce)*.5,response:.35,cap:.006,amount:amt,maxGain:1},this.pecOffset);
+        this.pecInverse.setFromMatrix4(b.parent.matrixWorld).invert();this.pecLocal.copy(this.pecOffset).applyMatrix3(this.pecInverse);
+        b.position.copy(it.basePosition).add(this.pecLocal);it.wrotePosition??=new V();it.wrotePosition.copy(b.position);
+      }
       it.wrote = b.quaternion.clone();
       b.updateMatrixWorld(true);
     }
