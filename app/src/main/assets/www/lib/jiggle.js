@@ -82,6 +82,12 @@ export class Jiggle {
 
   }
   get count() { return this.items.length+(this.counts.dicc||0); }
+  // XP32 reference axes are target bind-local and never change bone pivots.
+  setReferenceAxes(axes){
+    this.reset();
+    let count=0;for(const it of this.items)if(it.pectoral&&axes.has(it.b)){it.axis.copy(axes.get(it.b)).normalize();count++}
+    return count;
+  }
   /** Undo last frame's jiggle (unless something else has written the bone since). */
   restore() { this.pulse?.restore(); this.urethraPulse?.restore(); this.fk?.restore(); for (const it of this.items) if (it.wrote && it.b.quaternion.equals(it.wrote)) it.b.quaternion.copy(it.base); }
   /** Remember the animated/posed rotation for this frame. */

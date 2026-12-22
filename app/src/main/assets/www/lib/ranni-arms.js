@@ -7,7 +7,7 @@ import {calibrateHandContacts,handContactTarget} from './ranni-arm-contact.js';
 import {measureTorso,torsoObstacles,ellipsoidGap} from './ranni-torso-clearance.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,clearance:1,hold:4.6,mode:'adaptive',poseL:'auto',poseR:'auto'};
+export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
 export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2),hold:clamp(Number.isFinite(v?.hold)?v.hold:d.hold,2.5,10),mode:['adaptive','independent','animation'].includes(v?.mode)?v.mode:d.mode,poseL:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseL)?v.poseL:'auto',poseR:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseR)?v.poseR:'auto'}}
 export function pointSegment(p,a,b){
  const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,dx=p.x-a.x,dy=p.y-a.y,dz=p.z-a.z;

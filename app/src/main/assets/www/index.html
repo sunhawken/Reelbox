@@ -148,7 +148,22 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
 .help li{margin:3px 0}
 @media (min-width:900px){#app{flex-direction:row}#sheet{width:380px;max-height:none;border-top:0;border-left:1px solid var(--line)}#bMin{display:none}}
 </style>
-<style>#panes{padding:9px 11px 14px;scrollbar-gutter:stable}
+<style>#panes{padding:9px 36px 14px 11px;scrollbar-width:none}
+#fxPanel{padding-right:36px;scrollbar-width:none}
+.settings-scrollrail{position:fixed;width:26px;z-index:8;background:#131a24;border:1px solid #465166;border-radius:12px;touch-action:none;user-select:none;cursor:ns-resize;overflow:hidden}
+.settings-scrollrail[hidden],body.cine .settings-scrollrail{display:none!important}
+.settings-scrollthumb{position:absolute;left:3px;right:3px;top:0;border-radius:9px;background:#9caac2;box-shadow:inset 0 0 0 1px #c4d0e5;pointer-events:auto}
+.settings-scrollrail:focus-visible{outline:2px solid var(--acc)}
+#panes .lbl,#fxPanel .lbl{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;line-height:1.4;overflow-wrap:anywhere}
+#panes .lbl>span,#fxPanel .lbl>span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#panes .lbl>span:last-child,#fxPanel .lbl>span:last-child{margin-left:auto;white-space:normal}
+#panes .lbl>span:only-child,#fxPanel .lbl>span:only-child{margin-left:0}
+#panes .grid2>*,#fxPanel .grid2>*,#panes .row>*,#fxPanel .row>*{min-width:0;max-width:100%}
+#panes select,#fxPanel select{font-size:14px;min-height:40px;max-width:100%}
+#panes .note,#fxPanel .note,#xp32Status{overflow-wrap:anywhere;line-height:1.45}
+#fxPanel .fxh{position:relative;top:auto;gap:5px;flex-wrap:wrap;align-items:center}
+#fxPanel .fxb{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:420px){#panes .grid2,#fxPanel .grid2{grid-template-columns:minmax(0,1fr)}#panes .row>.btn,#fxPanel .row>.btn{flex:1 1 120px}#fxPanel .fxh b{flex:1 0 100%}}
 .pane{gap:10px;overflow-wrap:anywhere}
 .pane>*{min-width:0;flex-shrink:0}
 .pane .lbl{gap:5px;flex-wrap:wrap;line-height:1.35;margin-bottom:3px}
@@ -169,12 +184,12 @@ input[type=password],input[type=text]{width:100%;min-height:44px;border-radius:1
 #pulseRow output{float:right;margin-left:3px}
 #pulseRow .tog{border:none;padding:2px 5px;min-height:32px}
 @media(min-width:900px){#sheet{width:358px}}
-@media(max-width:359px){#tabs button[data-tab]{font-size:11px;padding:0 3px}#panes{padding-inline:7px}}
+@media(max-width:359px){#tabs button[data-tab]{font-size:11px;padding:0 3px}#panes{padding-left:7px;padding-right:36px}}
 
 #stage{min-height:0;min-width:0;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
 body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-inset-top)) + 100px)}
 @media(max-height:480px){body:not(.cine):not(.desktopXR) #stage{padding-top:96px}}
-#tabs{container-type:inline-size;position:absolute;top:calc(max(10px,env(safe-area-inset-top)) + 48px);left:50%;transform:translateX(-50%);display:flex;width:min(416px,calc(100% - 12px));gap:4px;padding:0;border:none;background:none;z-index:4;overflow-x:auto;scrollbar-width:none}
+#tabs{container-type:inline-size;position:absolute;top:calc(max(10px,env(safe-area-inset-top)) + 48px);left:50%;transform:translateX(-50%);display:flex;width:min(416px,calc(100% - 12px));gap:4px;padding:0;border:none;background:none;z-index:4;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#9caac2 #131a24;touch-action:pan-x}
 #tabs button.ib{display:flex;flex:1 0 46px;flex-direction:column;justify-content:center;align-items:center;gap:3px;height:48px;min-height:48px;padding:2px;font-size:clamp(10px,3cqi,12px);letter-spacing:0;line-height:1.2;border:1px solid var(--line);border-radius:10px;background:#171d2bef;color:var(--ink);white-space:nowrap;overflow:visible}
 #tabs button.ib svg{height:18px;width:18px;pointer-events:none}
 #tabs button.ib[aria-expanded=true]{border-color:var(--acc);color:var(--acc);background:#202534}
@@ -247,6 +262,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         </div>
       </details>
       <div id="stats"></div>
+      <div id="xp32Panel" hidden><div class="lbl">XP32 skeleton reference</div><p class="note" id="xp32Status">Loading bundled skeleton…</p><label class="tog"><input type="checkbox" id="xp32Show">Show aligned skeleton</label><button class="btn" id="xp32Import">Load alternate .nif</button></div>
       <div id="previewPerf" hidden><div class="lbl"><span>Preview performance</span><span id="previewFps">Measuring…</span></div><select id="previewQuality" aria-label="Preview performance"><option value="auto">Auto — adaptive resolution</option><option value="performance">Performance — prioritize FPS</option><option value="quality">Quality — sharpest preview</option></select><p class="note">All effects and physics remain active. Video export keeps its selected resolution.</p></div>
       <p id="missing"></p>
       <div id="islaPanel" hidden>
@@ -453,6 +469,7 @@ body.rec #cineHit,body.rec #cineHint{display:none}
   <div class="row"><button class="btn pri" id="resWall" hidden>Set as live wallpaper</button><button class="btn" id="resLink" hidden>Send to PC</button><button class="btn pri" id="resSave">Save video</button><button class="btn" id="resClose">Close</button></div>
   <p class="note" id="resMsg"></p>
 </div></div>
+<input type="file" id="xp32File" accept=".nif,application/octet-stream" hidden>
 <input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
 <canvas id="livePip" width="216" height="288" aria-label="Camera preview"></canvas>
@@ -487,6 +504,8 @@ import {applySkin,updateSkinLight} from './lib/skin.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
 import {PreviewPerformance} from './lib/preview-performance.js';
+import {readNifSkeleton,alignXP32ToRanni,createXP32Overlay} from './lib/xp32-nif.js';
+import {installScrollRail} from './lib/settings-scrollrail.js';
 import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
@@ -707,6 +726,7 @@ manager.addHandler(/\.tga$/i,new TGALoader(manager));
 const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
 
 let motion=null,motionT=0;
+let xp32Aligned=null,xp32Overlay=null,xp32LoadToken=0;
 let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
 const activeSoft=()=>isRanniModel(model)?S.ranniPhysics.soft:S.soft;
 const activePhys=()=>isRanniModel(model)?S.ranniPhysics.phys:S.phys;
@@ -978,6 +998,7 @@ $('islaDay').onclick=()=>characterLook('day');
 $('islaNight').onclick=()=>characterLook('night');
 
 function disposeModel(){
+  ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
   auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();skinBeads.clear();
@@ -1026,7 +1047,7 @@ async function loadModel(buf,name,{resume=false}={}){
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
     $('saveGlb').style.display=DESK&&/\.glb$/i.test(name)?'':'none';
-    setupCharacter();motionUI();renderStats(st);applyAll();applyEnv();fxDrawer();frameView('front');if(activePhys().on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(activeSoft().on)getSoft();softUI()},0);
+    setupCharacter();if(isRanniModel(model))void loadXP32(model);motionUI();renderStats(st);applyAll();applyEnv();fxDrawer();frameView('front');if(activePhys().on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(activeSoft().on)getSoft();softUI()},0);
     if(!shouldStartRanni(sessionProfile(),S.ranniStartupPose,resume)||!applyRanniStartupPose()){if(clips.length)playClip(0)}
     cleanTextures();
     toast(`Loaded ${name}`);ok=true;
@@ -1767,12 +1788,14 @@ $('fxMaster').addEventListener('click',()=>{S.fx.on=!S.fx.on;fxSave()});
 const cmpOn=e=>{e.preventDefault();fx.bypass=true;$('fxCompare').classList.add('on')},cmpOff=()=>{fx.bypass=false;$('fxCompare').classList.remove('on')};
 $('fxCompare').addEventListener('pointerdown',cmpOn);['pointerup','pointerleave','pointercancel'].forEach(t=>$('fxCompare').addEventListener(t,cmpOff));
 $('app').insertBefore($('fxPanel'),$('sheet'));
+let refreshSettingsRails=()=>{};
 function showTool(key){
   if(key&&key!=='fx'&&pressMode)setPressMode(false);
   if(key&&$('quest'))$('quest').open=false;
   $('fxPanel').hidden=key!=='fx';$('sheet').style.display=key&&key!=='fx'?'':'none';
   $('bFx').setAttribute('aria-expanded',key==='fx');
   document.querySelectorAll('#tabs [data-tab]').forEach(x=>x.setAttribute('aria-expanded',x.dataset.tab===key));
+  refreshSettingsRails();
 }
 const fxOpen=v=>{showTool(v?'fx':null);if(v){fxTiles();fxDrawer()}};
 $('bFx').addEventListener('click',()=>fxOpen($('fxPanel').hidden));$('fxClose').addEventListener('click',()=>fxOpen(false));$('lookFx').addEventListener('click',()=>fxOpen(true));
@@ -2018,7 +2041,7 @@ function vrTick(time,frame){
   physPre();
   vrs.frame(frame,dt,vrSolver);
   physPost(dt);
-  renderer.render(scene,camera);
+  updateXP32Overlay();renderer.render(scene,camera);
 }
 async function vrStart(){
   saveModelSession();
@@ -2095,9 +2118,31 @@ $('liveSmooth').addEventListener('input',e=>{S.live.smooth=+e.target.value;persi
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&live.on)liveStop()});
 liveUI();
 
+// ---------- XP32 skeleton reference ----------
+function removeXP32Overlay(){if(xp32Overlay){scene.remove(xp32Overlay);xp32Overlay.geometry.dispose();xp32Overlay.material.dispose();xp32Overlay=null}}
+let bundledXP32;
+async function loadXP32(obj,file){
+ const token=++xp32LoadToken;
+ if(!isRanniModel(obj))return;
+ $('xp32Panel').hidden=false;$('xp32Status').textContent='Aligning XP32 reference…';
+ try{
+   if(!file&&!bundledXP32)bundledXP32=fetch('./models/xp32/skeletonbeast_female.nif').then(r=>{if(!r.ok)throw Error('Bundled skeleton unavailable');return r.arrayBuffer()}).then(readNifSkeleton).catch(e=>{bundledXP32=null;throw e});
+   const nif=file?readNifSkeleton(await file.arrayBuffer()):await bundledXP32;
+   if(token!==xp32LoadToken||model!==obj)return;
+   const alignment=alignXP32ToRanni(nif,getPoser());
+   xp32Aligned=alignment;const springs=getJiggle().setReferenceAxes(alignment.axes);
+   // Enable independent secondary arms on first XP32 activation; keep later user overrides.
+   if(!S.xp32AutoArmsConfigured){S.ranniArms=ranniArmSettings({...S.ranniArms,on:true,mode:'independent',poseL:'auto',poseR:'auto'});S.xp32AutoArmsConfigured=true;syncArmControls();persist()}
+   removeXP32Overlay();xp32Overlay=createXP32Overlay(alignment);scene.add(xp32Overlay);
+   $('xp32Status').textContent=(file?.name||'skeletonbeast_female.nif')+' · '+alignment.pairs.length+' mapped joints · '+springs+' linked pectoral springs. Ranni bind pivots retained.';
+ }catch(e){if(token===xp32LoadToken&&model===obj)$('xp32Status').textContent='XP32 reference: '+e.message+(xp32Aligned?' (previous reference retained)':'');}
+}
+function updateXP32Overlay(){if(xp32Overlay){xp32Overlay.visible=$('xp32Show').checked&&!rec&&!cine.on;if(xp32Overlay.visible){model.updateMatrixWorld(true);xp32Overlay.userData.refresh()}}}
+$('xp32Import').addEventListener('click',()=>$('xp32File').click());
+$('xp32File').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)void loadXP32(model,f)});
 // ---------- Soft physics ----------
 let jiggle=null,idleT=0;
-function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
+function getJiggle(){if(!model)return null;if(!jiggle){jiggle=new Jiggle(model);if(xp32Aligned)jiggle.setReferenceAxes(xp32Aligned.axes)}return jiggle}
 function physPre(){
   physicsStage('contact restore',()=>pillow.restoreRanniContact());
   physicsStage('surface restore',()=>soft?.cpu?.restore());
@@ -2700,6 +2745,7 @@ const ro=new ResizeObserver(resize);ro.observe(stage);
 const _fp=new THREE.Vector3();
 const _ld=new THREE.Vector3();
 function renderFrame(dt){
+  updateXP32Overlay();
   if(S.fx.on&&S.fx.skin.on){_ld.subVectors(key.position,key.target.position).normalize();camera.updateMatrixWorld();updateSkinLight(_ld,camera)}
   if(fx.active()){
     if(S.fx.rays.on)placeSun();
@@ -2870,6 +2916,7 @@ renderLib().then(()=>{
  if(id){sessionStorage.removeItem('resumeRestored');return libOpenItem(id)}
 }).catch(e=>console.warn('Library restore',e));
 if(AND){$('previewPerf').hidden=false;$('previewQuality').value=S.previewQuality;$('previewQuality').addEventListener('change',e=>{S.previewQuality=e.target.value;previewPerformance.reset();persist();resize()});document.addEventListener('visibilitychange',()=>previewPerformance.reset());}
+const paneRail=installScrollRail($('panes')),fxRail=installScrollRail($('fxPanel'));refreshSettingsRails=()=>{paneRail();fxRail()};
 resize();tick();
 }
 </script>

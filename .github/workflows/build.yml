@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 49
-          VERSION_NAME: 1.0.37-ranni-fps
+          VERSION_CODE: 50
+          VERSION_NAME: 1.0.38-ranni-xp32
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -83,8 +83,8 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.37-ranni-fps-49
-          name: Reelbox Android 1.0.37 - FPS optimization (Build 49)
+          tag_name: v1.0.38-ranni-xp32-50
+          name: Reelbox Android 1.0.38 - XP32 skeleton and settings scrollbars (Build 50)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
@@ -92,5 +92,6 @@ jobs:
           body: |
             Android-only release. Ranni's weighted pectoral.L and pectoral.R bones now use the existing Chest soft-physics controls with bounded secondary motion. Driver twins are excluded.
             Android preview has adaptive resolution and an FPS readout with Performance and Quality modes. Reduced duplicate pose and skin-matrix computation; all existing features remain enabled according to their settings. Export resolution is unchanged.
+            Includes the provided XP32 skeletonbeast_female.nif with its archive MIT license; maps matching skeleton joints to the Ranni bind rig, preserving four-arm support, and calibrates the two pectoral springs. Dedicated drag scrollbars for settings and Effects, narrow-screen reflow, and independent Auto Arms defaults for the secondary arm pair.
             Previous Android, Windows and Quest releases are unchanged.
-            Adaptive preview and pectoral spring behavior are covered by automated tests; physical Android FPS is not verified.
+            NIF binary integrity, reference registration, adaptive preview and pectoral spring tests passed. Physical Android layout and FPS are not verified.
