@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {isRanniBody} from './ranni-rig.js';
 import {isBodyAtlas} from './ranni-material.js';
-const byMaterial=new WeakMap();
+const byMaterial=new WeakMap(),baseFinish=new WeakMap();
 const clamp=(n,a=0,b=1)=>Math.max(a,Math.min(b,Number.isFinite(+n)?+n:a));
 export function ranniSkinMaterial(mesh,mat){
   return !!(isRanniBody(mesh)&&mat?.isMeshStandardMaterial&&isBodyAtlas(mat.name||'')&&!mat.transparent&&!mat.alphaHash&&!mat.alphaMap&&!(mat.alphaTest>0));
@@ -56,7 +56,7 @@ export function patchRanniSkin(mat){
           float radius=.045+.13*rbSkinHash(cell+13.6);
           rbDrop=(1.-smoothstep(radius*.64,radius,length(d*vec2(1.,.72))))*rbSkinWet.z*wet;
         #endif
-        roughnessFactor=clamp(roughnessFactor*(1.-.56*wet)*(1.-.45*rbSkinWet.w)*(1.-.75*rbDrop),.075,1.);
+        roughnessFactor=clamp(roughnessFactor*(1.-.18*wet)*(1.-.2*rbSkinWet.w)*(1.-.45*rbDrop),.075,1.);
         diffuseColor.rgb*=mix(vec3(1.),rbSkinTint,rbSkinOther.x)*(1.-wet*.12);
         normal=normalize(mix(nonPerturbedNormal,normal,clamp(rbSkinOther.z,0.,2.)));
       }
@@ -83,6 +83,9 @@ export function applyRanniSkin(model,cfg){
       handled.add(mat);let u=byMaterial.get(mat);
       if(!cfg.on&&!u)continue;
       u??=patchRanniSkin(mat);
+      if(!baseFinish.has(mat))baseFinish.set(mat,{roughness:mat.roughness});
+      const base=baseFinish.get(mat);
+      mat.roughness=cfg.on?Math.max(.11,base.roughness*(1-.48*clamp(cfg.wet))*(1-.22*clamp(cfg.gloss))):base.roughness;
       u.rbSkinWet.value.set(cfg.on?1:0,clamp(cfg.wet),clamp(cfg.droplets),clamp(cfg.gloss));
       u.rbSkinLight.value.set(clamp(cfg.spec),clamp(cfg.rim),clamp(cfg.trans),clamp(cfg.rimPow,1,10));
       u.rbSkinOther.value.set(clamp(cfg.tintAmt),72/clamp(cfg.dropSize,.2,3),clamp(cfg.bump,0,2),clamp(cfg.emit));
