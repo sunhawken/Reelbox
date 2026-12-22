@@ -26,21 +26,24 @@ export const XR_FINGER = {
 };
 // WebXR's short distal-to-tip measurement can tilt either way on an open
 // hand. Stabilize in finger space before the glove, IK and contact paths split.
-function alignExtendedTips(joints){
+export function alignExtendedTips(joints){
   for(const [finger,keys] of Object.entries(XR_FINGER)){
-    if(finger==='thumb')continue;
-    const [,base,mid,end,tip]=keys.map(k=>joints[k]);
+    const base=joints[keys.at(-4)],mid=joints[keys.at(-3)],end=joints[keys.at(-2)],tip=joints[keys.at(-1)];
     if(!base||!mid||!end)continue;
     const proximal=mid.clone().sub(base),middle=end.clone().sub(mid);
     const length=middle.length();
-    if(length<.004||proximal.lengthSq()<.000025)continue;
+    if(!Number.isFinite(length)||length<.004||proximal.lengthSq()<.000025)continue;
     const bend=proximal.angleTo(middle);
     const axis=end.clone().sub(base).normalize();
     const delta=tip?.clone().sub(end),span=delta?.length();
-    if(!(span>.004&&span<.055)){
-      if(bend<.18)joints[keys[4]]=end.clone().addScaledVector(axis,length*.75);
+    // Reject missing or outlier distal points even on curled fingers. The
+    // measurement is in physical metres, independent of avatar scale.
+    const min=Math.max(.004,length*.25),max=Math.min(.065,length*1.65);
+    if(!(span>=min&&span<=max)){
+      joints[keys.at(-1)]=end.clone().addScaledVector(middle.normalize(),length*.75);
       continue;
     }
+    if(finger==='thumb')continue;
     const fade=(lo,hi,v)=>{const t=clamp((v-lo)/(hi-lo),0,1);return 1-t*t*(3-2*t)};
     const weight=fade(.14,.4,bend)*fade(.52,.92,axis.angleTo(delta));
     if(weight>0)tip.copy(end).addScaledVector(delta.normalize().lerp(axis,weight).normalize(),span);
@@ -101,6 +104,17 @@ export class WalkAroundSolver{
     root.position.add(target.sub(base));root.updateMatrixWorld(true);
   }
 }
+export function bindFingerEndpoint(P,b,next,previous){
+  const head=P.headOf(b);let tip=next?P.headOf(next):P.tailOf(b);
+  const prior=previous?head.clone().sub(P.headOf(previous)):null;
+  if(!tip||!Number.isFinite(tip.distanceTo(head))||tip.distanceTo(head)<1e-6||(!next&&prior&&tip.distanceTo(head)>prior.length()*1.8)){
+    tip=head.clone().add(prior?.multiplyScalar(.72)||new V(0,.012*P.H,0));
+  }
+  const span=tip.distanceTo(head),localTip=tip.clone().applyMatrix4(P.rest.get(b).clone().invert());
+  return {b,span,localTip,local:localTip.clone().normalize()};
+}
+export function fingerTipWorld(item,out=new V()){return out.copy(item.localTip).applyMatrix4(item.b.matrixWorld)}
+export function significantScaleChange(a,b){return Number.isFinite(a)&&Number.isFinite(b)&&a>0&&b>0&&Math.abs(Math.log(b/a))>.001}
 export class BodySolver {
   constructor(root, obj, poser) {
     this.root = root; this.obj = obj; this.P = poser; this.ok = !!(poser && poser.ok);
@@ -137,13 +151,7 @@ export class BodySolver {
       if (out.length < 2) continue;
       const max = 3;  const use = out.slice(-max);
       // per-bone local direction toward the next bone (last bone: its tail, else parent's)
-      const items = use.map((b, i) => {
-        const h = P.headOf(b), t = i < use.length - 1 ? P.headOf(use[i + 1]) : P.tailOf(b);
-        let d = t ? t.clone().sub(h) : null;
-        if (!d || d.lengthSq() < 1e-10) d = h.clone().sub(P.headOf(use[Math.max(0, i - 1)]));
-        const restQ = new Q(); P.rest.get(b).decompose(new V(), restQ, new V());
-        return { b, span:d.length(), local: d.normalize().applyQuaternion(restQ.clone().invert()) };
-      });
+      const items=use.map((b,i)=>bindFingerEndpoint(P,b,use[i+1],use[i-1])).filter(it=>it.span>1e-7&&it.local.lengthSq()>.5);
       this.fingers[sd][f] = items;
     }
     for(const sd of ['L','R']){
@@ -165,13 +173,15 @@ export class BodySolver {
     return [+d.dot(B.left).toFixed(4), +d.dot(B.up).toFixed(4), +d.dot(B.fwd).toFixed(4)];
   }
   /** Fit the model's size to the player: eyeY = standing eye height in metres. */
-  fit(eyeY, size = 1) {
-    const s0 = this.root.userData.s0 || (this.root.userData.s0 = this.root.scale.x);
-    this.root.scale.setScalar(1); this.root.updateMatrixWorld(true);
-    const unit = this.obj.matrixWorld.getMaxScaleOnAxis();
-    this.root.scale.setScalar(Math.max(0.000001, eyeY * size / (this.eyeRestY * unit)));
+  resetTracking(){this.handCache={};this.feet=null;this.step=null;this.hipsXZ=null;this.lastHips=null;this.vel=null}
+  fit(eyeY,size=1){
     this.root.updateMatrixWorld(true);
-    return s0;
+    const old=this.root.scale.x,unit=this.ws()/Math.max(1e-9,old);
+    const next=Math.max(.000001,eyeY*size/(this.eyeRestY*unit));
+    if(!Number.isFinite(next))return old;
+    this.root.scale.setScalar(next);this.root.updateMatrixWorld(true);
+    if(significantScaleChange(old,next)){this.resetTracking();this.lastWorldScale=this.ws()}
+    return old;
   }
   /**
    * in: {head:{pos:V, quat:Q}, hands:{L:{wrist:V, quat:Q, joints?:{name:V}, curl?:{grip,trigger}}, R:{...}}, floorY}
@@ -179,7 +189,8 @@ export class BodySolver {
   drive(inp, dt) {
     if (!this.ok) return;
     const fit=this.adjust||{},cm=k=>(fit[k]||0)*.01;
-    const P = this.P, ws = this.ws(), floorY = (inp.floorY || 0)+cm('hoofY');
+    const P=this.P,ws=this.ws();if(significantScaleChange(this.lastWorldScale,ws))this.resetTracking();this.lastWorldScale=ws;
+    const floorY = (inp.floorY || 0)+cm('hoofY');
     const hq = inp.head.quat, eyeP = inp.head.pos;
     const hf = new V(0, 0, -1).applyQuaternion(hq), hu = new V(0, 1, 0).applyQuaternion(hq), hl = new V().crossVectors(hu, hf).normalize();
     // body yaw: follows the head with a dead zone, plus slow catch-up
@@ -292,7 +303,7 @@ export class BodySolver {
         }
         if (!dirs) continue;
         items.forEach((it, i) => {
-          const b = it.b, t = dirs[Math.min(i, dirs.length - 1)]; if (!t||t.lengthSq()<.5) return;
+          const b=it.b,t=dirs[Math.min(i,dirs.length-1)];if(!t||!Number.isFinite(t.lengthSq())||t.lengthSq()<.5)return;
           b.updateWorldMatrix(true, false);
           const wq = b.getWorldQuaternion(new Q()), cur = it.local.clone().applyQuaternion(wq);
           const swing=new Q().setFromUnitVectors(cur.normalize(),t);
@@ -300,7 +311,7 @@ export class BodySolver {
           if(swing.angleTo(new Q())>limit)swing.rotateTowards(new Q(),swing.angleTo(new Q())-limit);
           const nq=swing.multiply(wq);
           const pq = b.parent.getWorldQuaternion(new Q()).invert();
-          b.quaternion.copy(pq.multiply(nq)); b.updateMatrixWorld(true);
+          b.quaternion.copy(pq.multiply(nq)).normalize();b.updateMatrix();b.updateMatrixWorld(true);
         });
       }
     }
@@ -420,7 +431,7 @@ export class VRSession {
     }
     const pressed = k => (L && L[k]) || (R && R[k]);
     if (pressed('a') && !this.aDown && this.mirror) { const hf = new V(0, 0, -1).applyQuaternion(inp.head.quat); this.placeMirror(inp.head.pos, yawOf(new V(-hf.x, 0, -hf.z)), o.mirrorDist); }
-    if (!o.view && R?.b && !this.bDown) { this.eyeY = null; this.calT = 0; this.heightSamples=[]; solver.handCache={}; solver.step=null; solver.feet = null; solver.yaw = null; solver.hipsXZ = null; }
+    if (!o.view && R?.b && !this.bDown) { this.eyeY = null; this.calT = 0; this.heightSamples=[]; solver.resetTracking?.(); solver.yaw=null; }
     this.aDown = pressed('a'); this.bDown = R?.b;
     solver.drive(inp, dt);
   }

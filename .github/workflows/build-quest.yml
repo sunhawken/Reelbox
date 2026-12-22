@@ -1,4 +1,4 @@
-name: Build Reelbox Quest Q70
+name: Build Reelbox Quest Q71
 on:
   push:
     branches: [build/ranni-quest]
@@ -71,12 +71,12 @@ jobs:
           printf '%s' "$KS_B64" | base64 -d > "$KS"
           export KS_PASS
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out Reelbox-Quest-1.0.57-Q70.apk quest-out/aligned.apk
-          "$BT/apksigner" verify --verbose Reelbox-Quest-1.0.57-Q70.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out Reelbox-Quest-1.0.57-Q71.apk quest-out/aligned.apk
+          "$BT/apksigner" verify --verbose Reelbox-Quest-1.0.57-Q71.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Reelbox-quest
-          path: Reelbox-Quest-1.0.57-Q70.apk
+          path: Reelbox-Quest-1.0.57-Q71.apk
           if-no-files-found: error
   release:
     needs: [quest]
@@ -90,13 +90,14 @@ jobs:
           path: out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.57-quest-ranni-70
-          name: Reelbox Quest Q70 - Ranni Wear and Walk Around
+          tag_name: v1.0.57-quest-ranni-71
+          name: Reelbox Quest Q71 - VR hand scaling correction
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
-          files: out/Reelbox-Quest-1.0.57-Q70.apk
+          files: out/Reelbox-Quest-1.0.57-Q71.apk
           body: |
             Ranni-specific Wear and Walk Around shortcuts. Primary deform hand/finger chains follow the controllers or hands, with the secondary arm pair left to Auto Arms. Body calibration uses the actual eyes and foot samples rather than garment bounds; wear calibration samples standing eye height over 1.5 seconds. Walk Around places the model in front of the viewer, aligned to the floor, with playback restored on entry and previous playback/camera restored on exit. Per-mode calibration is saved separately.
             Low/High wall and hand mirror quality for both Nano and Ranni; High defaults to 1280x2112 wall and 1024x1024 hand texture. Low preserves original resolution for performance. Change in Pose → VR modes or Camera & mirror in VR.
-            Includes all Build 69 shared viewer features. APK signing verified; physical headset rendering, actual tracking precision and FPS are not verified. Older releases unchanged.
+            Scale-aware bind-space fingertip endpoints, stable wrist and finger tracking, exact scaled tip probes, inherited finger transforms, and cleared world-space contact and grab caches after resizing. Walk-around size is saved separately (25–400%).
+            Includes all earlier Q70 and Build 69 shared viewer features. APK signing verified; physical headset rendering, actual tracking precision and FPS are not verified. Older releases unchanged.

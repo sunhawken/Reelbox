@@ -2397,7 +2397,7 @@ function readVRFit(view){
   fitKey='quest-fit-v5:'+lastModel?.name+':'+(view?'walk':'wear');
   try{fitData=JSON.parse(localStorage.getItem(fitKey)||localStorage.getItem('quest-fit-v4:'+lastModel?.name)||'{}')||{}}catch{fitData={}}
   if(typeof fitData!=='object'||Array.isArray(fitData))fitData={};if(!('size' in fitData))fitData.size=Math.round(S.vr.size*100);
-  for(const group of groups) for(const [key,,min,max,zero] of group.slice(1)){const v=Number(fitData[key]);if(key in fitData)fitData[key]=Number.isFinite(v)?Math.max(min,Math.min(max,v)):zero}
+  for(const group of groups) for(const [key,,min,max,zero] of group.slice(1)){const v=Number(fitData[key]);if(key in fitData)fitData[key]=Number.isFinite(v)?Math.max(view&&key==='size'?25:min,Math.min(view&&key==='size'?400:max,v)):zero}
 }
 const groups=[
  ['Placement',['height','Height',-100,150,0,' cm'],['depth','Depth',-120,300,0,' cm'],['size','Scale',60,150,100,'%'],['turn','Rotation',-180,180,0,'°'],['side','Side shift',-100,100,0,' cm']],
@@ -2408,7 +2408,7 @@ function placement(s){s?.place?.()}
 function fitRows(m){
   const view=vrs.opts.view;
   const group=groups[m.group],items=group.slice(1);
-  const [key,rawLabel,min,max,zero,unit]=items[m.field],label=isRanniModel(model)?rawLabel.replace('Hoof','Foot'):rawLabel;
+  const [key,rawLabel,min0,max0,zero,unit]=items[m.field],min=view&&key==='size'?25:min0,max=view&&key==='size'?400:max0,label=isRanniModel(model)?rawLabel.replace('Hoof','Foot'):rawLabel;
   const value=fitData[key]??zero;
   function set(v){
     fitData[key]=Math.max(min,Math.min(max,v));
@@ -2416,7 +2416,7 @@ function fitRows(m){
     if(view&&m.group===0)placement(vrSolver);
     if(!view&&key==='size'&&vrs.eyeY){vrs.opts.size=fitData.size/100;vrSolver.fit(vrs.eyeY,vrs.opts.size)}
     const b=view?preview?.solver:vrSolver;
-    if(b){b.step=null;b.feet=null}
+    if(b&&key==='size')b.resetTracking?.();
   }
   m.dial={label,min,max,value,unit,set};
   const rows=Array.from({length:14},()=>['',null]);
@@ -2661,11 +2661,11 @@ function roomItems(menu){if(menu.photoPage)return kit.items();
     S.vr[k]=o[k]=value;persist();vrUI();
     if(k==='hideHead'){camera.near=value ? .11 : .02;camera.updateProjectionMatrix()}
     if(k==='mirror'||k==='mirrorDist')mirror();
-    if(k==='size'&&vrs.eyeY)vrSolver.fit(vrs.eyeY,value);
+    if(k==='size'&&vrs.eyeY){fitData.size=Math.round(value*100);try{localStorage.setItem(fitKey,JSON.stringify(fitData))}catch{}vrSolver.fit(vrs.eyeY,value);}
   }
   function refit(){
     vrs.eyeY=null;vrs.calT=0;vrs.heightSamples=[];
-    Object.assign(vrSolver,{step:null,feet:null,yaw:null,hipsXZ:null,vel:null,lastHips:null});
+    vrSolver.resetTracking?.();vrSolver.yaw=null;
   }
   function swap(){
     const view=!o.view,P=view?null:getPoser();
@@ -2682,17 +2682,23 @@ function roomItems(menu){if(menu.photoPage)return kit.items();
   }
   const toggle=(name,k)=>[name+(o[k]?'  ·  On':'  ·  Off'),()=>change(k,!o[k]),o[k]];
   const adjust=(k,d,min,max)=>()=>change(k,Math.max(min,Math.min(max,+(o[k]+d).toFixed(2))));
-  const rotate=a=>()=>root.rotateY(a);
+  const adjustView=(key,value)=>{fitData[key]=value;try{localStorage.setItem(fitKey,JSON.stringify(fitData))}catch{}vrSolver.place()};
+  const rotate=a=>()=>adjustView('turn',((fitData.turn||0)+a*180/Math.PI+540)%360-180);
+  const scaleView=factor=>()=>{
+    fitData.size=Math.max(25,Math.min(400,Math.round((fitData.size||100)*factor)));
+    try{localStorage.setItem(fitKey,JSON.stringify(fitData))}catch{}
+    vrSolver.place();
+  };
   const pct=Math.round(100*o.size)+'%',m=o.mirrorDist.toFixed(1)+' m';
   return studioMenu(menu,swap,[
     [roomError||(o.view?(isRanniModel(model)?'Wear Ranni':'Wear model'):(isRanniModel(model)?'Walk around Ranni':'Walk around')),roomError?null:swap],
     ['Hide menu',()=>menu.panel.visible=false],
     ...(o.view?[
       ['Bring model here',()=>{vrSolver.placed=false;menu.panel.visible=false}],
-      ['Reset rotation',()=>root.rotation.set(0,0,0)],
+      ['Reset rotation',()=>adjustView('turn',0)],
       ['Rotate left',rotate(Math.PI/6)],['Rotate right',rotate(-Math.PI/6)],
-      ['Smaller',()=>root.scale.multiplyScalar(.9)],['Larger',()=>root.scale.multiplyScalar(1/.9)],
-      ['Move down',()=>root.position.y-=.1],['Move up',()=>root.position.y+=.1]
+      ['Smaller',scaleView(.9)],['Larger',scaleView(1/.9)],
+      ['Move down',()=>adjustView('height',Math.max(-100,(fitData.height||0)-10))],['Move up',()=>adjustView('height',Math.min(150,(fitData.height||0)+10))]
     ]:[
       ['Refit body',refit],toggle('Hide head','hideHead'),
       ['Size −   '+pct,adjust('size',-.05,.8,1.3)],['Size +   '+pct,adjust('size',.05,.8,1.3)],
@@ -2761,7 +2767,7 @@ function renderRoom(dt){
 function vrTick(time,frame){
   const t=time/1000,dt=Math.min(0.05,vrLast?t-vrLast:1/72);vrLast=t;
   if(!frame||!model||!vrSolver||!roomMenu)return;
-  touch?.restore();physPre();
+  touch?.restore();physPre();model.updateMatrixWorld(true);touch?.syncScale();
   const drivenSolver=vrSolver;
   vrs.frame(frame,dt,vrSolver);
   const pad=vrs.input?.pads.R;
@@ -3765,7 +3771,7 @@ resize();tick();
 <details id="quest" open style="position:fixed;right:12px;top:calc(108px + env(safe-area-inset-top));z-index:9999;background:#111828f5;color:white;border:1px solid #53647a;padding:14px;border-radius:16px;width:min(320px,88vw);max-height:calc(100dvh - 124px - env(safe-area-inset-top));overflow:auto">
 <summary style="cursor:pointer;font-weight:700">Reelbox · Quest VR</summary>
 <button class="btn" id="questLink">Link to PC</button>
-<p>Quest build 70 · Wear Ranni or Walk around. Mirror quality: Camera & mirror → Mirror. Walk around: A toggles live bone grab, B resets. Right stick gives smooth vertical travel.  Walk around → Hide menu to touch. Grip or pinch near wrists and ankles to hold. Y opens controls. Select Browser screen for the movable full interface. Y opens Main menu. Left stick moves, right stick up/down changes height, left/right turns, click right stick to reset height. Effects is in the VR menu. Pose, Animate and Cinema open Walk around. Point and pinch or press trigger. Hold left pinch or click left stick to recall the menu. Stand upright as VR starts.</p>
+<p>Quest build 71 · Wear Ranni or Walk around. Mirror quality: Camera & mirror → Mirror. Walk around: A toggles live bone grab, B resets. Right stick gives smooth vertical travel.  Walk around → Hide menu to touch. Grip or pinch near wrists and ankles to hold. Y opens controls. Select Browser screen for the movable full interface. Y opens Main menu. Left stick moves, right stick up/down changes height, left/right turns, click right stick to reset height. Effects is in the VR menu. Pose, Animate and Cinema open Walk around. Point and pinch or press trigger. Hold left pinch or click left stick to recall the menu. Stand upright as VR starts.</p>
 <button class="btn" onclick="document.getElementById('mOpen').click()">Open model</button>
 <button class="btn" onclick="document.getElementById('eDemo').click()">Demo</button>
 <details id="photoList"><summary style="cursor:pointer;padding:12px">Photo gallery</summary><div id="questPhotos"></div></details><p id="offline">Preparing offline copy…</p></details>

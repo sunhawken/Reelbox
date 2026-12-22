@@ -1,7 +1,7 @@
 import {buildFaces,sweep} from './surface.js';
 import {BoneEdit} from './bone-edit.js';
 import * as T from 'three';
-import {ik2,XR_FINGER} from './vr.js';
+import {ik2,XR_FINGER,fingerTipWorld,significantScaleChange} from './vr.js';
 const V=T.Vector3,Q=T.Quaternion,M=T.Matrix4;
 const clamp=T.MathUtils.clamp,up=new V(0,1,0);
 const defaults={wearBody:true,show:true,collide:true,grab:true,block:true,haptics:true,breast:65,glute:50,rebound:60,reach:0};
@@ -156,7 +156,7 @@ export class Touch{
   this.rows=[];this.limbs=[];this.changes=[];this.cloud=[];
   const vec=n=>Array.from({length:n},()=>new V());
   this.u=uniforms();Object.assign(this,prepared.get(model));
-  this.vel=vec(4);this.force=vec(4);
+  this.vel=vec(4);this.force=vec(4);this.lastWorldScale=model.matrixWorld.getMaxScaleOnAxis();
   if(P?.ok)for(const sd of ['L','R'])for(const leg of [false,true]){
    const names=leg?['hip','knee','ankle']:['shoulder','elbow','wrist'];
    const bones=names.map(n=>P.bones.find(b=>b.name===P.found[n+'_'+sd]));
@@ -166,6 +166,18 @@ export class Touch{
   vr.limitMove=(pos,dir)=>this.limit(pos,dir);
  }
  save(){try{localStorage.setItem(key,JSON.stringify(this.cfg))}catch{}}
+ // Sweeps, anchored grabs and deformation impulses are in world metres.
+ // Resizing invalidates these cached locations, not the rig or settings.
+ syncScale(){
+  const current=this.model.matrixWorld.getMaxScaleOnAxis(),changed=significantScaleChange(this.lastWorldScale,current);
+  this.lastWorldScale=current;
+  if(!changed)return false;
+  this.edit.reset();this.vr.gripping=false;this.count=0;
+  for(const h of this.hands){h.prev=h.lock=h.hold=h.pull=h.edit=h.cached=null;h.contact=h.pinched=false;h.offset.set(0,0,0);h.mesh.visible=false}
+  for(const at of [...this.u.qAt.value,...this.u.qPad.value])at.set(0,0,0,0);
+  for(const v of [...this.u.qSpring.value,...this.u.qPush.value,...this.force,...this.vel])v.set(0,0,0);
+  return true;
+ }
  prepare(){
   const P=this.P,obj=this.model,inv=obj.matrixWorld.clone().invert(),v=new V(),cells=new Set();
   const H=P?.H||1.8/obj.matrixWorld.getMaxScaleOnAxis(),B=P?.basis;
@@ -293,12 +305,14 @@ export class Touch{
    const trans=map.get(P.assign.get(bone)?.name);
    if(!trans&&!moved.has(bone.parent))continue;
    old.copy(bone.matrixWorld);this.changes.push([bone,bone.matrix.clone()]);
-   if(trans){bone.matrixWorld.multiplyMatrices(trans,old);moved.add(bone)}
+   if(trans)bone.matrixWorld.multiplyMatrices(trans,old);
+   else bone.matrixWorld.multiplyMatrices(bone.parent.matrixWorld,bone.matrix);
+   moved.add(bone);
    local.copy(bone.parent.matrixWorld).invert().multiply(bone.matrixWorld);
    if(!local.elements.every(Number.isFinite)||local.getMaxScaleOnAxis()>Math.max(1,bone.matrix.getMaxScaleOnAxis())*5){
     this.restore();this.model.updateMatrixWorld(true);return;
    }
-   local.decompose(bone.position,bone.quaternion,bone.scale);bone.matrix.copy(local);
+   local.decompose(bone.position,bone.quaternion,bone.scale);bone.matrix.copy(local);bone.matrixWorldNeedsUpdate=false;
   }
   this.model.updateMatrixWorld(true);
  }
@@ -375,7 +389,7 @@ export class Touch{
   if(!inp||!solver?.ok||!this.cfg.wearBody){this.update(null,dt,false);return}
   if(!this.worn){this.update(null,dt,false);this.worn=true}
   this.u.qWear.value=1;
-  this.model.updateMatrixWorld(true);
+  this.model.updateMatrixWorld(true);this.syncScale();
   if(!this.ready){this.patched=new WeakSet();this.prepare()}
   if(inp.hands.L||inp.hands.R)this.sample();this.count=0;
   for(const f of this.force)f.set(0,0,0);
@@ -396,8 +410,7 @@ export class Touch{
      if(!j&&name!=='thumb'){knuckles.add(p);count++}
      h.probes.push([p,(j?.01:.013)*s]);
      if(j===list.length-1){
-      const tip=it.local.clone().transformDirection(it.b.matrixWorld);
-      const point=p.clone().addScaledVector(tip,clamp(it.span*scale,.008*s,.034*s));h.probes.push([point,.009*s]);h.tips.push(point);
+      const point=fingerTipWorld(it);h.probes.push([point,.009*s]);h.tips.push(point);
      }
     }
    }
@@ -455,7 +468,7 @@ export class Touch{
    for(const l of this.limbs){l.delta.set(0,0,0);l.vel.set(0,0,0)}
    this.count=0;return;
   }
-  this.model.updateMatrixWorld(true);
+  this.model.updateMatrixWorld(true);this.syncScale();
   if(!this.ready){this.patched=new WeakSet();this.prepare()}
   for(const h of this.hands){
    const input=inp.hands[h.side];h.mesh.visible=false;
@@ -517,3 +530,4 @@ export class Touch{
  }
  dispose(){this.edit.dispose();this.restore();this.update(null,0,false);this.hands.forEach(h=>h.dispose());this.vr.limitMove=null}
 }
+

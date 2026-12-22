@@ -69,10 +69,14 @@ export class Poser {
     this.rest = new Map();    // bone -> rest matrix in model space
     for (const b of order) this.rest.set(b, new M().multiplyMatrices(inv, b.matrixWorld));
     const headOf = b => new V().setFromMatrixPosition(this.rest.get(b));
+    // Store armature transforms in bind-model coordinates. A live world
+    // matrix combined with the old inverse would resize the bind fingertips.
+    const armRest=new Map();
+    for(const b of order){let arm=b;while(arm.parent?.isBone)arm=arm.parent;const g=arm.parent;if(g&&!armRest.has(g))armRest.set(g,new M().multiplyMatrices(inv,g.matrixWorld));}
     const tailOf = b => {
       if (b.userData.tail && b.parent) { // .blend: tail stored in armature space
         let arm = b; while (arm.parent && arm.parent.isBone) arm = arm.parent;
-        const g = arm.parent; return b.userData.tail.clone().applyMatrix4(g.matrixWorld).applyMatrix4(inv);
+        const g = arm.parent; return b.userData.tail.clone().applyMatrix4(armRest.get(g)||new M().multiplyMatrices(inv,g.matrixWorld));
       }
       const h = headOf(b);
       const cs = b.children.filter(x => x.isBone && x.name !== b.name && this.rest.has(x)).map(headOf)
