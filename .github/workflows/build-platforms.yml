@@ -54,7 +54,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - name: Bundle current viewer with WebXR overlay
         run: |
           mkdir -p quest-out/assets
@@ -78,7 +77,9 @@ jobs:
           node --check quest-out/index-check.mjs
       - name: Compile Quest launcher APK
         run: |
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
+            sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          fi
           BT="$ANDROID_HOME/build-tools/35.0.0"
           JAR="$ANDROID_HOME/platforms/android-35/android.jar"
           mkdir -p quest-out/classes quest-out/dex
