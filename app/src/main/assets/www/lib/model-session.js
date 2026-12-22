@@ -71,7 +71,7 @@ export function restoreSettings(S,state,profile,soft,phys){
 export function finiteVector(v,n){return Array.isArray(v)&&v.length===n&&v.every(x=>typeof x==='number'&&Number.isFinite(x)&&Math.abs(x)<10000)}
 export function matchClip(clips,desc){
   if(!record(desc))return -1;
-  const match=c=>c&&c.name===desc.name&&Math.abs(c.duration-desc.duration)<.001;
+  const match=c=>c&&(desc.importId?c.userData?.importedAnimation?.id===desc.importId:c.name===desc.name&&Math.abs(c.duration-desc.duration)<.001);
   if(Number.isInteger(desc.index)&&match(clips[desc.index]))return desc.index;
   return clips.findIndex(match);
 }

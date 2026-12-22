@@ -296,6 +296,12 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
     <section class="pane" data-pane="anim">
       <button class="btn" id="animImport">Import animations / ZIP</button>
       <div id="clips"><p class="note">No animations in this model. Import FBX, GLB or Skyrim SE HKX clips (including ZIP archives) with “Add animations” on the Model tab.</p></div>
+      <div class="help" id="animationPackPanel" hidden>
+        <div class="lbl">Imported animation packs</div>
+        <select id="animationPackSelect" aria-label="Animation pack"></select>
+        <div class="row"><button class="btn" id="unloadPack">Unload pack</button><button class="btn" id="unloadClip">Unload selected animation</button></div>
+        <p class="note">Unloaded animations stay removed on reopening this model. Import the source again to reload them.</p>
+      </div>
       <div class="row"><button class="btn pri" id="aPlay" style="min-width:96px">Pause</button><button class="btn" id="aPrev">◀ Frame</button><button class="btn" id="aNext">Frame ▶</button></div>
       <div><div class="lbl"><span>Timeline</span><span id="aTime">0.00 / 0.00 s</span></div><input type="range" id="aScrub" min="0" max="1000" value="0"></div>
       <div><div class="lbl"><span>Speed</span><span id="vSpeed"></span></div><input type="range" data-k="speed" min="0.1" max="2" step="0.05"></div>
@@ -524,7 +530,8 @@ import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
 import {MoonlitArrival,MOONLIT_ID,moonlitStartupEnabled,celestialSettings,CELESTIAL_DEFAULTS} from './lib/moonlit-arrival.js';
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
-import {retargetXP32Hkx} from './lib/xp32-animation.js';
+import {retargetXP32Hkx,applyXP32Pose} from './lib/xp32-animation.js';
+import {packInfo,importedGroups,unloadedIds,unloadImported} from './lib/animation-packs.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
 import {RanniCloth,clothSettings} from './lib/ranni-cloth.js';
 import {RanniArms,ranniArmSettings,RANNI_ARM_DEFAULTS,ARM_POSES,specArmCoverage} from './lib/ranni-arms.js';
@@ -751,7 +758,7 @@ const activePhys=()=>isRanniModel(model)?S.ranniPhysics.phys:S.phys;
 const activeMotions=()=>isRanniModel(model)?RANNI_MOTIONS:MOTIONS;
 const physicsStages=new PhysicsStages((stage,error)=>{console.warn('Reelbox physics stage:',stage,error);toast('Physics warning: '+stage+'; other effects continue.',4000)});
 const physicsStage=(name,step)=>physicsStages.run(isRanniModel(model),name,step);
-let srcClips=[],clips=[];let lastModel=null;
+let srcClips=[],clips=[],unloadedAnimations=new Set();let lastModel=null;
 let sessionId=null,sessionBusy=false,sessionWarned=false,auxArms=null,auxPhase=0,startupHands=null,torsoMotion=null,ranniCloth=null;
 const sessions=new SessionStore({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});
 const C=new THREE.Vector3(0,1,0);let H=2,R=1.2;
@@ -1150,7 +1157,7 @@ function disposeModel(){
   }});
   for(const t of oldTextures){t.dispose();t.image?.close?.()}
   for(const sk of oldSkeletons)sk.dispose();
-  if(mixer)mixer.stopAllAction();root=model=mixer=action=null;srcClips=[];clips=[];
+  if(mixer)mixer.stopAllAction();root=model=mixer=action=null;srcClips=[];clips=[];unloadedAnimations=new Set();
 }
 
 async function loadModel(buf,name,{resume=false}={}){
@@ -1212,8 +1219,27 @@ function rebuildClips(){
   if(mixer){mixer.stopAllAction();clips.forEach(c=>mixer.uncacheClip(c))}
   clips=srcClips.map(c=>S.inplace?inPlace(c):c);action=null;renderClips();
 }
+function renderPackControls(){
+  const groups=importedGroups(srcClips),sel=$('animationPackSelect'),old=sel.value;
+  $('animationPackPanel').hidden=!groups.length;sel.replaceChildren();
+  for(const g of groups)sel.add(new Option(g.label+' · '+g.count+' clips',g.id));
+  if(groups.some(g=>g.id===old))sel.value=old;
+  $('unloadClip').disabled=!srcClips[clipIdx]?.userData?.importedAnimation;
+  $('unloadPack').disabled=!groups.length;
+}
+function unloadAnimation(kind,key){
+  if(!model||!key||cine.on||rec||live.on||renderer.xr.isPresenting){toast('Stop live capture or cinema first');return}
+  const current=srcClips[clipIdx],wasAction=!!action,time=action?.time||0,wasPaused=paused;
+  const {removed,kept}=unloadImported(srcClips,unloadedAnimations,kind,key);if(!removed.length)return;
+  physPre();srcClips=kept;const next=srcClips.indexOf(current);rebuildClips();
+  if(wasAction&&next>=0){playClip(next,0);action.time=time;mixer.update(0);paused=wasPaused;$('aPlay').textContent=paused?'Play':'Pause'}
+  else if(wasAction){resetSessionPlayback();clipIdx=0;renderClips()}
+  else{clipIdx=Math.max(0,next);renderClips()}
+  if(S.celestialStartupPlayback?.kind==='clip'&&removed.some(c=>c.name===S.celestialStartupPlayback.name&&Math.abs(c.duration-S.celestialStartupPlayback.duration)<.001)){delete S.celestialStartupPlayback;persist()}
+  renderStats(lastStats);scheduleModelSave();saveModelSession();toast('Unloaded '+removed.length+' animation'+(removed.length===1?'':'s'));
+}
 function renderClips(){
-  const el=$('clips');
+  renderPackControls();const el=$('clips');
   if(!clips.length){el.innerHTML='<p class="note">No animations in this model. Import FBX, GLB or Skyrim SE HKX clips (including ZIP archives) with “Add animations” on the Model tab.</p>';return}
   el.innerHTML=clips.map((c,i)=>`<button data-i="${i}"><b></b><span></span></button>`).join('');
   [...el.children].forEach((b,i)=>{b.children[0].textContent=clips[i].name||('Clip '+(i+1));b.children[1].textContent=clips[i].duration.toFixed(1)+' s';b.setAttribute('aria-current',i===clipIdx)});
@@ -1223,16 +1249,17 @@ function playClip(i,fade=0.25){
   if(isRanniModel(model)){startupHands?.restore();$('islaPose').value='';auxArms?.restore();jiggle?.reset();soft?.reset();torsoMotion?.reset();}
   if(motion)stopMotion(false);
   if(poser&&poser.active){poser.reset();poseUI()}
+  if(clips[i].userData?.xp32Rigid||action?.getClip().userData?.xp32Rigid){mixer.stopAllAction();action=null;getPoser()?.reset();fade=0}
   const a=mixer.clipAction(clips[i]);
   if(action&&action!==a)action.fadeOut(fade);
   a.reset().setEffectiveWeight(1).fadeIn(action?fade:0).play();action=a;paused=false;$('aPlay').textContent='Pause';
-  [...$('clips').children].forEach((b,j)=>b.setAttribute&&b.setAttribute('aria-current',j===i));
+  [...$('clips').children].forEach((b,j)=>b.setAttribute&&b.setAttribute('aria-current',j===i));renderPackControls();
 }
 function hardPose(i,t){ // cinema: single clip, exact time
   if(!mixer||!clips[i])return;
   const a=mixer.clipAction(clips[i]);
-  if(action!==a||a.getEffectiveWeight()<1){mixer.stopAllAction();a.reset().setEffectiveWeight(1).play();action=a;clipIdx=i}
-  a.time=t%clips[i].duration;mixer.update(0);
+  if(action!==a||a.getEffectiveWeight()<1){if(clips[i].userData?.xp32Rigid||action?.getClip().userData?.xp32Rigid)getPoser()?.reset();mixer.stopAllAction();a.reset().setEffectiveWeight(1).play();action=a;clipIdx=i}
+  a.time=t%clips[i].duration;mixer.update(0);applyXP32Pose(poser,clips[i],a.time,S.inplace);
 }
 
 async function addAnims(list,quiet,noRecord){
@@ -1240,25 +1267,29 @@ async function addAnims(list,quiet,noRecord){
   if(!quiet&&!noRecord&&curLib)await libAppend('anims',list);
   list=await expandZips(list);
   let n=0,skipped=0,lastError='';
+  const loaded=new Set(srcClips.map(c=>c.userData?.importedAnimation?.id).filter(Boolean));
+  const accept=(info)=>{if(loaded.has(info.id))return false;if(quiet&&unloadedAnimations.has(info.id))return false;if(!quiet)unloadedAnimations.delete(info.id);return true};
+  const append=(c,info)=>{c.userData={...c.userData,importedAnimation:info};srcClips.push(c);loaded.add(info.id);n++};
   const candidates=list.filter(f=>/\.(hkx|fbx|glb|gltf|blend)$/i.test(f.name));
   const hkxCount=candidates.filter(f=>/\.hkx$/i.test(f.name)).length;
   if(hkxCount){busy(true);$('busy').textContent='Reading XP32 animations…';await new Promise(r=>setTimeout(r,0))}
   try{for(const [i,f] of candidates.entries()){
     if(hkxCount&&i%4===0){$('busy').textContent='Importing animations '+(i+1)+' / '+candidates.length;await new Promise(r=>setTimeout(r,0))}
     if(/\.hkx$/i.test(f.name)){
+      const info=packInfo(f);if(!accept(info))continue;
       try{if(f.size>32*1024*1024)throw Error('HKX exceeds 32 MiB');
         const name=(f.assetPath||f.name).split(/[\\/]/).slice(-2).join(' / ').replace(/\.hkx$/i,'');
-        const c=retargetXP32Hkx(readHkxAnimation(await f.arrayBuffer()),getPoser(),name);srcClips.push(c);n++;
+        const c=retargetXP32Hkx(readHkxAnimation(await f.arrayBuffer()),getPoser(),name);append(c,info);
       }catch(e){skipped++;lastError=e.message;console.warn(f.name,e)}
       continue;
     }
     try{const {obj,anims}=await parseModel(await f.arrayBuffer(),f.name);
-      for(const [k,raw] of anims.entries()){let c=raw;
+      for(const [k,raw] of anims.entries()){const info=packInfo(f,k);if(!accept(info))continue;let c=raw;
         if(isRanniModel(model)){try{c=await retargetRanniClip(obj,getPoser(),raw)}catch(e){toast('Animation not aligned: '+e.message,5000);continue}}
-        c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');srcClips.push(c);n++}}
+        c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');append(c,info)}}
     catch(e){skipped++;lastError=e.message}
   }}finally{if(hkxCount){$('busy').textContent='Loading…';busy(false)}}
-  rebuildClips();renderStats(lastStats);if(n){playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`+(skipped?` · skipped ${skipped}`:''),5000)}else if(!quiet)toast(lastError||'No animations found in those files',5000);
+  if(n){rebuildClips();renderStats(lastStats);playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`+(skipped?` · skipped ${skipped}`:''),5000)}else if(!quiet)toast(lastError||'No animations found in those files',5000);
 }
 
 const KEEP=/\.(fbx|glb|gltf|blend|hkx|bin|png|jpe?g|tga|bmp|webp|gif|avif)$/i;
@@ -1269,7 +1300,7 @@ async function expandZips(list){
     busy(true);$('busy').textContent='Unzipping '+f.name+'…';await new Promise(r=>setTimeout(r,30));
     try{
       let hkxBytes=0;const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>{if(/\.blend$/i.test(e.name)&&e.originalSize>=BLEND_INPUT_LIMIT)throw Error('Extract large Blender files first');if(/\.hkx$/i.test(e.name)){hkxBytes+=e.originalSize;if(hkxBytes>128*1024*1024||e.originalSize>32*1024*1024)throw Error('Animation ZIP exceeds safe import size')}return KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)}});
-      let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path}));n++}
+      let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path,animationPack:{id:fileIdentity(f),label:f.name}}));n++}
       if(!n)toast(f.name+' has no models, animations or textures inside');
     }catch(e){toast('Couldn’t unzip '+f.name+': '+(e.message||e),5000)}
     $('busy').textContent='Loading…';busy(false);
@@ -1312,7 +1343,7 @@ $('bkExport').addEventListener('click',async()=>{
       const m={id:it.id,key:it.key,name:it.name,added:it.added,ts:it.ts,thumb:it.thumb,clip:it.clip,sessionKey:it.sessionKey,files:[],anims:[]};
       for(const kind of ['files','anims'])for(let i=0;i<it[kind].length;i++){
         const f=it[kind][i],path=`models/${it.id}/${kind[0]}${i}_${safeName(f.name)}`;
-        z[path]=[new Uint8Array(await f.blob.arrayBuffer()),{level:0}];m[kind].push({name:f.name,path,assetPath:f.assetPath});
+        z[path]=[new Uint8Array(await f.blob.arrayBuffer()),{level:0}];m[kind].push({name:f.name,path,assetPath:f.assetPath,animationPack:f.animationPack});
       }
       meta.models.push(m);
     }
@@ -1364,7 +1395,7 @@ async function bkRestore(){
     let nm=0,firstRestored=null;const existing=await libAll();
     for(let i=0;i<meta.models.length;i++){
       if(!on.has('m'+i))continue;const m=meta.models[i];
-      const pack=l=>l.filter(f=>ents[f.path]).map(f=>({name:f.name,assetPath:f.assetPath,blob:new Blob([ents[f.path]])}));
+      const pack=l=>l.filter(f=>ents[f.path]).map(f=>({name:f.name,assetPath:f.assetPath,animationPack:f.animationPack,blob:new Blob([ents[f.path]])}));
       const old=existing.find(x=>x.key===m.key);
       const it={id:old?old.id:m.id,key:m.key,name:m.name,added:m.added||Date.now(),ts:Date.now()-i,thumb:m.thumb,clip:m.clip,sessionKey:m.sessionKey,files:pack(m.files),anims:pack(m.anims)};
       if(it.files.length){await libPut(it);firstRestored??=it.id;nm++}
@@ -1475,7 +1506,7 @@ async function importFiles(list,libId){
   if(modelFile){
     let ok=false;try{ok=await loadModel(buf,modelFile.name,{resume})}catch(e){toast('Couldn’t allocate enough memory to open this model. Try Blender conversion at 1K textures.',7000)}
     if(!ok)return false;
-    sessionBusy=true;
+    sessionBusy=true;unloadedAnimations=unloadedIds(resume?checkpoint:null);
     try{
       const savedAnims=prior&&(resume||libId)?prior.anims.map(unpackFile):[];
       const seen=new Set(extra.map(fileIdentity));
@@ -1498,7 +1529,7 @@ async function importFiles(list,libId){
     let old;try{old=(await libAll()).find(x=>x.id===lib)}catch(e){}
     if(lib)await libAppend('files',orig);
     if(await loadModel(lastModel.buf,lastModel.name,{resume:!!state})){
-      curLib=lib;
+      curLib=lib;unloadedAnimations=unloadedIds(state);
       const cached=old?.anims?.map(unpackFile)||[];
       // Extra model clips from the original import are reconstructed too.
       if(old?.files){const restored=await expandZips(old.files.map(unpackFile));for(const f of restored)if(/\.(fbx|glb|gltf|hkx)$/i.test(f.name)&&f.name!==lastModel.name)cached.push(f)}
@@ -1526,7 +1557,7 @@ function snapshotPlayback(){
   }
   if(poser?.active&&poser.spec)return {kind:'pose',spec:poser.spec};
   if(model?.character?.sessionPose)return {kind:'character',key:model.character.sessionPose};
-  if(action){const c=action.getClip();return {kind:'clip',name:c.name,index:clipIdx,duration:c.duration,time:sessionTime(action.time,c.duration,false),paused}}
+  if(action){const c=action.getClip();return {kind:'clip',name:c.name,importId:c.userData?.importedAnimation?.id,index:clipIdx,duration:c.duration,time:sessionTime(action.time,c.duration,false),paused}}
   return {kind:'rest'};
 }
 function saveModelSession(manual=false){
@@ -1536,7 +1567,7 @@ function saveModelSession(manual=false){
     const view=savedView(tracking?sessions.get(sessionId):null,{camera:{position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov},playback:sessionCopy(snapshotPlayback())},tracking);
     const data={version:SESSION_VERSION,name:lastModel.name,savedAt:Date.now(),profile:sessionProfile(),
       settings:modelSettings(S),physics:sessionCopy({soft:activeSoft(),phys:activePhys()}),
-      ...view,character:snapshotCharacter(),arms:isRanniModel(model)?{...S.ranniArms,phase:auxArms?.time??auxPhase}:null,
+      ...view,unloadedAnimations:[...unloadedAnimations],character:snapshotCharacter(),arms:isRanniModel(model)?{...S.ranniArms,phase:auxArms?.time??auxPhase}:null,
       ranni:isRanniModel(model)?snapshotRanniFeatures(S,{active:moonlitScene?.active,manual:celestialManual,time:celestialTime,xp32Show:$('xp32Show').checked,xp32Reference}):null};
     const ok=sessions.put(sessionId,data);
     $('sessionStatus').textContent=ok?'Saved '+new Date(data.savedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'Could not save';
@@ -1689,9 +1720,9 @@ async function libDo(mode,fn){const db=await libOpen();return new Promise((res,r
 const libAll=()=>libDo('readonly',st=>st.getAll()).then(a=>(a||[]).sort((x,y)=>y.ts-x.ts));
 const libPut=it=>libDo('readwrite',st=>st.put(it));
 const libDel=id=>libDo('readwrite',st=>st.delete(id));
-const packFiles=l=>l.map(f=>({name:f.name,assetPath:f.assetPath||f.webkitRelativePath||undefined,blob:f.blob||f}));
+const packFiles=l=>l.map(f=>({name:f.name,assetPath:f.assetPath||f.webkitRelativePath||undefined,animationPack:f.animationPack||undefined,blob:f.blob||f}));
 const fileIdentity=f=>assetPath(f.assetPath||f.webkitRelativePath||f.name)+'|'+(f.blob||f).size;
-function unpackFile(f){return Object.assign(new File([f.blob],f.name),f.assetPath?{assetPath:f.assetPath}:{})}
+function unpackFile(f){return Object.assign(new File([f.blob],f.name),f.assetPath?{assetPath:f.assetPath}:{},f.animationPack?{animationPack:f.animationPack}:{})}
 function combineFiles(a,b){const map=new Map(a.map(f=>[fileIdentity(f),f]));for(const f of b)map.set(fileIdentity(f),f);return [...map.values()]}
 const sizeOf=it=>[...it.files,...it.anims].reduce((a,f)=>a+(f.blob.size||0),0);
 async function libRecord(orig,modelFile,libId,store,sessionKey){
@@ -3012,6 +3043,7 @@ function tick(){
     controls.update();
     if(action&&(++uiTick%6===0)){const d=action.getClip().duration;const t=action.time%d;$('aScrub').value=Math.round(t/d*1000);$('aTime').textContent=`${t.toFixed(2)} / ${d.toFixed(2)} s`}
   }
+  if(!cine.on&&!live.on&&!motion&&!posed()&&action?.getClip().userData?.xp32Rigid)applyXP32Pose(poser,action.getClip(),action.time,S.inplace);
   if(live.on&&model)liveDrive(dt);
   postMat.uniforms.uTime.value=performance.now()/1000;
   physPost(dt);
@@ -3055,6 +3087,7 @@ document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('cli
 
 const pick=id=>()=>$(id).click();
 ['bOpen','eOpen','mOpen'].forEach(id=>$(id).addEventListener('click',pick('fModel')));
+$('unloadPack').onclick=()=>unloadAnimation('pack',$('animationPackSelect').value);$('unloadClip').onclick=()=>unloadAnimation('clip',srcClips[clipIdx]?.userData?.importedAnimation?.id);
 $('mAnim').addEventListener('click',pick('fAnim'));$('animImport').addEventListener('click',pick('fAnim'));
 $('mZip').addEventListener('click',pick('fZip'));
 $('fZip').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});

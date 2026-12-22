@@ -23,3 +23,27 @@ test('coordination alternates lead and support and responds to combat',async()=>
  assert.deepEqual(proceduralGesture(ARM_POSES.wave,intent,1,'L',0,0).w,ARM_POSES.wave.w);
  assert.notDeepEqual(proceduralGesture(ARM_POSES.wave,intent,1,'L',0,1).w,ARM_POSES.wave.w);
 });
+const {applyXP32Pose}=await import('../app/src/main/assets/www/lib/xp32-animation.js');
+const {Poser}=await import('../app/src/main/assets/www/lib/pose.js');
+function rigidRig(){
+ const P=rig();P.ranni=true;P.applyRot=Poser.prototype.applyRot;P.segs=new Map();P.assign=new Map();P.primary={bones:P.bones};
+ const point=k=>new T.Vector3().setFromMatrixPosition(P.rest.get(P.bones.find(b=>b.name===P.found[k])));
+ for(const [part,joint,parent] of [['pelvis','hips',null],['spine','spine','pelvis'],['chest','chest','spine'],['neck','neck','chest'],['head','head','neck'],...['L','R'].flatMap(s=>[['upperArm_'+s,'shoulder_'+s,'chest'],['forearm_'+s,'elbow_'+s,'upperArm_'+s],['hand_'+s,'wrist_'+s,'forearm_'+s],['thigh_'+s,'hip_'+s,'pelvis'],['shin_'+s,'knee_'+s,'thigh_'+s],['foot_'+s,'ankle_'+s,'shin_'+s]])]){
+  const seg={name:part,a:point(joint),parent};P.segs.set(part,seg);P.assign.set(P.bones.find(b=>b.name===P.found[joint]),seg);
+ }
+ // Two weighted helpers intentionally parented outside the deform chain.
+ const helpers=[new T.Bone(),new T.Bone()];helpers.forEach((b,i)=>{b.name='helper'+i;b.position.copy(point('elbow_L')).add(new T.Vector3(0,i+1,0));P.model.add(b);P.bones.push(b);P.assign.set(b,P.segs.get('forearm_L'))});
+ P.model.updateMatrixWorld(true);for(const b of helpers)P.rest.set(b,b.matrixWorld.clone());return {P,helpers};
+}
+test('Ranni rigid channels carry independent weighted helpers together and preserve distance in motion',()=>{
+ const {P,helpers}=rigidRig();
+ const i=ref.bones.findIndex(b=>b.name.startsWith('NPC L Forearm'));
+ const a={indices:ref.bones.map((_,j)=>j),frames:2,duration:1,blendHint:0,sample:f=>ref.bones.map((b,j)=>j===i?{...b,rotation:new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),f*1.4).toArray()}:b)};
+ const c=retargetXP32Hkx(a,P,'rigid');assert.ok(c.userData.xp32Rigid);assert.equal(c.tracks.length,0);
+ const mixer=new T.AnimationMixer(P.model),act=mixer.clipAction(c).play();mixer.update(.5);assert.ok(act.time>.4);
+ const p=new T.Vector3(),q=new T.Vector3();for(const t of [0,.2,.5,.8,1]){assert.ok(applyXP32Pose(P,c,t,true));helpers[0].getWorldPosition(p);helpers[1].getWorldPosition(q);assert.ok(Math.abs(p.distanceTo(q)-1)<1e-4);assert.ok(P.bones.every(b=>b.position.toArray().every(Number.isFinite)&&b.scale.toArray().every(Number.isFinite)))}
+});
+test('all supplied HKX clips drive finite rigid Ranni segment transforms', {skip:!process.env.HKX_TEST_DIR},()=>{
+ const {P,helpers}=rigidRig();let n=0;const p=new T.Vector3(),q=new T.Vector3();
+ for(const name of fs.readdirSync(process.env.HKX_TEST_DIR)){if(!name.endsWith('.hkx'))continue;const a=readHkxAnimation(fs.readFileSync(path.join(process.env.HKX_TEST_DIR,name)));const c=retargetXP32Hkx(a,P,name);assert.ok(c.userData.xp32Rigid);for(const t of [0,a.duration*.5,a.duration]){assert.ok(applyXP32Pose(P,c,t,true));helpers[0].getWorldPosition(p);helpers[1].getWorldPosition(q);assert.ok(Math.abs(p.distanceTo(q)-1)<1e-4)}n++}assert.ok(n>0);console.log('Rigid retarget clips:',n);
+});
