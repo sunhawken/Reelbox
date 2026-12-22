@@ -8,8 +8,8 @@ import {measureTorso,torsoObstacles,ellipsoidGap} from './ranni-torso-clearance.
 import {armCapsules,armCollision,predictChain,ArmLearner,armContext,routeIsSafer} from './ranni-arm-learning.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
-export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2),hold:clamp(Number.isFinite(v?.hold)?v.hold:d.hold,2.5,10),mode:['adaptive','independent','animation'].includes(v?.mode)?v.mode:d.mode,poseL:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseL)?v.poseL:'auto',poseR:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseR)?v.poseR:'auto'}}
+export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,floppiness:.35,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
+export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),floppiness:clamp(Number.isFinite(v?.floppiness)?v.floppiness:d.floppiness,0,1),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2),hold:clamp(Number.isFinite(v?.hold)?v.hold:d.hold,2.5,10),mode:['adaptive','independent','animation'].includes(v?.mode)?v.mode:d.mode,poseL:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseL)?v.poseL:'auto',poseR:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseR)?v.poseR:'auto'}}
 export function pointSegment(p,a,b){
  const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,dx=p.x-a.x,dy=p.y-a.y,dz=p.z-a.z;
  const t=clamp((dx*x+dy*y+dz*z)/Math.max(x*x+y*y+z*z,1e-12),0,1);return Math.hypot(dx-x*t,dy-y*t,dz-z*t);
@@ -40,6 +40,18 @@ export function dampArmDirection(current,goal,target,dt,speed){
  };
  soften(target,goal,a);
  return soften(current,target,b,dt*(.75+speed*1.05));
+}
+// Bounded underdamped angular follow-through; collision checks use its actual result.
+export function floppyArmDirection(dir,goal,velocity,dt,amount){
+ if(amount<=0||dt<=0){velocity.set(0,0,0);return dir}
+ const h=Math.min(dt,.1),k=18-8*amount,c=8-5*amount,steps=Math.max(1,Math.ceil(h/(1/120)));
+ for(let i=0;i<steps;i++){
+  const error=goal.clone().sub(dir).projectOnPlane(dir);
+  velocity.addScaledVector(error,k*h/steps).multiplyScalar(Math.exp(-c*h/steps));
+  velocity.projectOnPlane(dir);if(velocity.length()>1.8)velocity.setLength(1.8);
+  dir.addScaledVector(velocity,h/steps).normalize();
+ }
+ return dir;
 }
 function collision(chain,obstacles,H,clearance,contact=null){
  const arms=armCollision(chain,obstacles.filter(o=>o.arm),H,clearance);
@@ -233,8 +245,20 @@ export class RanniArms{
    }
    state.id=bestId;
    const beforeU=state.u.clone(),beforeF=state.f.clone();
-   dampArmDirection(state.u,gu,state.tu,d,cfg.speed);
-   dampArmDirection(state.f,gf,state.tf,d,cfg.speed);
+   if(!follow&&cfg.floppiness>0){
+    state.vu??=new V();state.vf??=new V();
+    const strength=cfg.floppiness;
+    // Blend conventional pursuit with spring lag and follow-through in all axes.
+    const u=state.u.clone(),f=state.f.clone();
+    dampArmDirection(state.u,gu,state.tu,d,cfg.speed);
+    dampArmDirection(state.f,gf,state.tf,d,cfg.speed);
+    state.u.lerp(floppyArmDirection(u,gu,state.vu,d,strength),strength).normalize();
+    state.f.lerp(floppyArmDirection(f,gf,state.vf,d,strength),strength).normalize();
+   }else{
+    state.vu?.set(0,0,0);state.vf?.set(0,0,0);
+    dampArmDirection(state.u,gu,state.tu,d,cfg.speed);
+    dampArmDirection(state.f,gf,state.tf,d,cfg.speed);
+   }
    const fromDirections=(u,f)=>{const e=a.clone().addScaledVector(u.clone().applyQuaternion(rot),l1);return [a.clone(),e,e.clone().addScaledVector(f.clone().applyQuaternion(rot),l2)]};
    best=fromDirections(state.u,state.f);
    // A smooth interpolant can still cross a body obstacle. Do not advance
@@ -245,7 +269,7 @@ export class RanniArms{
     if(after.penalty>prior.penalty+1e-8||!safe(best)){
      const nextU=state.u.clone(),nextF=state.f.clone();let chosen=false;
      for(const mix of [.5,.25,.125]){state.u.copy(beforeU).lerp(nextU,mix).normalize();state.f.copy(beforeF).lerp(nextF,mix).normalize();const c=fromDirections(state.u,state.f);if(safe(c)){best=c;chosen=true;break}}
-     if(!chosen){state.u.copy(beforeU);state.f.copy(beforeF);best=before}
+     if(!chosen){state.u.copy(beforeU);state.f.copy(beforeF);best=before;state.vu?.set(0,0,0);state.vf?.set(0,0,0)}
       // A moving primary arm can leave the last valid pose obstructed.
       // Prefer a faster outward recovery only if the actual route improves.
       if(prior.penalty>1e-9&&escape){

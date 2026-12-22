@@ -288,7 +288,8 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
     </section>
 
     <section class="pane" data-pane="anim">
-      <div id="clips"><p class="note">No animations in this model. Add Mixamo-style FBX animations with “Add animations” on the Model tab.</p></div>
+      <button class="btn" id="animImport">Import animations / ZIP</button>
+      <div id="clips"><p class="note">No animations in this model. Import FBX, GLB or Skyrim SE HKX clips (including ZIP archives) with “Add animations” on the Model tab.</p></div>
       <div class="row"><button class="btn pri" id="aPlay" style="min-width:96px">Pause</button><button class="btn" id="aPrev">◀ Frame</button><button class="btn" id="aNext">Frame ▶</button></div>
       <div><div class="lbl"><span>Timeline</span><span id="aTime">0.00 / 0.00 s</span></div><input type="range" id="aScrub" min="0" max="1000" value="0"></div>
       <div><div class="lbl"><span>Speed</span><span id="vSpeed"></span></div><input type="range" data-k="speed" min="0.1" max="2" step="0.05"></div>
@@ -470,13 +471,13 @@ body.rec #cineHit,body.rec #cineHint{display:none}
   <p class="note" id="resMsg"></p>
 </div></div>
 <input type="file" id="xp32File" accept=".nif,application/octet-stream" hidden>
-<input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
+<input type="file" id="fModel" multiple accept=".zip,.fbx,.glb,.gltf,.hkx,.blend,.bin,.png,.jpg,.jpeg,.tga,.bmp,.webp,.gif" hidden>
 <input type="file" id="fZip" multiple accept=".zip,application/zip,application/x-zip-compressed" hidden>
 <canvas id="livePip" width="216" height="288" aria-label="Camera preview"></canvas>
 <input type="file" id="fBk" accept=".zip,application/zip,application/x-zip-compressed" hidden>
 <input type="file" id="fLut" accept=".cube,.png,image/png" hidden>
 <input type="file" id="fPose" multiple accept=".json,.txt,application/json,text/plain" hidden>
-<input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf" hidden>
+<input type="file" id="fAnim" multiple accept=".zip,.fbx,.glb,.gltf,.hkx" hidden>
 
 <script type="importmap">
 {"imports":{"three":"./three/three.module.js","three/addons/":"./three/jsm/","fzstd":"./lib/fzstd.mjs"}}
@@ -510,6 +511,8 @@ import {readNifSkeleton,alignXP32ToRanni,createXP32Overlay} from './lib/xp32-nif
 import {installScrollRail} from './lib/settings-scrollrail.js';
 import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
+import {readHkxAnimation} from './lib/skyrim-hkx.js';
+import {retargetXP32Hkx} from './lib/xp32-animation.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
 import {RanniArms,ranniArmSettings,RANNI_ARM_DEFAULTS,ARM_POSES,specArmCoverage} from './lib/ranni-arms.js';
 import {RanniBlinkRig} from './lib/ranni-blink.js';
@@ -907,7 +910,7 @@ function setupCharacter(){
     };
     choices('mode','Animation interaction',[['adaptive','Adaptive · honor keyed lower arms'],['independent','Independent · pose over any animation'],['animation','Follow authored animation']]);
     for(const side of ['L','R'])choices('pose'+side,side==='L'?'Left lower arm pose':'Right lower arm pose',[['auto','Procedural animation'],['animation','Follow animation'],...Object.entries(ARM_POSES).map(([k,v])=>[k,v.label])]);
-    for(const [key,title,min,max,step] of [['amount','Independence',0,1,.05],['speed','Motion speed',.15,2,.05],['reactivity','Body responsiveness',0,1,.05],['clearance','Collision clearance',.6,2,.05],['hold','Pose hold (seconds)',2.5,10,.5]]){
+    for(const [key,title,min,max,step] of [['amount','Independence',0,1,.05],['speed','Motion speed',.15,2,.05],['reactivity','Body responsiveness',0,1,.05],['floppiness','Arm floppiness',0,1,.05],['clearance','Collision clearance',.6,2,.05],['hold','Pose hold (seconds)',2.5,10,.5]]){
       const label=add('label','');label.className='lbl';label.htmlFor='ranni-arm-'+key;add('span',title,label);const out=add('span','',label);
       const el=add('input','');el.type='range';el.id='ranni-arm-'+key;el.min=min;el.max=max;el.step=step;el.value=S.ranniArms[key];
       const display=()=>out.textContent=Number(el.value).toFixed(2)+'×';display();
@@ -1013,7 +1016,7 @@ function syncTorsoControls(){
 function syncArmControls(){
   const toggle=$('ranni-arm-on');if(!toggle)return;toggle.checked=S.ranniArms.on;
   for(const k of ['mode','poseL','poseR']){const el=$('ranni-arm-'+k);if(el)el.value=S.ranniArms[k]}
-  for(const k of ['amount','speed','reactivity','clearance','hold']){const el=$('ranni-arm-'+k);if(!el)continue;el.value=S.ranniArms[k];el.previousElementSibling.lastElementChild.textContent=Number(el.value).toFixed(2)+'×'}
+  for(const k of ['amount','speed','reactivity','floppiness','clearance','hold']){const el=$('ranni-arm-'+k);if(!el)continue;el.value=S.ranniArms[k];el.previousElementSibling.lastElementChild.textContent=Number(el.value).toFixed(2)+'×'}
 }
 function characterLook(mode){if(model?.character){model.character.setLook(mode);model.character.sessionLook=mode}}
 $('islaDay').onclick=()=>characterLook('day');
@@ -1101,7 +1104,7 @@ function rebuildClips(){
 }
 function renderClips(){
   const el=$('clips');
-  if(!clips.length){el.innerHTML='<p class="note">No animations in this model. Add Mixamo-style FBX animations with “Add animations” on the Model tab.</p>';return}
+  if(!clips.length){el.innerHTML='<p class="note">No animations in this model. Import FBX, GLB or Skyrim SE HKX clips (including ZIP archives) with “Add animations” on the Model tab.</p>';return}
   el.innerHTML=clips.map((c,i)=>`<button data-i="${i}"><b></b><span></span></button>`).join('');
   [...el.children].forEach((b,i)=>{b.children[0].textContent=clips[i].name||('Clip '+(i+1));b.children[1].textContent=clips[i].duration.toFixed(1)+' s';b.setAttribute('aria-current',i===clipIdx)});
 }
@@ -1126,27 +1129,38 @@ async function addAnims(list,quiet,noRecord){
   if(!model){toast('Open a model first');return}
   if(!quiet&&!noRecord&&curLib)await libAppend('anims',list);
   list=await expandZips(list);
-  let n=0;
-  for(const f of list){
+  let n=0,skipped=0,lastError='';
+  const candidates=list.filter(f=>/\.(hkx|fbx|glb|gltf|blend)$/i.test(f.name));
+  const hkxCount=candidates.filter(f=>/\.hkx$/i.test(f.name)).length;
+  if(hkxCount){busy(true);$('busy').textContent='Reading XP32 animations…';await new Promise(r=>setTimeout(r,0))}
+  try{for(const [i,f] of candidates.entries()){
+    if(hkxCount&&i%4===0){$('busy').textContent='Importing animations '+(i+1)+' / '+candidates.length;await new Promise(r=>setTimeout(r,0))}
+    if(/\.hkx$/i.test(f.name)){
+      try{if(f.size>32*1024*1024)throw Error('HKX exceeds 32 MiB');
+        const name=(f.assetPath||f.name).split(/[\\/]/).slice(-2).join(' / ').replace(/\.hkx$/i,'');
+        const c=retargetXP32Hkx(readHkxAnimation(await f.arrayBuffer()),getPoser(),name);srcClips.push(c);n++;
+      }catch(e){skipped++;lastError=e.message;console.warn(f.name,e)}
+      continue;
+    }
     try{const {obj,anims}=await parseModel(await f.arrayBuffer(),f.name);
       for(const [k,raw] of anims.entries()){let c=raw;
         if(isRanniModel(model)){try{c=await retargetRanniClip(obj,getPoser(),raw)}catch(e){toast('Animation not aligned: '+e.message,5000);continue}}
         c.name=anims.length>1?`${f.name.replace(/\.\w+$/,'')} · ${c.name}`:f.name.replace(/\.\w+$/,'');srcClips.push(c);n++}}
-    catch(e){toast('Skipped '+f.name)}
-  }
-  rebuildClips();renderStats(lastStats);if(n){playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`)}else if(!quiet)toast('No animations found in those files');
+    catch(e){skipped++;lastError=e.message}
+  }}finally{if(hkxCount){$('busy').textContent='Loading…';busy(false)}}
+  rebuildClips();renderStats(lastStats);if(n){playClip(quiet?0:clips.length-n);toast(`Added ${n} animation${n>1?'s':''}`+(skipped?` · skipped ${skipped}`:''),5000)}else if(!quiet)toast(lastError||'No animations found in those files',5000);
 }
 
-const KEEP=/\.(fbx|glb|gltf|blend|bin|png|jpe?g|tga|bmp|webp|gif|avif)$/i;
+const KEEP=/\.(fbx|glb|gltf|blend|hkx|bin|png|jpe?g|tga|bmp|webp|gif|avif)$/i;
 async function expandZips(list){
   const out=[];
   for(const f of list){
     if(!/\.zip$/i.test(f.name)){out.push(f);continue}
     busy(true);$('busy').textContent='Unzipping '+f.name+'…';await new Promise(r=>setTimeout(r,30));
     try{
-      const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>{if(/\.blend$/i.test(e.name)&&e.originalSize>=BLEND_INPUT_LIMIT)throw Error('Extract large Blender files first');return KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)}});
+      let hkxBytes=0;const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>{if(/\.blend$/i.test(e.name)&&e.originalSize>=BLEND_INPUT_LIMIT)throw Error('Extract large Blender files first');if(/\.hkx$/i.test(e.name)){hkxBytes+=e.originalSize;if(hkxBytes>128*1024*1024||e.originalSize>32*1024*1024)throw Error('Animation ZIP exceeds safe import size')}return KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)}});
       let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path}));n++}
-      if(!n)toast(f.name+' has no models or textures inside');
+      if(!n)toast(f.name+' has no models, animations or textures inside');
     }catch(e){toast('Couldn’t unzip '+f.name+': '+(e.message||e),5000)}
     $('busy').textContent='Loading…';busy(false);
   }
@@ -1313,6 +1327,7 @@ async function importFiles(list,libId){
   let modelFile=null,buf=null,key=null,prior=null,checkpoint=null,resume=false,fresh=false;let tex=0;const extra=[];
   const models=list.filter(f=>/\.(fbx|glb|gltf|blend)$/i.test(f.name)).sort((a,b)=>b.size-a.size);
   modelFile=models[0]||null;
+  if(!modelFile&&list.some(f=>/\.hkx$/i.test(f.name))){if(!model){toast('Open Ranni or another rigged model first');return}if(curLib)await libAppend('anims',orig);await addAnims(list,false,true);return}
   if(modelFile){
     try{buf=await modelFile.arrayBuffer();key=modelFingerprint(buf)}
     catch(e){toast('Couldn’t allocate enough memory to open this model. Try Blender conversion at 1K textures.',7000);return}
@@ -1343,6 +1358,7 @@ async function importFiles(list,libId){
   }
   for(const f of list){
     if(/\.(fbx|glb|gltf|blend)$/i.test(f.name)){if(f!==modelFile&&(!modelFile||f.size!==modelFile.size||modelFingerprint(await f.arrayBuffer())!==key))extra.push(f)}
+    else if(/\.hkx$/i.test(f.name))extra.push(f);
     else{const k=assetPath(f.assetPath||f.webkitRelativePath||f.name);if(files.has(k))URL.revokeObjectURL(files.get(k));files.set(k,URL.createObjectURL(f));tex++}
   }
   if(modelFile){
@@ -1368,7 +1384,7 @@ async function importFiles(list,libId){
       curLib=lib;
       const cached=old?.anims?.map(unpackFile)||[];
       // Extra model clips from the original import are reconstructed too.
-      if(old?.files){const restored=await expandZips(old.files.map(unpackFile));for(const f of restored)if(/\.(fbx|glb|gltf)$/i.test(f.name)&&f.name!==lastModel.name)cached.push(f)}
+      if(old?.files){const restored=await expandZips(old.files.map(unpackFile));for(const f of restored)if(/\.(fbx|glb|gltf|hkx)$/i.test(f.name)&&f.name!==lastModel.name)cached.push(f)}
       if(cached.length)await addAnims(cached,true,true);
       finishModelSession(id,state);
     }
@@ -1941,7 +1957,7 @@ async function linkOnMsg(m){
 async function linkOnFile(meta,blob){
   if(meta.kind==='model'){
     try{
-      const ents=unzipSync(new Uint8Array(await blob.arrayBuffer()));const mj=JSON.parse(strFromU8(ents['meta.json']));
+      let hkxBytes=0;const ents=unzipSync(new Uint8Array(await blob.arrayBuffer()));const mj=JSON.parse(strFromU8(ents['meta.json']));
       await renderLib();const old=libItems.find(x=>x.key===mj.key);
       const pack=(kind,names)=>names.map((n,i)=>({name:n,blob:new Blob([ents[`${kind}/${i}`]])}));
       const it={id:old?old.id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key:mj.key,name:mj.name,added:Date.now(),ts:Date.now(),thumb:mj.thumb,clip:mj.clip,files:pack('files',mj.files),anims:pack('anims',mj.anims)};
@@ -2850,12 +2866,12 @@ document.querySelectorAll('#tabs [data-tab]').forEach(b=>b.addEventListener('cli
 
 const pick=id=>()=>$(id).click();
 ['bOpen','eOpen','mOpen'].forEach(id=>$(id).addEventListener('click',pick('fModel')));
-$('mAnim').addEventListener('click',pick('fAnim'));
+$('mAnim').addEventListener('click',pick('fAnim'));$('animImport').addEventListener('click',pick('fAnim'));
 $('mZip').addEventListener('click',pick('fZip'));
 $('fZip').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
 ['eDemo','mDemo'].forEach(id=>$(id).addEventListener('click',loadDemo));
 $('fModel').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)openFiles(l)});
-$('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length)addAnims(l)});
+$('fAnim').addEventListener('change',e=>{const l=[...e.target.files];e.target.value='';if(l.length){const task=importQueue.then(()=>addAnims(l));importQueue=task.catch(()=>{})}});
 stage.addEventListener('dragover',e=>e.preventDefault());
 async function playOnRecent(file){
   const m=JSON.parse(new TextDecoder().decode(file.data));

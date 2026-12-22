@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 55
-          VERSION_NAME: 1.0.43-mask-variants
+          VERSION_CODE: 56
+          VERSION_NAME: 1.0.44-hkx
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -83,8 +83,8 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.43-mask-variants-55
-          name: Reelbox Android 1.0.43 - Source body variants (Build 55)
+          tag_name: v1.0.44-hkx-56
+          name: Reelbox Android 1.0.44 - XP32 HKX animation playback (Build 56)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
@@ -97,5 +97,6 @@ jobs:
             Glutes, thighs and Ranni's weighted pectoral pair now use three-axis acceleration springs, including diagonal movement, with body-relative axis gains and six directional test buttons. Existing XP32 rotation springs and surface effects remain active.
             Auto Arms generates independent lower-arm gesture phrases while authored animations play. Analytic upper-arm, forearm and hand capsule checks, short motion prediction, transition guards and a bounded session-local online learner favor safe routes and gestures. Manual poses and authored-only mode remain available.
             Single explicit Male/Female body-variant switch in the Ranni character panel. The importer retains the disabled alternate mask and applies exactly one of the original paired modifiers. Other masks, skin weights and morph targets are preserved. Verified on the exact supplied Blender source: both variants select distinct face sets and the original saved variant is retained by default. NYL chain group uses existing six-direction inertial motion controls, bounded rotational deflection, and per-group strength and speed.
+            Skyrim SE 64-bit Havok 2010.2 spline-compressed HKX clips and ZIP packs can be imported directly on a loaded rig. XP32 reference transforms are used to align the primary body and hands; secondary arms remain autonomous. Auto Arms has adjustable 3D spring follow-through with existing collision guards. The supplied example clips are not redistributed.
             Previous Android, Windows and Quest releases are unchanged.
             21 regression tests passed, including procedural arms, reversible source masks, named spring chain calibration, and six-direction response. Original Blender source mask topology has been verified; physical Android rendering, motion, mesh intersections and FPS are not verified.
