@@ -31,7 +31,7 @@ function ranniSegmentClip(anim,P,name,bones,rest,idx,align,unalign,ratio){
  }
  const hi=idx('NPC Pelvis'),origin=new V();
  for(let f=0;f<count;f++){
-  const sample=anim.sample((anim.frames-1)*f/(count-1)),pose=[];anim.indices.forEach((i,t)=>pose[i]=sample[t]);const current=world(bones,pose),R=new Map();
+  const sample=anim.sample((anim.frames-1)*f/(count-1)),pose=[];anim.indices.forEach((i,t)=>{if(i<bones.length)pose[i]=sample[t]});const current=world(bones,pose),R=new Map();
   for(const [j,part] of segments.entries()){
    const i=idx(names.get(part)),parent=P.segs.get(part).parent;
    let q=i===undefined?(R.get(parent)||new Q()).clone():align.clone().multiply(current[i].q).multiply(rest[i].q.clone().invert()).multiply(unalign).normalize();
@@ -63,10 +63,21 @@ export function applyXP32Pose(P,clip,time,inplace=false){
  for(const d of digits)d.target.quaternion.multiply(new Q().fromArray(d.values,a*4).slerp(new Q().fromArray(d.values,b*4),t)).normalize();
  P.model.updateMatrixWorld(true);return true;
 }
+// Some XP32/OAR packs append 30 auxiliary tracks to the standard reference.
+// Verify the shared skeleton order from stable bone offsets before ignoring
+// non-retargetable suffix tracks; never truncate an arbitrary skeleton.
+export function compatibleXP32Binding(anim,ref=XP32_ANIMATION_REFERENCE){
+ if(!anim.indices.some(i=>i>=ref.bones.length))return true;
+ if(ref!==XP32_ANIMATION_REFERENCE||anim.name!==ref.name||anim.tracks!==156||
+    anim.indices.length!==156||!anim.indices.every((i,j)=>i===j))return false;
+ const landmarks=[6,9,12,13,15,18,21,24,28,31,37,44,45,46,50,51,52,53,55,56,57,59,60,61,62,63,64,65,99,102];
+ const sample=anim.sample(0);
+ return landmarks.every(i=>{const p=sample[i]?.position,r=ref.bones[i].position;return p?.length===3&&Math.hypot(...p.map((v,j)=>v-r[j]))<.6});
+}
 export function retargetXP32Hkx(anim,P,name,ref=XP32_ANIMATION_REFERENCE){
  if(!P?.ok)throw Error('Open a recognized rigged model first');
  if(anim.blendHint!==0)throw Error('Additive HKX requires its original base animation');
- if(anim.indices.some(i=>i>=ref.bones.length))throw Error('Animation uses an incompatible skeleton binding');
+ if(!compatibleXP32Binding(anim,ref))throw Error('Animation uses an incompatible skeleton binding');
  const bones=ref.bones,rest=world(bones,[]),source=new Map(bones.map((b,i)=>[b.name.split(' [')[0],i])),idx=n=>source.get(n);
  const targets=P.primary?.bones||P.bones,byName=new Map(targets.map(b=>[clean(b.userData?.name||b.name),b])),byActual=new Map(targets.map(b=>[b.name,b]));
  const map=new Map(),used=new Set(),add=(n,b)=>{const i=idx(n);if(i!==undefined&&b&&P.rest.has(b)&&!used.has(b)){map.set(b,i);used.add(b)}};
@@ -92,7 +103,7 @@ export function retargetXP32Hkx(anim,P,name,ref=XP32_ANIMATION_REFERENCE){
  const count=Math.max(2,Math.min(1801,anim.frames)),times=new Float32Array(count),values=new Map([...map].map(([b])=>[b,new Float32Array(count*4)])),pos=new Float32Array(count*3),rootMotion=new Float32Array(count*3);
  const previous=new Map(),first=new V();
  for(let f=0;f<count;f++){
-  times[f]=anim.duration*f/(count-1);const sample=anim.sample((anim.frames-1)*f/(count-1)),pose=[];anim.indices.forEach((i,t)=>pose[i]=sample[t]);const current=world(bones,pose),desired=new Map();
+  times[f]=anim.duration*f/(count-1);const sample=anim.sample((anim.frames-1)*f/(count-1)),pose=[];anim.indices.forEach((i,t)=>{if(i<bones.length)pose[i]=sample[t]});const current=world(bones,pose),desired=new Map();
   for(const b of order){const parent=desired.get(b.parent)||external.get(b.parent)||restQ.get(b.parent)||new Q();let q;
    if(map.has(b)){const i=map.get(b),delta=current[i].q.clone().multiply(rest[i].q.clone().invert());q=align.clone().multiply(delta).multiply(unalign).multiply(restQ.get(b)).normalize();const l=parent.clone().invert().multiply(q).normalize(),old=previous.get(b);if(old&&old.dot(l)<0)l.set(-l.x,-l.y,-l.z,-l.w);l.toArray(values.get(b),f*4);previous.set(b,l)}
    else q=parent.clone().multiply(local.get(b));desired.set(b,q);

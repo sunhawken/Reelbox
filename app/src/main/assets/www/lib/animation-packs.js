@@ -16,3 +16,20 @@ export function unloadImported(clips,excluded,kind,key){
   if(m&&(kind==='pack'?m.pack===key:m.id===key)){removed.push(c);excluded.add(m.id)}else kept.push(c)}
  return {removed,kept};
 }
+
+// OAR distributes identical motions across multiple actor-condition folders.
+// Retain the first path for stable save IDs, but compare bytes, not filenames.
+export function uniqueArchiveEntries(entries){
+ const seen=new Map(),result=[];
+ for(const [path,data] of entries){
+  if(!data.length)continue;
+  if(/\.hkx$/i.test(path)){
+   let h=2166136261;for(const byte of data)h=Math.imul(h^byte,16777619);
+   const key=data.length+'|'+(h>>>0),bucket=seen.get(key)||[];
+   if(bucket.some(b=>b.every((v,i)=>v===data[i])))continue;
+   bucket.push(data);seen.set(key,bucket);
+  }
+  result.push([path,data]);
+ }
+ return result;
+}

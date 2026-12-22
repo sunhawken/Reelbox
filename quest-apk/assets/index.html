@@ -550,7 +550,7 @@ import {MoonlitArrival,MOONLIT_ID,moonlitStartupEnabled,celestialSettings,CELEST
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
 import {retargetXP32Hkx,applyXP32Pose} from './lib/xp32-animation.js';
-import {packInfo,importedGroups,unloadedIds,unloadImported} from './lib/animation-packs.js';
+import {packInfo,importedGroups,unloadedIds,unloadImported,uniqueArchiveEntries} from './lib/animation-packs.js';
 import {cinemaPackSettings,buildPackReel,packReelAt} from './lib/cinema-packs.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
 import {RanniCloth,clothSettings} from './lib/ranni-cloth.js';
@@ -1346,7 +1346,7 @@ async function expandZips(list){
     busy(true);$('busy').textContent='Unzipping '+f.name+'…';await new Promise(r=>setTimeout(r,30));
     try{
       let hkxBytes=0;const ents=unzipSync(new Uint8Array(await f.arrayBuffer()),{filter:e=>{if(/\.blend$/i.test(e.name)&&e.originalSize>=BLEND_INPUT_LIMIT)throw Error('Extract large Blender files first');if(/\.hkx$/i.test(e.name)){hkxBytes+=e.originalSize;if(hkxBytes>128*1024*1024||e.originalSize>32*1024*1024)throw Error('Animation ZIP exceeds safe import size')}return KEEP.test(e.name)&&!/(^|\/)(__MACOSX|\.)/.test(e.name)}});
-      let n=0;for(const [path,data] of Object.entries(ents)){if(!data.length)continue;out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path,animationPack:{id:fileIdentity(f),label:f.name}}));n++}
+      let n=0;for(const [path,data] of uniqueArchiveEntries(Object.entries(ents))){out.push(Object.assign(new File([data],path.split(/[\\/]/).pop()),{assetPath:path,animationPack:{id:fileIdentity(f),label:f.name}}));n++}
       if(!n)toast(f.name+' has no models, animations or textures inside');
     }catch(e){toast('Couldn’t unzip '+f.name+': '+(e.message||e),5000)}
     $('busy').textContent='Loading…';busy(false);
