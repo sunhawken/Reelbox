@@ -10,6 +10,28 @@ import {calibrateRanniSoft} from './ranni-soft.js';
 import {RanniSoftMesh} from './ranni-soft-mesh.js';
 import {MotionFrame,newMotionState,resetMotion,spring3D} from './motion-3d.js';
 const V = THREE.Vector3, M = THREE.Matrix4;
+// Stable, height-normalized contact detector. A planted foot can stay on
+// the floor for many frames; only trigger when its preceding descent ends.
+export function footfallSample(f,y,dt,H,floor,sens=1){
+  if(!Number.isFinite(y)||!(H>0)||!(dt>0))return 0;
+  const prev=f.last,was=f.velocity||0;
+  const v=prev==null?0:(y-prev)/dt,near=y-floor<.075*H;
+  const valid=prev!=null&&Math.abs(y-prev)<.09*H;
+  const threshold=.035*H/Math.max(.2,sens);
+  const hit=valid&&near&&was < -threshold&&v-was>threshold&&v>was*.35;
+  f.last=y;f.velocity=valid?v:0;f.ready=valid;
+  return hit?Math.min(1.4,Math.max(.25,(v-was)/(.2*H))):0;
+}
+// Wider, smoother wavefront avoids sub-frame aliasing and vanishing
+// high-frequency displacements on guarded, densely triangulated surfaces.
+export function surfaceWave(distance,weight,age,amp,speed,reach){
+  if(!(weight>0&&amp>0&&speed>0&&reach>0)||age<0)return 0;
+  const lambda=.058,behind=.33*speed*age-distance;
+  if(behind<=0)return 0;
+  const envelope=sstep(0,lambda*.42,behind)*Math.exp(-behind/(3.2*lambda))
+     *Math.exp(-age*.9/Math.max(.3,speed))*(1-sstep(reach*.65,reach,distance));
+  return weight*amp*.007*envelope*Math.sin(2*Math.PI*behind/lambda);
+}
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 const VERT_HEAD = `
@@ -174,7 +196,7 @@ export class Soft {
     this.apex = { L: S.L.apex, R: S.R.apex };
     this.apexA = calibrated?{L:{sample:S.L.samples},R:{sample:S.R.samples}}:{ L: anchor(hipsB, S.L.apex), R: anchor(hipsB, S.R.apex) };
     this.feet=Object.fromEntries(sides.map(s=>{
-      const b=bone(poser.found['ankle_'+s]),r=b&&rest(b),points=poser.footSamples?.points[s]||[];
+      const b=bone(poser.found['ankle_'+s]),r=b&&rest(b),points=poser.footSamples?.points?.[s]||[];
       // Support samples in foot-bone space; avoid judging contact at the ankle.
       const inv=r&&new M().copy(r).invert(),local=inv?points.map(p=>p.clone().applyMatrix4(inv)):[];
       return [s,{b,local,last:null,velocity:0,ready:false}];
@@ -186,9 +208,10 @@ export class Soft {
       uFloor: { value: new V(0, 0.004, 0) }, uCenL: { value: new V() }, uCenR: { value: new V() }, uH: { value: 1 }, uSoftShade: { value: 1.5 },
     };
     this.ok = true;
-    if(this.ranni)this.cpu=new RanniSoftMesh(this.attrs);
+    if(this.ranni)this.rebuildCPU();
     else this.patch();
   }
+  rebuildCPU(){this.cpu?.restore();this.cpu=new RanniSoftMesh(this.attrs,{updateNormals:true});}
   inject(sh) {
     if (!sh.vertexShader.includes('#include <skinning_vertex>') || !sh.vertexShader.includes('objectNormal') && !sh.vertexShader.includes('beginnormal_vertex')) return;
     Object.assign(sh.uniforms, this.U);
@@ -216,7 +239,7 @@ export class Soft {
   }
   ripple(side = 'both', amp = 1) {
     if (!this.ok) return;
-    for (const s of side === 'both' ? ['L', 'R'] : [side]) { const r = this.rip[s]; r.age = 0; r.amp = Math.min(1.6, amp); r.vage = 0; r.vib = Math.min(1.3, amp); }
+    for (const s of side === 'both' ? ['L', 'R'] : [side]) { const r = this.rip[s]; r.age = 0; r.amp = Math.min(1.6, amp); r.vage = 0; r.vib = Math.min(1.3, amp); r.cool = .45; }
   }
   reset() {
     if (!this.ok) return;
@@ -238,8 +261,7 @@ export class Soft {
     const H=U.uH.value,P=U.uSoftP.value,Q=U.uSoftQ.value,r=S.getX(i)>.5?U.uRipL.value:U.uRipR.value,off=U.uSoftOff.value;
     let h=0;
     if(rw>.0005){
-      const dd=R.getX(i)*H,lam=P.x*H,behind=P.y*H*r.x-dd,reach=Q.x*H,m=rw*(1-sstep(reach*.6,reach,dd));
-      if(r.y>0&&behind>0&&lam>0)h+=r.y*Math.exp(-r.x*P.z)*sstep(0,lam*.6,behind)*Math.exp(-behind/(2.6*lam))*m*H*.0070*Math.sin(2*Math.PI*behind/lam);
+      h+=H*surfaceWave(R.getX(i),rw,r.x,r.y,P.y/.33,Q.x);
       h+=r.w*rw*Math.exp(-Math.pow((R.getX(i)-P.w)/.035,2))*H*.011;
     }
     h+=r.z*Math.min(weight,1)*H*.0033;
@@ -286,13 +308,10 @@ export class Soft {
       const ay = r.acc.y;
       let impact=ay>thr&&ay>R.ay,impactAmp=Math.min(1.4,Math.max(.18,.3+(ay-thr)/(thr*4)));
       if(this.ranni){
-        const f=this.feet[s],y=f.local.length&&f.b?Math.min(...f.local.map(p=>tmp.copy(p).applyMatrix4(f.b.matrixWorld).y)):f.b?tmp.setFromMatrixPosition(f.b.matrixWorld).y:0;
-        const v=f.last==null?0:(y-f.last)/dt;
-        // Contact reversal only: ignore arbitrary acceleration of a hip,
-        // camera/view changes and timeline jumps.
-        impact=f.ready&&Math.abs(y-f.last)<.09*Hw&&f.velocity<-.045*Hw&&v-f.velocity>.06*Hw&&y<(cfg.floorY||0)+.055*Hw;
-        impactAmp=Math.min(1.4,Math.max(.25,(v-f.velocity)/Math.max(.2*Hw,1e-6)));
-        f.ready=f.last!=null;f.last=y;f.velocity=v;
+        const f=this.feet[s],y=f.local.length&&f.b?Math.min(...f.local.map(p=>tmp.copy(p).applyMatrix4(f.b.matrixWorld).y)):f.b?tmp.setFromMatrixPosition(f.b.matrixWorld).y:NaN;
+        const floor=(cfg.floorY||0)+(f.local.length?0:.075*Hw);
+        impactAmp=footfallSample(f,y,dt,Hw,floor,cfg.sens);
+        impact=impactAmp>0;
       }
       if (impact && R.cool <= 0) { const amp = this.ranni?impactAmp:Math.min(1.4, 0.3 + (ay - thr) / (thr * 4)); if (R.age > 0.25 || amp > R.amp * Math.exp(-R.age * 1.6)) { R.age = 0; R.amp = amp; R.vage = 0; R.vib = amp; } R.cool = 0.28; }
       R.ay = ay;
@@ -315,6 +334,6 @@ export class Soft {
     U.uSoftQ.value.x = (cfg.reach / 100) / 1.7 + 0.09;
     U.uFloor.value.set(cfg.floorY || 0, 0.004, cfg.compress > 0 ? Math.min(1, cfg.compress) : 0);
     U.uSoftShade.value = cfg.shade * ex;
-    this.cpu?.apply(this);
+    this.cpu?.apply(this,{normalGain:Math.max(0,Math.min(4,cfg.shade*ex)),normals:U.uRipL.value.y>0||U.uRipR.value.y>0});
   }
 }

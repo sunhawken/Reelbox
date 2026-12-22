@@ -63,7 +63,7 @@ body.cine #fxPanel{display:none}
 #busy{position:absolute;z-index:4;background:#000b;padding:12px 16px;border-radius:12px;display:none}
 </style>
 <div id="app">
-<div id="stage"><nav id="tabs" aria-label="Viewer tools"><button class="ib" data-tab="model" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5M12 12v10"/></svg>Model</button><button class="ib" data-tab="anim" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Animate</button><button class="ib" data-tab="pose" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v6l-5 7m5-7 5 7M4 7l8 3 8-3M14 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Pose</button><button class="ib" data-tab="look" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>Look</button><button class="ib" data-tab="cine" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12v12H3zM15 10l6-3v10l-6-3"/></svg>Cinema</button><button class="ib" id="bFx" aria-controls="fxPanel" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/></svg>Effects</button></nav>
+<div id="stage"><nav id="tabs" aria-label="Viewer tools"><button class="ib" data-tab="model" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5M12 12v10"/></svg>Model</button><button class="ib" data-tab="scene" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17h18M4 14l5-5 4 4 3-3 4 4M17 3v4m-2-2h4"/></svg>Scene</button><button class="ib" data-tab="anim" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>Animate</button><button class="ib" data-tab="pose" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v6l-5 7m5-7 5 7M4 7l8 3 8-3M14 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg>Pose</button><button class="ib" data-tab="look" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12-3 22 12 12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>Look</button><button class="ib" data-tab="cine" aria-controls="sheet" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12v12H3zM15 10l6-3v10l-6-3"/></svg>Cinema</button><button class="ib" id="bFx" aria-controls="fxPanel" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/></svg>Effects</button></nav>
   <div id="top">
     <h1>Reel<b>box</b></h1>
     <span id="fname">No model loaded</span>
@@ -287,6 +287,12 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       </div>
     </section>
 
+    <section class="pane" data-pane="scene">
+      <div class="lbl"><span>Celestial scene editor</span></div>
+      <p id="sceneHelp" class="note">Open Ranni to edit a live scene, save presets and choose a startup animation.</p>
+      <div id="sceneControls" style="display:grid;gap:9px"></div>
+    </section>
+
     <section class="pane" data-pane="anim">
       <button class="btn" id="animImport">Import animations / ZIP</button>
       <div id="clips"><p class="note">No animations in this model. Import FBX, GLB or Skyrim SE HKX clips (including ZIP archives) with “Add animations” on the Model tab.</p></div>
@@ -491,7 +497,6 @@ import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'three/addons/libs/fflate.module.js';
 import {Soft} from './lib/soft.js';
-import {RanniSoftMesh} from './lib/ranni-soft-mesh.js';
 import {modelHasPairedMask,setModelPairedMask,modelPairedMaskFemale} from './lib/source-geometry.js';
 import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
@@ -770,7 +775,48 @@ async function parseModel(buf,name){
   await waitAssets();return {obj:g.scene,anims:g.animations||[]};
 }
 
+function setupSceneEditor(){
+  const controls=$('sceneControls'),help=$('sceneHelp');
+  controls.replaceChildren();
+  const supported=!!model&&isRanniModel(model);
+  help.textContent=supported?'Turn on the live scene, then customize its settings below. Your selected motion remains independent.':'Open Ranni to edit a live scene, save presets and choose a startup animation.';
+  if(!supported)return;
+  function add(tag,text,parent=controls){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;}
+    const moonRow=add('label','');moonRow.className='tog';
+    const moon=add('input','',moonRow);moon.type='checkbox';moon.id='ranni-moonlit-startup';moon.dataset.deviceSetting='true';moon.checked=S.ranniMoonlitStartup;moonRow.append(' Moonlit arrival startup animation');
+    moon.onchange=()=>{S.ranniMoonlitStartup=moon.checked;persist()};
+    const play=add('button','Play Moonlit arrival');play.type='button';play.className='chip';play.onclick=()=>startMotion({kind:'proc',key:MOONLIT_ID});
+    const saveStartup=add('button','Use current animation / pose at startup');saveStartup.type='button';saveStartup.className='chip';
+    saveStartup.onclick=()=>{const p=snapshotPlayback();if(p.kind==='rest'){toast('Play an animation or select a pose first');return}S.celestialStartupPlayback=sessionCopy(p);S.ranniMoonlitStartup=true;moon.checked=true;persist();toast('Current animation / pose saved for startup')};
+    const resetStartup=add('button','Use default arrival walk');resetStartup.type='button';resetStartup.className='chip';resetStartup.onclick=()=>{delete S.celestialStartupPlayback;persist();toast('Default startup walk restored')};
+    const editor=add('details','');editor.id='celestial-editor';editor.open=true;add('summary','Celestial scene editor',editor);
+    const stageRow=add('label','',editor);stageRow.className='tog';const stageOn=add('input','',stageRow);stageOn.type='checkbox';stageOn.id='celestial-stage-on';stageOn.dataset.deviceSetting='true';stageOn.checked=!!moonlitScene?.active;stageRow.append(' Apply scene to any motion / pose');stageOn.onchange=()=>{if(stageOn.checked&&!setCelestialStage(true,true)){stageOn.checked=false;toast('Scene needs a supported Ranni rig')}else if(!stageOn.checked)setCelestialStage(false,true)};
+    const presetRow=add('div','',editor);presetRow.className='row';const presetNames=add('select','',presetRow);presetNames.setAttribute('aria-label','Saved celestial scenes');
+    const listPresets=()=>{presetNames.replaceChildren(new Option('Moonlit default',''));for(const k of Object.keys(S.celestialPresets).sort())presetNames.add(new Option(k,k))};listPresets();
+    const save=add('button','Save scene',presetRow);save.type='button';save.className='chip';
+    const load=add('button','Load scene',presetRow);load.type='button';load.className='chip';
+    const inputs=new Map();
+    const updateScene=()=>{S.celestial=celestialSettings(S.celestial);moonlitScene?.configure(S.celestial);persist()};
+    const syncScene=()=>{for(const [k,e] of inputs){const v=S.celestial[k];if(e.type==='checkbox')e.checked=v;else e.value=v;e._refresh?.()}};
+    save.onclick=()=>{const n=prompt('Scene name','My celestial scene')?.trim().slice(0,48);if(!n||['__proto__','constructor','prototype'].includes(n))return;if(Object.keys(S.celestialPresets).length>=25&&!Object.hasOwn(S.celestialPresets,n)){toast('Maximum 25 saved scenes');return}S.celestialPresets[n]={...S.celestial};listPresets();presetNames.value=n;persist();toast('Scene saved')};
+    load.onclick=()=>{S.celestial=celestialSettings(presetNames.value?S.celestialPresets[presetNames.value]:CELESTIAL_DEFAULTS);syncScene();updateScene();toast('Scene loaded')};
+    const sections=[
+      ['Sky & atmosphere',[['sky','Sky background','bool'],['skyTop','Sky top','color'],['skyBottom','Sky bottom','color'],['nebula','Nebula','bool'],['nebulaColor','Nebula colour','color'],['nebulaStrength','Nebula intensity',0,2,.05],['stars','Stars','bool'],['starColor','Star colour','color'],['starDensity','Star density',0,1,.05]]],
+      ['Planet horizon',[['horizon','Planet horizon','bool'],['horizonColor','Horizon colour','color'],['horizonRadius','Planet radius',.15,1.3,.05],['horizonX','Horizontal position',-1.4,1.4,.05],['horizonY','Vertical position',-1.4,.8,.05],['horizonGlow','Atmospheric glow',0,2,.05]]],
+      ['Moving particles',[['particles','Particles','bool'],['particleColor','Particle colour','color'],['particleCount','Particle count',0,1200,20],['particleSize','Particle size',.25,3,.05],['particleSpeed','Particle speed',.1,3,.05]]],
+      ['Lighting',[['lighting','Override lighting','bool'],['ambientColor','Ambient colour','color'],['ambient','Ambient intensity',0,2,.05],['keyColor','Key colour','color'],['key','Key intensity',0,5,.05],['fillColor','Fill colour','color'],['fill','Fill intensity',0,4,.05],['rimColor','Rim colour','color'],['rim','Rim intensity',0,6,.05],['exposure','Exposure',.2,2.5,.05]]],
+      ['Camera',[['cameraLock','Use scene camera','bool'],['cameraFov','Field of view',20,65,1],['cameraDistance','Distance multiplier',.7,2.5,.05],['cameraHeight','Target height',.25,.85,.01],['cameraSway','Camera sway',0,.25,.01]]]];
+    for(const [title,fields] of sections){const d=add('details','',editor);add('summary',title,d);for(const [k,title,type,max,step] of fields){
+      const label=add('label','',d);label.className=type==='bool'?'tog':'lbl';const el=add('input','',type==='bool'?label:d);el.id='celestial-'+k;el.dataset.deviceSetting='true';inputs.set(k,el);
+      if(type==='bool'){el.type='checkbox';label.append(' '+title);el.checked=S.celestial[k];el.onchange=()=>{S.celestial[k]=el.checked;updateScene()}}
+      else{label.htmlFor=el.id;add('span',title,label);if(type==='color'){el.type='color';el.value=S.celestial[k];el.oninput=()=>{S.celestial[k]=el.value;updateScene()}}
+       else{const out=add('span','',label);el.type='range';el.min=type;el.max=max;el.step=step;el.value=S.celestial[k];el._refresh=()=>out.textContent=Number(el.value).toFixed(step>=1?0:2);el._refresh();el.oninput=()=>{S.celestial[k]=+el.value;el._refresh();updateScene()}}}
+    }}
+    const clear=add('button','Reset celestial scene',editor);clear.type='button';clear.className='chip';clear.onclick=()=>{S.celestial=celestialSettings();syncScene();updateScene()};
+}
+
 function setupCharacter(){
+  setupSceneEditor();
   const profile=model.character, panel=$('islaPanel'),menu=$('islaPose'),controls=$('characterControls');
   panel.hidden=!profile;
   menu.replaceChildren();menu.onchange=null;controls.replaceChildren();
@@ -854,37 +900,7 @@ function setupCharacter(){
       if(!check.checked&&posed()&&isRanniStartupSpec(poser?.spec)){menu.value='';menu.onchange()}
     };
     const apply=add('button','Apply startup pose now');apply.type='button';apply.className='chip';apply.onclick=()=>{menu.value=RANNI_STARTUP_ID;menu.onchange()};
-    const moonRow=add('label','');moonRow.className='tog';
-    const moon=add('input','',moonRow);moon.type='checkbox';moon.id='ranni-moonlit-startup';moon.dataset.deviceSetting='true';moon.checked=S.ranniMoonlitStartup;moonRow.append(' Moonlit arrival startup animation');
-    moon.onchange=()=>{S.ranniMoonlitStartup=moon.checked;persist()};
-    const play=add('button','Play Moonlit arrival');play.type='button';play.className='chip';play.onclick=()=>startMotion({kind:'proc',key:MOONLIT_ID});
-    const saveStartup=add('button','Use current animation / pose at startup');saveStartup.type='button';saveStartup.className='chip';
-    saveStartup.onclick=()=>{const p=snapshotPlayback();if(p.kind==='rest'){toast('Play an animation or select a pose first');return}S.celestialStartupPlayback=sessionCopy(p);S.ranniMoonlitStartup=true;moon.checked=true;persist();toast('Current animation / pose saved for startup')};
-    const resetStartup=add('button','Use default arrival walk');resetStartup.type='button';resetStartup.className='chip';resetStartup.onclick=()=>{delete S.celestialStartupPlayback;persist();toast('Default startup walk restored')};
-    const editor=add('details','');editor.id='celestial-editor';add('summary','Celestial scene editor',editor);
-    const stageRow=add('label','',editor);stageRow.className='tog';const stageOn=add('input','',stageRow);stageOn.type='checkbox';stageOn.id='celestial-stage-on';stageOn.dataset.deviceSetting='true';stageOn.checked=!!moonlitScene?.active;stageRow.append(' Apply scene to any motion / pose');stageOn.onchange=()=>setCelestialStage(stageOn.checked,true);
-    const presetRow=add('div','',editor);presetRow.className='row';const presetNames=add('select','',presetRow);presetNames.setAttribute('aria-label','Saved celestial scenes');
-    const listPresets=()=>{presetNames.replaceChildren(new Option('Moonlit default',''));for(const k of Object.keys(S.celestialPresets).sort())presetNames.add(new Option(k,k))};listPresets();
-    const save=add('button','Save scene',presetRow);save.type='button';save.className='chip';
-    const load=add('button','Load scene',presetRow);load.type='button';load.className='chip';
-    const inputs=new Map();
-    const updateScene=()=>{S.celestial=celestialSettings(S.celestial);moonlitScene?.configure(S.celestial);persist()};
-    const syncScene=()=>{for(const [k,e] of inputs){const v=S.celestial[k];if(e.type==='checkbox')e.checked=v;else e.value=v;e._refresh?.()}};
-    save.onclick=()=>{const n=prompt('Scene name','My celestial scene')?.trim().slice(0,48);if(!n||['__proto__','constructor','prototype'].includes(n))return;if(Object.keys(S.celestialPresets).length>=25&&!Object.hasOwn(S.celestialPresets,n)){toast('Maximum 25 saved scenes');return}S.celestialPresets[n]={...S.celestial};listPresets();presetNames.value=n;persist();toast('Scene saved')};
-    load.onclick=()=>{S.celestial=celestialSettings(presetNames.value?S.celestialPresets[presetNames.value]:CELESTIAL_DEFAULTS);syncScene();updateScene();toast('Scene loaded')};
-    const sections=[
-      ['Sky & atmosphere',[['sky','Sky background','bool'],['skyTop','Sky top','color'],['skyBottom','Sky bottom','color'],['nebula','Nebula','bool'],['nebulaColor','Nebula colour','color'],['nebulaStrength','Nebula intensity',0,2,.05],['stars','Stars','bool'],['starColor','Star colour','color'],['starDensity','Star density',0,1,.05]]],
-      ['Planet horizon',[['horizon','Planet horizon','bool'],['horizonColor','Horizon colour','color'],['horizonRadius','Planet radius',.15,1.3,.05],['horizonX','Horizontal position',-1.4,1.4,.05],['horizonY','Vertical position',-1.4,.8,.05],['horizonGlow','Atmospheric glow',0,2,.05]]],
-      ['Moving particles',[['particles','Particles','bool'],['particleColor','Particle colour','color'],['particleCount','Particle count',0,1200,20],['particleSize','Particle size',.25,3,.05],['particleSpeed','Particle speed',.1,3,.05]]],
-      ['Lighting',[['lighting','Override lighting','bool'],['ambientColor','Ambient colour','color'],['ambient','Ambient intensity',0,2,.05],['keyColor','Key colour','color'],['key','Key intensity',0,5,.05],['fillColor','Fill colour','color'],['fill','Fill intensity',0,4,.05],['rimColor','Rim colour','color'],['rim','Rim intensity',0,6,.05],['exposure','Exposure',.2,2.5,.05]]],
-      ['Camera',[['cameraLock','Use scene camera','bool'],['cameraFov','Field of view',20,65,1],['cameraDistance','Distance multiplier',.7,2.5,.05],['cameraHeight','Target height',.25,.85,.01],['cameraSway','Camera sway',0,.25,.01]]]];
-    for(const [title,fields] of sections){const d=add('details','',editor);add('summary',title,d);for(const [k,title,type,max,step] of fields){
-      const label=add('label','',d);label.className=type==='bool'?'tog':'lbl';const el=add('input','',type==='bool'?label:d);el.id='celestial-'+k;el.dataset.deviceSetting='true';inputs.set(k,el);
-      if(type==='bool'){el.type='checkbox';label.append(' '+title);el.checked=S.celestial[k];el.onchange=()=>{S.celestial[k]=el.checked;updateScene()}}
-      else{label.htmlFor=el.id;add('span',title,label);if(type==='color'){el.type='color';el.value=S.celestial[k];el.oninput=()=>{S.celestial[k]=el.value;updateScene()}}
-       else{const out=add('span','',label);el.type='range';el.min=type;el.max=max;el.step=step;el.value=S.celestial[k];el._refresh=()=>out.textContent=Number(el.value).toFixed(step>=1?0:2);el._refresh();el.oninput=()=>{S.celestial[k]=+el.value;el._refresh();updateScene()}}}
-    }}
-    const clear=add('button','Reset celestial scene',editor);clear.type='button';clear.className='chip';clear.onclick=()=>{S.celestial=celestialSettings();syncScene();updateScene()};
+    const sceneShortcut=add('button','Open Scene editor');sceneShortcut.type='button';sceneShortcut.className='btn';sceneShortcut.onclick=()=>openTool('scene');
 
 
   }
@@ -901,7 +917,7 @@ function setupCharacter(){
       pillow.restoreRanniContact();soft?.cpu?.restore();
       if(setModelPairedMask(model,check.checked)){
         pillow.contactCpu=null;pillow.pointerCpu=null;pillow.clearPointer();
-        if(soft?.cpu)soft.cpu=new RanniSoftMesh(soft.attrs);
+        if(soft?.cpu)soft.rebuildCPU();
         water.clear();
       }
       scheduleModelSave();
@@ -1090,7 +1106,7 @@ $('islaDay').onclick=()=>characterLook('day');
 $('islaNight').onclick=()=>characterLook('night');
 
 function disposeModel(){
-  moonlitScene?.stop();celestialManual=false;celestialTime=0;
+  moonlitScene?.stop();celestialManual=false;celestialTime=0;$('sceneControls').replaceChildren();$('sceneHelp').textContent='Open Ranni to edit a live scene, save presets and choose a startup animation.';
   ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
@@ -2337,7 +2353,7 @@ const pct=v=>Math.round(v*100)+'%';
 const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softMotionSide','motionSide',pct],['softMotionUp','motionUp',pct],['softMotionDepth','motionDepth',pct],['softSoft','soft',pct],['softBounce','bounce',pct],['softRipple','ripple',pct],['softSens','sens',v=>(+v).toFixed(2)+'×'],['softSpeed','speed',v=>Math.round(56*v)+' cm/s'],['softReach','reach',v=>Math.round(v)+' cm'],['softVib','vib',pct],['softComp','compress',pct],['softShade','shade',v=>(+v).toFixed(1)],['softExag','exag',v=>(+v).toFixed(2)+'×']];
 for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{activeSoft()[k]=+e.target.value;persist();softUI()});
 $('softOn').addEventListener('change',e=>{activeSoft().on=e.target.checked;if(activeSoft().on)getSoft();persist();softUI()});
-for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!activeSoft().on){activeSoft().on=true;persist()}const T=getSoft();if(T&&T.ok)T.ripple(side,1);softUI()});
+for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!activeSoft().on){activeSoft().on=true;persist()}const T=getSoft();if(T&&T.ok){if(activeSoft().ripple<=0){toast('Raise Ripple strength above 0% to see the wave.')}else{T.ripple(side,1);toast('Ripple triggered: '+(side==='both'?'both sides':side==='L'?'left':'right'))}}else toast(T?.reason||'Ripple needs a supported rig');softUI()});
 $('softDirectionTests').addEventListener('click',e=>{const b=e.target.closest('[data-motion-dir]');if(!b||!model)return;const direction=b.dataset.motionDir,T=effectiveSoft().on?getSoft():null;T?.kick('both',1,direction);const p=activePhys();if(isRanniModel(model)&&p.on&&(p.groups.chest||p.groups.nyl))getJiggle()?.kickDirectional(direction,1);if(!T&&!p.on)toast('Enable soft physics first');});
  // ---------- glass ----------
 function glassTick(dt){

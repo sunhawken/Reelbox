@@ -6,3 +6,13 @@ test('cinematic camera fits full body on portrait and landscape',()=>{for(const 
 test('live scene activates and restores camera, lighting and ground without setting changes',()=>{const scene=new T.Scene(),camera=new T.PerspectiveCamera(35,.56,.01,100),controls={target:new T.Vector3(0,1,0),autoRotate:true,update(){camera.lookAt(this.target)}},renderer={toneMappingExposure:1.3,getPixelRatio:()=>1},lights=[new T.HemisphereLight(),new T.DirectionalLight(),new T.DirectionalLight(),new T.DirectionalLight()],ground=[new T.Group()],model=new T.Group();camera.position.set(2,3,5);const original=camera.position.clone(),light=lights[1].color.clone(),d=new MoonlitArrival({scene,camera,controls,renderer,lights,ground});d.start(model,{basis:{fwd:new T.Vector3(0,0,1)}},2);assert.equal(d.sparks.geometry.drawRange.count,360);assert.ok(d.sky.visible&&!ground[0].visible);d.configure({particleCount:620,particleSize:1.5,skyTop:"#ff0000",horizon:false,cameraLock:false});d.step(12);assert.equal(d.sparks.geometry.drawRange.count,620);assert.equal(d.sky.material.uniforms.uSkyLayers.value.z,0);assert.equal(d.sky.material.uniforms.uSkyTop.value.getHexString(),"ff0000");assert.equal(d.sparks.material.uniforms.uTime.value,12);assert.notDeepEqual(camera.position.toArray(),original.toArray());d.stop();assert.ok(!d.sky.visible&&ground[0].visible);assert.ok(camera.position.equals(original));assert.ok(lights[1].color.equals(light));assert.equal(renderer.toneMappingExposure,1.3);assert.equal(controls.autoRotate,true)});
 
 test("scene editor validates imported controls and preserves intentional toggles",()=>{const s=celestialSettings({sky:false,particleCount:9999,particleSpeed:-2,skyTop:"not a color",cameraLock:false});assert.equal(s.sky,false);assert.equal(s.cameraLock,false);assert.equal(s.particleCount,1200);assert.equal(s.particleSpeed,.1);assert.match(s.skyTop,/^#[0-9a-f]{6}$/i)});
+test('main toolbar exposes a dedicated Scene pane even if character controls are collapsed',async()=>{
+ const {readFileSync}=await import('node:fs'),html=readFileSync(new URL('../app/src/main/assets/www/index.html',import.meta.url),'utf8');
+ assert.match(html,/<button class="ib" data-tab="scene"[^>]*>/);
+ assert.match(html,/<section class="pane" data-pane="scene">[\s\S]*?id="sceneControls"/);
+ const start=html.indexOf('function setupSceneEditor()'),end=html.indexOf('function setupCharacter()',start);
+ const body=html.slice(start,end);
+ assert.match(body,/controls=\$\('sceneControls'\)/);assert.match(body,/editor\.open=true/);
+ assert.match(body,/saveStartup\.onclick/);assert.match(body,/stageOn\.onchange/);
+ assert.match(html,/function setupCharacter\(\)\{\s*setupSceneEditor\(\);/);
+});

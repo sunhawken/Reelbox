@@ -45,18 +45,18 @@ export class RanniSoftMesh {
       a.p.needsUpdate=true;a.dirty=false;
     }
   }
-  updatePatchNormals(a,delta){
+  updatePatchNormals(a,delta,gain=1){
     const {adj,saved}=a.normalPatch,triangles=new Set(),sums=new Map(),v0=new V(),v1=new V(),v2=new V(),old=new V(),now=new V();
-    for(const i of a.vertices){const k=i*3;if(Math.hypot(delta[k],delta[k+1],delta[k+2])>1e-7)for(const tri of adj.get(i)||[])triangles.add(tri)}
+    for(const i of a.vertices){const k=i*3;if(Math.abs(delta[k])+Math.abs(delta[k+1])+Math.abs(delta[k+2])>1e-7)for(const tri of adj.get(i)||[])triangles.add(tri)}
     const face=(arr,tri,out)=>{v0.fromArray(arr,tri[0]*3);v1.fromArray(arr,tri[1]*3).sub(v0);v2.fromArray(arr,tri[2]*3).sub(v0);return out.crossVectors(v1,v2)};
     for(const tri of triangles){face(a.base,tri,old);face(a.p.array,tri,now);if(old.lengthSq()<1e-18||now.lengthSq()<1e-18)continue;
       now.normalize().sub(old.normalize());
-      for(const i of tri){let v=sums.get(i);if(!v)sums.set(i,v=new V());v.add(now)}
+      for(const i of tri){let v=sums.get(i);if(!v)sums.set(i,v={sum:new V(),count:0});v.sum.add(now);v.count++}
     }
-    for(const [i,v] of sums){const x=[a.normal.getX(i),a.normal.getY(i),a.normal.getZ(i)];saved.set(i,x);v.multiplyScalar(.35).add(v0.fromArray(x)).normalize();a.normal.setXYZ(i,v.x,v.y,v.z)}
+    for(const [i,{sum:v,count}] of sums){const x=[a.normal.getX(i),a.normal.getY(i),a.normal.getZ(i)];saved.set(i,x);v.multiplyScalar(Math.min(4,gain)/count).add(v0.fromArray(x)).normalize();a.normal.setXYZ(i,v.x,v.y,v.z)}
     if(saved.size)a.normal.needsUpdate=true;
   }
-  apply(effect){
+  apply(effect,{normalGain=.35,normals=true}={}){
     const {p,q,n,morph,blend,pre,tmp}=this.tmp;
     for(const a of this.meshes){
       const {m,base,normal,groups,bones,guard}=a;
@@ -91,7 +91,7 @@ export class RanniSoftMesh {
         }
       }
       const delta=guard.resolve();for(const i of guard.vertices){const k=3*i;a.p.setXYZ(i,base[k]+delta[k],base[k+1]+delta[k+1],base[k+2]+delta[k+2]);}
-      if(a.normalPatch)this.updatePatchNormals(a,delta);
+      if(a.normalPatch&&normals&&normalGain>0)this.updatePatchNormals(a,delta,normalGain);
       if(a.overlayAfter)a.overlayAfter.set(a.p.array);a.p.needsUpdate=true;a.dirty=true;
     }
   }
