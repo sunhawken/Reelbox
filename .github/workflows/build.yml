@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 48
-          VERSION_NAME: 1.0.36-ranni-soft
+          VERSION_CODE: 49
+          VERSION_NAME: 1.0.37-ranni-fps
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -83,13 +83,14 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.36-ranni-soft-48
-          name: Reelbox Android 1.0.36 - Pectoral soft physics (Build 48)
+          tag_name: v1.0.37-ranni-fps-49
+          name: Reelbox Android 1.0.37 - FPS optimization (Build 49)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
           files: out/Reelbox.apk
           body: |
             Android-only release. Ranni's weighted pectoral.L and pectoral.R bones now use the existing Chest soft-physics controls with bounded secondary motion. Driver twins are excluded.
+            Android preview has adaptive resolution and an FPS readout with Performance and Quality modes. Reduced duplicate pose and skin-matrix computation; all existing features remain enabled according to their settings. Export resolution is unchanged.
             Previous Android, Windows and Quest releases are unchanged.
-            Pectoral selection and spring behavior are covered by automated tests; physical Android device rendering is not verified.
+            Adaptive preview and pectoral spring behavior are covered by automated tests; physical Android FPS is not verified.

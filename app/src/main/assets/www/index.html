@@ -247,6 +247,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         </div>
       </details>
       <div id="stats"></div>
+      <div id="previewPerf" hidden><div class="lbl"><span>Preview performance</span><span id="previewFps">Measuring…</span></div><select id="previewQuality" aria-label="Preview performance"><option value="auto">Auto — adaptive resolution</option><option value="performance">Performance — prioritize FPS</option><option value="quality">Quality — sharpest preview</option></select><p class="note">All effects and physics remain active. Video export keeps its selected resolution.</p></div>
       <p id="missing"></p>
       <div id="islaPanel" hidden>
         <div class="lbl">ISLANA</div>
@@ -485,6 +486,7 @@ import {Pillow,WaterDrips,FX,FX_DEFAULTS,LOOKS,parseCube,parseStripImage} from '
 import {applySkin,updateSkinLight} from './lib/skin.js';
 import {Reflector} from 'three/addons/objects/Reflector.js';
 import {Jiggle,JIGGLE_GROUPS} from './lib/jiggle.js';
+import {PreviewPerformance} from './lib/preview-performance.js';
 import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
@@ -510,6 +512,7 @@ const PRESETS={
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
 const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+DEF.previewQuality='auto';
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
@@ -537,6 +540,8 @@ function toast(m,ms=2600){const t=$('toast');t.textContent=m;t.classList.add('on
 let DL=null;
 if(window.claude&&window.claude.use){window.claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}
 const AND=window.Android||null;
+const previewPerformance=new PreviewPerformance();
+if(!['auto','performance','quality'].includes(S.previewQuality))S.previewQuality='auto';
 const DESK=window.Desktop||null;if(DESK)document.documentElement.classList.add('desk');
 async function sendToAndroid(blob,name,action){
   const buf=new Uint8Array(await blob.arrayBuffer());AND.begin(name,blob.type||'application/octet-stream');
@@ -1834,7 +1839,7 @@ motionUI();
 // ---------- Phone ↔ PC link ----------
 const LK='reelbox_link';
 const linkSaved=()=>{try{return JSON.parse(localStorage.getItem(LK)||'null')}catch(e){return null}};
-const deviceKeys=['texMax','live','vr','link','_ts','modelFX','ranniStartupPose'];
+const deviceKeys=['previewQuality','texMax','live','vr','link','_ts','modelFX','ranniStartupPose'];
 let linkSetT=null,linkLastOpenKey=null;
 const link=new Link({
   peer:(on,name)=>{linkUI();if(on){linkMsg(`Connected${name?' to '+name:''}.`);if(!link.isPC){link.send({t:'state?',ts:S._ts||0});linkAnnounceOpen()}}else{linkMsg('Disconnected.');if(!link.isPC&&!linkManualDrop){clearTimeout(linkRetryT);linkRetryT=setTimeout(linkAuto,2000)}}},
@@ -2686,7 +2691,8 @@ function showResult(blob,r){
 function resize(){
   const w=stage.clientWidth||innerWidth,h=Math.max(1,(stage.clientHeight||innerHeight)-parseFloat(getComputedStyle(stage).paddingTop));
   if(rec){renderer.setPixelRatio(1);renderer.setSize(rec.w,rec.h,false);const k=Math.min(w/rec.w,h/rec.h);canvas.style.width=rec.w*k+'px';canvas.style.height=rec.h*k+'px';camera.aspect=rec.w/rec.h;postMat.uniforms.uRes.value.set(rec.w,rec.h);fx.setSize(rec.w,rec.h,1)}
-  else{renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*renderer.getPixelRatio(),h*renderer.getPixelRatio());fx.setSize(w,h,renderer.getPixelRatio())}
+  else{const pr=AND?previewPerformance.value(S.previewQuality,devicePixelRatio):Math.min(devicePixelRatio||1,2);if(renderer.getPixelRatio()!==pr)renderer.setPixelRatio(pr);renderer.setSize(w,h,false);canvas.style.width=w+'px';canvas.style.height=h+'px';camera.aspect=w/h;postMat.uniforms.uRes.value.set(w*pr,h*pr);fx.setSize(w,h,pr)}
+  if(mirror){const rt=mirror.getRenderTarget(),mw=Math.max(1,Math.round(canvas.width*mirrorRes)),mh=Math.max(1,Math.round(canvas.height*mirrorRes));if(rt.width!==mw||rt.height!==mh)rt.setSize(mw,mh)}
   camera.updateProjectionMatrix();
 }
 const ro=new ResizeObserver(resize);ro.observe(stage);
@@ -2706,10 +2712,14 @@ const clock=new THREE.Clock();let uiTick=0;
 function tick(){
   requestAnimationFrame(tick);
   if(renderer.xr.isPresenting)return;
-  const dt=Math.min(clock.getDelta(),0.1);
+  const elapsed=clock.getDelta(),dt=Math.min(elapsed,0.1);
   if(rec&&rec.native)return;
+  if(AND&&!rec&&!document.hidden){
+    if(previewPerformance.sample(elapsed,S.previewQuality,devicePixelRatio))resize();
+    const fps=previewPerformance.fps;if(fps){const label=Math.round(fps)+' FPS · '+Math.round(renderer.getPixelRatio()*100)+'% render scale';if($('previewFps').textContent!==label)$('previewFps').textContent=label;}
+  }
   physPre();
-  if(poser&&poser.anim&&!motion)poser.update(dt);
+  if(cine.on&&poser&&poser.anim&&!motion)poser.update(dt);
   if(cine.on){
     cine.t+=dt;const L=cine.L;
     if(rec){
@@ -2859,6 +2869,7 @@ renderLib().then(()=>{
  const id=sessionStorage.getItem('resumeRestored');
  if(id){sessionStorage.removeItem('resumeRestored');return libOpenItem(id)}
 }).catch(e=>console.warn('Library restore',e));
+if(AND){$('previewPerf').hidden=false;$('previewQuality').value=S.previewQuality;$('previewQuality').addEventListener('change',e=>{S.previewQuality=e.target.value;previewPerformance.reset();persist();resize()});document.addEventListener('visibilitychange',()=>previewPerformance.reset());}
 resize();tick();
 }
 </script>

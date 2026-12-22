@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {PreviewPerformance} from '../app/src/main/assets/www/lib/preview-performance.js';
+const frames=(p,fps,n,mode='auto')=>{for(let i=0;i<n;i++)p.sample(1/fps,mode,3)};
+test('Auto lowers preview resolution under sustained load, within a safe bound',()=>{const p=new PreviewPerformance();frames(p,30,160);assert.ok(p.value('auto',3)<1);frames(p,20,400);assert.equal(p.value('auto',3),.65);assert.equal(p.value('quality',3),2)});
+test('Auto restores quality slowly when FPS recovers and respects device pixel ratio',()=>{const p=new PreviewPerformance();p.ratio=.65;frames(p,60,240);assert.ok(p.ratio>.65);assert.ok(p.value('auto',.8)<=.8);frames(p,60,2000);assert.ok(p.value('auto',3)<=2)});
+test('Fixed quality and performance modes do not change with frame rate',()=>{const p=new PreviewPerformance();frames(p,20,300,'quality');assert.equal(p.value('quality',3),2);frames(p,60,300,'performance');assert.equal(p.value('performance',3),.85);p.sample(2,'auto',3);assert.equal(p.fps,0)});

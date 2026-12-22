@@ -264,7 +264,7 @@ export class Soft {
     dt = Math.max(1 / 240, Math.min(dt, this.ranni?.1:1 / 20));
     const ws = this.model.matrixWorld.getMaxScaleOnAxis(), Hw = this.H * ws, U = this.U, ex = cfg.exag || 1;
     U.uH.value = Hw;
-    const tmp = new V();
+    const tmp = new V(),springAcc=new V();
     // springs
     this.reg.forEach((r, i) => {
       if (!r.a) return;
@@ -281,7 +281,7 @@ export class Soft {
       const f = (isG ? 2.6 : 3.6) * (1.6 - cfg.soft)*(this.ranni&&isG?Math.max(.4,Math.min(2,cfg.gluteSpeed??1)):1) , w = 2 * Math.PI * f, z = 0.06 + (1 - cfg.bounce) * 0.45;
       const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
       for (let k = 0; k < n; k++) {
-        const acc = r.x.clone().multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).addScaledVector(r.acc, this.ranni?-0.39:-0.15);
+        const acc = springAcc.copy(r.x).multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).addScaledVector(r.acc, this.ranni?-0.39:-0.15);
         r.v.addScaledVector(acc, h); r.x.addScaledVector(r.v, h);
       }
       const max = (this.ranni?(isG?.023:.013):(isG ? 0.022 : 0.015)) * Hw, xl = r.x.length();

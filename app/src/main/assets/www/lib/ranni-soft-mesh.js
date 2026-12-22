@@ -24,7 +24,8 @@ export class RanniSoftMesh {
       if(!vertices.length)continue;
       p.setUsage(THREE.DynamicDrawUsage);
       const guard=new MeshDisplacementGuard(base,g.index,vertices);
-      this.meshes.push({m,p,normal,base,guard,groups:[...groups.values()],vertices:guard.vertices,dirty:false,bones:m.skeleton.bones.map(()=>new M())});
+      const usedBones=[...new Set([...groups.values()].flatMap(g=>g.weights.map(([b])=>b)))];
+      this.meshes.push({m,p,normal,base,guard,groups:[...groups.values()],vertices:guard.vertices,dirty:false,usedBones,bones:m.skeleton.bones.map(()=>new M())});
     }
     this.active=new Set(this.meshes.map(v=>v.m));
     this.tmp={p:new V(),q:new V(),n:new V(),morph:new V(),blend:new M(),pre:new M(),tmp:new M()};
@@ -41,22 +42,22 @@ export class RanniSoftMesh {
     const {p,q,n,morph,blend,pre,tmp}=this.tmp;
     for(const a of this.meshes){
       const {m,base,normal,groups,bones,guard}=a;
-      guard.clear();
       if(!m.visible)continue;
+      guard.clear();
       const sk=m.skeleton;
       const morphBase=m.geometry.morphTargetsRelative?1:1-(m.morphTargetInfluences||[]).reduce((sum,w)=>sum+w,0);
       if(Math.abs(morphBase)<.001)continue;
       const shape=m.geometry.morphAttributes.position||[],influences=m.morphTargetInfluences||[];
       const activeShapes=shape.map((attr,i)=>({attr,w:influences[i]||0})).filter(x=>x.w!==0);
       pre.multiplyMatrices(m.matrixWorld,m.bindMatrixInverse);
-      for(let i=0;i<bones.length;i++)bones[i].multiplyMatrices(sk.bones[i].matrixWorld,sk.boneInverses[i]);
+      for(const i of a.usedBones)bones[i].multiplyMatrices(sk.bones[i].matrixWorld,sk.boneInverses[i]);
       for(const group of groups){
         const el=blend.elements;el.fill(0);
         for(const [b,w] of group.weights){const e=bones[b].elements;for(let j=0;j<16;j++)el[j]+=e[j]*w}
         group.world.multiplyMatrices(pre,tmp.multiplyMatrices(blend,m.bindMatrix));
         group.inv.setFromMatrix4(group.world);
         if(Math.abs(group.inv.determinant())<1e-12)continue;
-        group.inv.invert();group.normal.getNormalMatrix(group.world);
+        group.inv.invert();group.normal.copy(group.inv).transpose();
         for(const i of group.vertices){
           const k=i*3;
           // Match getVertexPosition without recomputing the same bone
