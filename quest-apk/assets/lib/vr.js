@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { sideOf } from './pose.js';
+import {ranniName,primaryPart} from './ranni-rig.js';
 
 const V = THREE.Vector3, Q = THREE.Quaternion, M = THREE.Matrix4;
 const UP = new V(0, 1, 0);
@@ -59,6 +60,47 @@ export function ik2(A, T, l1, l2, pole) {
   return { mid, end, d1: mid.clone().sub(A).normalize(), d2: end.clone().sub(mid).normalize() };
 }
 
+// Ranni has two hand chains on each side; only the actual primary
+// deform hand is driven by the player's tracking. Auto Arms owns pair 2.
+export function isTrackedFinger(P,b,side,re){
+  const n=ranniName(b);
+  if(!re.test(n)||/ik|pole|target|track|ref|ctrl|end|tip|nub/i.test(n))return false;
+  if(P.ranni)return primaryPart(n)==='hand_'+side&&(!P.primary||P.primary.bones.includes(b));
+  return sideOf(n)===side;
+}
+export function vrFloor(P){return Number.isFinite(P?.footSamples?.low)?P.footSamples.low:P?.restBox?.min?.y??0}
+export function vrEyePoint(P){
+  const J=P.J,B=P.basis;
+  if(P.ranni){
+    const pair=['l','r'].map(side=>P.bones.find(b=>new RegExp('^(?:DEF-)?eye[._ ]?'+side+'$','i').test(ranniName(b))&&(!P.primary||P.primary.bones.includes(b))));
+    if(pair.every(Boolean))return P.headOf(pair[0]).clone().lerp(P.headOf(pair[1]),.5);
+  }
+  const eyes=P.bones.filter(b=>/eye/i.test(ranniName(b))&&!/lid|brow|lash|target|track|ref/i.test(ranniName(b))&&sideOf(ranniName(b)));
+  if(eyes.length>=2){const eye=new V();eyes.slice(0,8).forEach(b=>eye.add(P.headOf(b)));return eye.divideScalar(Math.min(8,eyes.length))}
+  return J.head.clone().lerp(J.headTop||J.head.clone().addScaledVector(B.up,.1*P.H),.45).addScaledVector(B.fwd,.035*P.H);
+}
+// Independent, ground-aligned external display; headset movement does not
+// move the character. Spawn once and explicitly reposition on demand.
+export class WalkAroundSolver{
+  constructor(root,obj,P,H,adjust={}){this.root=root;this.obj=obj;this.P=P;this.H=H;this.adjust=adjust;this.placed=false;this.startScale=root.scale.x}
+  fit(eyeY,size){this.baseScale=this.startScale*1.7/Math.max(.1,this.P?.ok?this.P.H*this.obj.matrixWorld.getMaxScaleOnAxis():this.H)}
+  drive({head,floorY=0}){
+    if(this.placed||!head)return;
+    const f=new V(0,0,-1).applyQuaternion(head.quat);f.y=0;if(f.lengthSq()<1e-6)f.set(0,0,-1);f.normalize();
+    this.origin=new V(head.pos.x,floorY,head.pos.z).addScaledVector(f,2);
+    this.angle=yawOf(f.clone().negate());this.place();this.placed=true;
+  }
+  place(){
+    if(!this.origin)return;
+    const fit=this.adjust||{},root=this.root,P=this.P;
+    root.rotation.set(0,0,0);root.position.set(0,0,0);root.scale.setScalar((this.baseScale||this.startScale)*(fit.size||100)/100);root.updateMatrixWorld(true);
+    const fw=P?.ok?P.basis.fwd.clone().transformDirection(this.obj.matrixWorld):new V(0,0,1);
+    root.rotation.y=this.angle-yawOf(fw)+(fit.turn||0)*Math.PI/180;root.updateMatrixWorld(true);
+    const base=P?.ok?new V(P.J.hips.x,vrFloor(P),P.J.hips.z).applyMatrix4(this.obj.matrixWorld):new V();
+    const target=this.origin.clone().add(new V((fit.side||0)/100,(fit.height||0)/100,-(fit.depth||0)/100).applyAxisAngle(UP,this.angle));
+    root.position.add(target.sub(base));root.updateMatrixWorld(true);
+  }
+}
 export class BodySolver {
   constructor(root, obj, poser) {
     this.root = root; this.obj = obj; this.P = poser; this.ok = !!(poser && poser.ok);
@@ -71,14 +113,14 @@ export class BodySolver {
       thigh: L('thigh_L') || L('thigh_R'), shin: L('shin_L') || L('shin_R') };
     this.hipW = J.hip_L && J.hip_R ? J.hip_L.distanceTo(J.hip_R) : 0.18 * P.H;
     this.ankleH = J.ankle_L ? J.ankle_L.y - P.restBox.min.y : 0.05 * P.H;
-    // eye point (between eye bones, else estimated) relative to the head joint, in body-frame components
-    const eyes = P.bones.filter(b => /eye/i.test(b.name) && !/lid|brow|lash|target|track|ref/i.test(b.name) && sideOf(b.name));
-    let eye = null;
-    if (eyes.length >= 2) { eye = new V(); eyes.slice(0, 8).forEach(b => eye.add(P.headOf(b))); eye.divideScalar(Math.min(8, eyes.length)); }
-    if (!eye && J.head) eye = J.head.clone().lerp(J.headTop || J.head.clone().add(new V(0, 0.1 * P.H, 0)), 0.45).addScaledVector(B.fwd, 0.05 * P.H);
-    const ev = eye.clone().sub(J.head);
-    this.eyeB = [ev.dot(B.left), ev.dot(B.up), ev.dot(B.fwd)];
-    this.eyeRestY = eye.y - P.restBox.min.y;   // standing eye height (model units)
+    // Use the actual body sole and eye pair, not the hat/cape bounds.
+    const eye=vrEyePoint(P),floor=vrFloor(P),ev=eye.clone().sub(J.head);
+    this.eyeB=[ev.dot(B.left),ev.dot(B.up),ev.dot(B.fwd)];
+    this.eyeRestY=Math.max(.05,eye.y-floor);
+    this.ankleH=J.ankle_L?J.ankle_L.y-floor:.05*P.H;
+    this.armLength=Object.fromEntries(['L','R'].map(sd=>[sd,[L('upperArm_'+sd),L('forearm_'+sd)]]));
+    this.joints=Object.fromEntries(Object.entries(P.found).map(([k,n])=>[k,P.bones.find(b=>b.name===n)]));
+    this.handCache={};
     const hd = seg('head'); this.headRestB = hd ? [hd.restDir.dot(B.left), hd.restDir.dot(B.up), hd.restDir.dot(B.fwd)] : [0, 1, 0];
     // finger chains: deforming bones, root → tip
     const used = P.deformBones || new Set();
@@ -88,7 +130,7 @@ export class BodySolver {
     const depth = b => { let n = 0, p = b.parent; while (p && p.isBone) { n++; p = p.parent; } return n; };
     this.fingers = { L: {}, R: {} };
     for (const sd of ['L', 'R']) for (const [f, re] of Object.entries(FINGERS)) {
-      let chain = P.bones.filter(b => used.has(b) && re.test(b.name) && sideOf(b.name) === sd && !/ik|pole|target|track|ref|ctrl|end|tip|nub/i.test(b.name));
+      let chain = P.bones.filter(b => used.has(b) && isTrackedFinger(P,b,sd,re));
       chain = chain.sort((a, b) => depth(a) - depth(b));
       // keep one straight chain (each the child/descendant of the previous)
       const out = []; for (const b of chain) { if (!out.length) { out.push(b); continue; } let p = b.parent; while (p && p !== out[out.length - 1]) p = p.parent; if (p) out.push(b); }
@@ -173,17 +215,21 @@ export class BodySolver {
     S.chest = { dir: this.spec(torsoDir), face: this.spec(chestFace) };
     S.neck = { dir: this.spec(neckDir) }; S.head = { dir: this.spec(headDir), face: this.spec(hf) };
     P.drive(S);
-    const jw = k => { const n = P.found[k]; const b = n && P.bones.find(x => x.name === n); return b ? new V().setFromMatrixPosition(b.matrixWorld) : null; };
+    const jw=k=>this.joints[k]?new V().setFromMatrixPosition(this.joints[k].matrixWorld):null;
     // ---- arms
     for (const sd of ['L', 'R']) {
-      const h = inp.hands && inp.hands[sd], sh = jw('shoulder_' + sd);
-      if (!h || !h.wrist || !sh) continue;
-      const out = sd === 'L' ? bl : bl.clone().negate();
-      const pole = new V(0, -1, 0).addScaledVector(bf, -0.5).addScaledVector(out, 0.45);
-      const wrist=h.wrist.clone().addScaledVector(UP,cm('handY')).addScaledVector(bf,cm('handZ')).addScaledVector(out,cm('handX'));
-      const r = ik2(sh, wrist, this.len.uarm * ws, this.len.farm * ws, pole);
-      S['upperArm_' + sd] = { dir: this.spec(r.d1) }; S['forearm_' + sd] = { dir: this.spec(r.d2) };
-      if (h.dir) { const hs = { dir: this.spec(h.dir) }; const roll=(fit.roll||0)*Math.PI/180*(sd==='L'?1:-1);
+      const h=inp.hands?.[sd],sh=jw('shoulder_'+sd);
+      if(!sh)continue;
+      const out=sd==='L'?bl:bl.clone().negate(),pole=new V(0,-1,0).addScaledVector(bf,-.5).addScaledVector(out,.45);
+      const len=this.armLength[sd],fallback=sh.clone().addScaledVector(UP,-(len[0]+len[1])*ws*.78).addScaledVector(out,(len[0]+len[1])*ws*.22).addScaledVector(bf,.08*ws*P.H);
+      let state=this.handCache[sd];
+      if(!state)state=this.handCache[sd]={target:(h?.wrist||fallback).clone(),lost:0};
+      state.lost=h?.wrist?0:state.lost+dt;
+      const target=h?.wrist?h.wrist.clone().addScaledVector(UP,cm('handY')).addScaledVector(bf,cm('handZ')).addScaledVector(out,cm('handX')):state.lost<.23?state.target:fallback;
+      state.target.lerp(target,1-Math.exp(-Math.max(0,dt)*(h?32:7)));
+      const r=ik2(sh,state.target,Math.max(.0001,len[0]*ws),Math.max(.0001,len[1]*ws),pole);
+      S['upperArm_'+sd]={dir:this.spec(r.d1)};S['forearm_'+sd]={dir:this.spec(r.d2)};
+      if (h?.dir) { const hs = { dir: this.spec(h.dir) }; const roll=(fit.roll||0)*Math.PI/180*(sd==='L'?1:-1);
         if(h.across)hs.face=this.spec(h.across.clone().applyAxisAngle(h.dir,roll));else if (h.palm) hs.palm = this.spec(h.palm.clone().applyAxisAngle(h.dir,roll)); S['hand_' + sd] = hs; }
     }
     // ---- legs: procedural stepping
@@ -262,6 +308,8 @@ export class BodySolver {
 }
 
 /** WebXR session handling for Quest: reads headset, hands/controllers; locomotion; mirror. */
+export const mirrorQuality=q=>q==='low'?'low':'high';
+export function mirrorSize(q,hand=false){return mirrorQuality(q)==='high'?(hand?[1024,1024]:[1280,2112]):(hand?[512,512]:[640,1056])}
 export class VRSession {
   constructor(renderer, scene, camera) {
     this.renderer = renderer; this.scene = scene; this.camera = camera; this.session = null; this.solver = null;
@@ -278,17 +326,19 @@ export class VRSession {
     this.renderer.xr.setReferenceSpaceType('local-floor');
     await this.renderer.xr.setSession(session);
     this.base = this.renderer.xr.getReferenceSpace();
-    this.move.identity(); this.eyeY = null; this.calT = 0;
-    this.near0 = this.camera.near; this.camera.near = opts.hideHead ? 0.11 : 0.02;
+    this.move.identity(); this.eyeY = null; this.calT = 0; this.heightSamples=[];
+    this.near0 = this.camera.near; this.camera.near = opts.hideHead ? 0.11 : 0.02;this.camera.updateProjectionMatrix();
 
     return session;
   }
   setMirror(on, dist) {
     if (this.mirror) { this.scene.remove(this.mirror); this.mirror.dispose(); this.mirror = null; }
     if (!on) return;
-    const m = new Reflector(new THREE.PlaneGeometry(1.4, 2.3), { textureWidth: 640, textureHeight: 1056, color: 0xc8ccd4, clipBias: 0.003 });
+    const [w,h]=mirrorSize(this.opts?.mirrorQuality);
+    const m = new Reflector(new THREE.PlaneGeometry(1.4, 2.3), { textureWidth:w, textureHeight:h,multisample:0, color: 0xc8ccd4, clipBias: 0.003 });
     m.position.set(0, 1.15, -dist); this.scene.add(m); this.mirror = m;
   }
+  setMirrorQuality(q){q=mirrorQuality(q);if(this.opts)this.opts.mirrorQuality=q;const [w,h]=mirrorSize(q);this.mirror?.getRenderTarget().setSize(w,h);return q}
   placeMirror(headPos, yaw, dist) { if (!this.mirror) return; this.mirror.position.set(headPos.x - Math.sin(yaw) * dist, 1.15, headPos.z - Math.cos(yaw) * dist); this.mirror.rotation.set(0, yaw, 0); }
   applyMove() {
     const inv = this.move.clone().invert(), p = new V(), q = new Q(); inv.decompose(p, q, new V());
@@ -334,8 +384,14 @@ export class VRSession {
     // Viewer and joints already include the offset from the previous XR frame.
     const elevation=this.move.elements[13];
     inp.floorY=elevation;
-    // calibrate the model to the player's standing eye height during the first second
-    if (this.eyeY == null) { this.calT += dt; if (this.calT > 0.6) { this.eyeY = clamp(inp.head.pos.y-elevation, 1.0, 2.1); solver.fit(this.eyeY, o.size); const hf = new V(0, 0, -1).applyQuaternion(inp.head.quat); this.placeMirror(inp.head.pos, yawOf(new V(-hf.x, 0, -hf.z)), o.mirrorDist); } else return; }
+    // Wear mode averages standing eye height; external viewing needs no fit delay.
+    if(this.eyeY==null){
+      this.calT+=dt;(this.heightSamples??=[]).push(inp.head.pos.y-elevation);
+      if(!o.view&&this.calT<1.5)return;
+      const sorted=this.heightSamples.filter(Number.isFinite).sort((a,b)=>a-b),mid=sorted[Math.floor(sorted.length/2)]??1.65;
+      this.eyeY=clamp(mid,.8,2.2);solver.fit(this.eyeY,o.size);
+      const hf=new V(0,0,-1).applyQuaternion(inp.head.quat);this.placeMirror(inp.head.pos,yawOf(new V(-hf.x,0,-hf.z)),o.mirrorDist);
+    }
     // locomotion: left stick moves where you look, right stick snap-turns
     const L = inp.pads.L, R = inp.pads.R;
     if (o.move && L && Math.hypot(L.x, L.y) > 0.2) {
@@ -364,16 +420,17 @@ export class VRSession {
     }
     const pressed = k => (L && L[k]) || (R && R[k]);
     if (pressed('a') && !this.aDown && this.mirror) { const hf = new V(0, 0, -1).applyQuaternion(inp.head.quat); this.placeMirror(inp.head.pos, yawOf(new V(-hf.x, 0, -hf.z)), o.mirrorDist); }
-    if (!o.view && R?.b && !this.bDown) { this.eyeY = null; this.calT = 0.4; solver.step=null; solver.feet = null; solver.yaw = null; solver.hipsXZ = null; }
+    if (!o.view && R?.b && !this.bDown) { this.eyeY = null; this.calT = 0; this.heightSamples=[]; solver.handCache={}; solver.step=null; solver.feet = null; solver.yaw = null; solver.hipsXZ = null; }
     this.aDown = pressed('a'); this.bDown = R?.b;
     solver.drive(inp, dt);
   }
   cleanup() {
     this.setMirror(false);
-    this.camera.near = this.near0 || this.camera.near;
+    this.camera.near = this.near0 || this.camera.near;this.camera.updateProjectionMatrix();
     this.session = null;
     if (this.hooks && this.hooks.onEnd) this.hooks.onEnd();
   }
   end() { if (this.session) this.session.end(); }
 }
+
 

@@ -358,14 +358,14 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
 
     <section class="pane" data-pane="pose">
       <div class="help" id="vrBox" style="margin-bottom:10px" hidden>
-        <b>VR skin suit (Meta Quest)</b>
-        <p class="note" id="vrStatus" style="margin:4px 0 8px">Wear the model in VR: it follows your head and hands, copies your fingers, and its legs step as you move.</p>
-        <div class="row"><button class="btn pri" id="vrGo" disabled>Enter VR</button></div>
+        <b>VR modes (Meta Quest)</b>
+        <p class="note" id="vrStatus" style="margin:4px 0 8px">Wear the model with your head and hands, or walk around the full character. Ranni’s other arm pair uses Auto Arms.</p>
+        <div class="row"><button class="btn pri" id="vrGo" disabled>Wear model</button><button class="btn" id="vrInspect" disabled>Walk around</button></div>
         <div class="grid2" style="margin-top:8px">
           <label class="tog"><input type="checkbox" id="vrMirror">Mirror wall</label><label class="tog"><input type="checkbox" id="vrHide">Hide my own head</label>
           <label class="tog"><input type="checkbox" id="vrMove">Stick movement</label>
         </div>
-        <div style="margin-top:6px"><div class="lbl"><span>Mirror distance</span><span id="vVrDist"></span></div><input type="range" id="vrDist" min="0.8" max="3" step="0.1"></div>
+        <div style="margin-top:6px"><div class="lbl">Mirror quality</div><select id="vrMirrorQuality"><option value="high">High — sharper reflections</option><option value="low">Low — faster rendering</option></select></div><div style="margin-top:6px"><div class="lbl"><span>Mirror distance</span><span id="vVrDist"></span></div><input type="range" id="vrDist" min="0.8" max="3" step="0.1"></div>
         <div><div class="lbl"><span>Body size</span><span id="vVrSize"></span></div><input type="range" id="vrSize" min="0.8" max="1.3" step="0.01"></div>
         <p class="note" style="margin-top:6px">In VR: hands or controllers both work. Left stick moves, right stick up/down changes height, left/right turns, click right stick to reset height, A/X moves the mirror in front of you, Y opens Main menu, B re-fits the body (stand up straight).</p>
       </div>
@@ -530,7 +530,7 @@ import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
 import {liveMode,liveGuide} from './lib/live-face.js';
 import {RanniLiveFaceRig} from './lib/ranni-live-face.js';
-import {BodySolver,VRSession} from './lib/vr.js';
+import {BodySolver,VRSession,WalkAroundSolver,mirrorQuality} from './lib/vr.js';
 import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
 import {prepareRanni, ranniPart, makeRanniExpressions, BODY_VARIANTS, setRanniVariant} from './lib/ranni-profile.js';
@@ -582,7 +582,7 @@ try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,sho
 delete S.eyes;S.cinemaPacks=cinemaPackSettings(S.cinemaPacks);
 S.soft={...DEF.soft,...(S.soft||{})};
 S.live={...DEF.live,...(S.live||{})};S.live.mode=liveMode(S.live.mode);if(S.live.upper&&S.live.mode==='full')S.live.mode='upper';S.live.upper=S.live.mode==='upper';
-S.vr={...DEF.vr,...(S.vr||{})};
+S.vr={...DEF.vr,...(S.vr||{})};S.vr.mirrorQuality=mirrorQuality(S.vr.mirrorQuality);
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
@@ -938,6 +938,8 @@ function setupCharacter(){
       if(!check.checked&&posed()&&isRanniStartupSpec(poser?.spec)){menu.value='';menu.onchange()}
     };
     const apply=add('button','Apply startup pose now');apply.type='button';apply.className='chip';apply.onclick=()=>{menu.value=RANNI_STARTUP_ID;menu.onchange()};
+    const vrRow=add('div','');vrRow.className='row';
+    for(const [id,label,view] of [['ranniWear','Wear Ranni in VR',false],['ranniInspect','Walk around Ranni',true]]){const b=add('button',label,vrRow);b.id=id;b.type='button';b.className='btn';b.disabled=!vrSupported;b.onclick=()=>vrStart(view)}
     const sceneShortcut=add('button','Open Scene editor');sceneShortcut.type='button';sceneShortcut.className='btn';sceneShortcut.onclick=()=>openTool('scene');
 
 
@@ -1212,7 +1214,7 @@ async function loadModel(buf,name,{resume=false}={}){
     skelH=new THREE.SkeletonHelper(obj);skelH.visible=false;scene.add(skelH);
     $('fname').textContent=name;$('empty').style.display='none';
     $('saveGlb').style.display=DESK&&/\.glb$/i.test(name)?'':'none';
-    setupCharacter();if(isRanniModel(model))void loadXP32(model);motionUI();renderStats(st);applyAll();applyEnv();fxDrawer();frameView('front');if(activePhys().on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(activeSoft().on)getSoft();softUI()},0);
+    setupCharacter();vrUI();if(isRanniModel(model))void loadXP32(model);motionUI();renderStats(st);applyAll();applyEnv();fxDrawer();frameView('front');if(activePhys().on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(activeSoft().on)getSoft();softUI()},0);
     if(!applyRanniStartupChoice(resume)){if(clips.length)playClip(0)}
     try{Touch.warm(model,getPoser())}catch(e){console.warn('Contact preload',e)}
     cleanTextures();
@@ -2373,36 +2375,40 @@ if(DESK){
 }
 
 // ---------- VR skin suit (WebXR, Meta Quest) ----------
-const vrs=new VRSession(renderer,scene,camera);let vrSolver=null,vrSaved=null,vrLast=0;
+const vrs=new VRSession(renderer,scene,camera);let vrSolver=null,vrSaved=null,vrLast=0,vrSupported=false,vrStarting=false;
 function vrUI(){
-  const V=S.vr;$('vrMirror').checked=V.mirror;$('vrHide').checked=V.hideHead;$('vrMove').checked=V.move;
+  const V=S.vr;$('vrMirrorQuality').value=mirrorQuality(V.mirrorQuality);$('vrMirror').checked=V.mirror;$('vrHide').checked=V.hideHead;$('vrMove').checked=V.move;
   $('vrDist').value=V.mirrorDist;$('vVrDist').textContent=(+V.mirrorDist).toFixed(1)+' m';$('vrSize').value=V.size;$('vVrSize').textContent=Math.round(V.size*100)+'%';
-  $('vrGo').textContent=vrs.session?'Exit VR':'Wear model';
+  const ranni=isRanniModel(model);
+  $('vrGo').textContent=vrs.session?'Exit VR':ranni?'Wear Ranni':'Wear model';
+  $('vrInspect').textContent=ranni?'Walk around Ranni':'Walk around';
+  $('vrGo').disabled=!vrSupported||vrStarting;$('vrInspect').disabled=!vrSupported||vrStarting||!!vrs.session;
+  for(const id of ['ranniWear','ranniInspect']){const el=$(id);if(el)el.disabled=!vrSupported||vrStarting||!!vrs.session}
 }
-$('quest').append($('vrBox'));$('vrBox').hidden=false;
-const inspect=document.createElement('button');inspect.className='btn';inspect.textContent='Walk around';inspect.disabled=true;
-$('vrGo').after(inspect);inspect.onclick=()=>vrStart(true);
-VRSession.supported().then(ok=>{inspect.disabled=!ok;$('vrGo').disabled=!ok;if(!ok)$('vrStatus').textContent='Open Reelbox in the Meta Quest Browser to enter VR (this device has no VR headset). Load your model there first.'});
-
+$('vrBox').hidden=false;
+$('vrInspect').onclick=()=>vrStart(true);
+VRSession.supported().then(ok=>{vrSupported=ok;vrUI();if(!ok)$('vrStatus').textContent='Open Reelbox in Meta Quest Browser to use Wear or Walk around.'});
+function setVRMirrorQuality(value){S.vr.mirrorQuality=mirrorQuality(value);vrs.setMirrorQuality(S.vr.mirrorQuality);kit?.setMirrorQuality(S.vr.mirrorQuality);persist();vrUI()}
+$('vrMirrorQuality').onchange=e=>setVRMirrorQuality(e.target.value);
 let kit; $('photoList').ontoggle=()=>{if($('photoList').open)gallery()};
 let touch;let roomMenu,roomError='';
 let fitData={},fitKey='',preview=null;
+function readVRFit(view){
+  fitKey='quest-fit-v5:'+lastModel?.name+':'+(view?'walk':'wear');
+  try{fitData=JSON.parse(localStorage.getItem(fitKey)||localStorage.getItem('quest-fit-v4:'+lastModel?.name)||'{}')||{}}catch{fitData={}}
+  if(typeof fitData!=='object'||Array.isArray(fitData))fitData={};if(!('size' in fitData))fitData.size=Math.round(S.vr.size*100);
+  for(const group of groups) for(const [key,,min,max,zero] of group.slice(1)){const v=Number(fitData[key]);if(key in fitData)fitData[key]=Number.isFinite(v)?Math.max(min,Math.min(max,v)):zero}
+}
 const groups=[
  ['Placement',['height','Height',-100,150,0,' cm'],['depth','Depth',-120,300,0,' cm'],['size','Scale',60,150,100,'%'],['turn','Rotation',-180,180,0,'°'],['side','Side shift',-100,100,0,' cm']],
  ['Hooves',['hoofY','Hoof height',-12,20,0,' cm'],['hoofZ','Hoof depth',-25,25,0,' cm'],['hoofX','Stance',-12,20,0,' cm'],['pitch','Hoof pitch',-45,45,0,'°'],['toe','Toe out',-45,45,0,'°']],
  ['Hands',['handY','Hand height',-20,20,0,' cm'],['handZ','Hand depth',-25,25,0,' cm'],['handX','Hand width',-15,15,0,' cm'],['roll','Wrist roll',-90,90,0,'°']]
 ];
-function placement(s){
-  if(!s.origin)return;
-  root.position.set((fitData.side||0)/100,(fitData.height||0)/100,-(fitData.depth||0)/100).applyAxisAngle(new THREE.Vector3(0,1,0),s.angle).add(s.origin);
-  root.rotation.set(0,s.angle+(fitData.turn||0)*Math.PI/180,0);
-  root.scale.setScalar(s.baseScale*(fitData.size||100)/100);
-  root.updateMatrixWorld(true);
-}
+function placement(s){s?.place?.()}
 function fitRows(m){
   const view=vrs.opts.view;
   const group=groups[m.group],items=group.slice(1);
-  const [key,label,min,max,zero,unit]=items[m.field];
+  const [key,rawLabel,min,max,zero,unit]=items[m.field],label=isRanniModel(model)?rawLabel.replace('Hoof','Foot'):rawLabel;
   const value=fitData[key]??zero;
   function set(v){
     fitData[key]=Math.max(min,Math.min(max,v));
@@ -2416,7 +2422,7 @@ function fitRows(m){
   const rows=Array.from({length:14},()=>['',null]);
   rows[0]=['‹ Main menu',()=>m.home()];
   rows[1]=[group[0]+'   ›   '+groups[(m.group+1)%3][0],()=>{m.group=(m.group+1)%3;m.field=0}];
-  items.forEach(([k,name],i)=>rows[2+i*2]=[name,()=>m.field=i,i===m.field]);
+  items.forEach(([k,name],i)=>rows[2+i*2]=[isRanniModel(model)?name.replace('Hoof','Foot'):name,()=>m.field=i,i===m.field]);
   rows[11]=['Reset '+label,()=>set(zero)];
   rows[12]=['− 1'+unit,()=>set(value-1)];rows[13]=['+ 1'+unit,()=>set(value+1)];
   return rows;
@@ -2446,12 +2452,7 @@ function stagePreview(dt){
 
 function makeSolver(view,P){
   if(!view){const b=new BodySolver(root,model,P);b.adjust=fitData;return b}
-  return {fit(){this.baseScale=vrSaved.scale.x*1.7/Math.max(H,1)},drive({head}){
-    if(this.placed)return;
-    const f=new THREE.Vector3(0,0,-1).applyQuaternion(head.quat);f.y=0;f.normalize();
-    this.origin=new THREE.Vector3(head.pos.x,0,head.pos.z).addScaledVector(f,2);
-    this.angle=Math.atan2(-f.x,-f.z);placement(this);this.placed=true;
-  }};
+  return new WalkAroundSolver(root,model,P?.ok?P:getPoser(),H,fitData);
 }
 let stagePaused=false,film=null;
 function resetStage(){
@@ -2493,6 +2494,7 @@ function stageTick(dt){
   if(motion){motionT+=dt*S.speed;driveMotion(motionT)}
   else if(poser?.anim)poser.update(dt);
   else if(mixer&&!paused&&!posed())mixer.update(dt*S.speed);
+  if(!motion&&!posed()&&action?.getClip().userData?.xp32Rigid)applyXP32Pose(poser||getPoser(),action.getClip(),action.time,S.inplace);
 }
 function setupDesk(m){
  const api={
@@ -2657,24 +2659,24 @@ function roomItems(menu){if(menu.photoPage)return kit.items();
   };
   function change(k,value){
     S.vr[k]=o[k]=value;persist();vrUI();
-    if(k==='hideHead')camera.near=value ? .11 : .02;
+    if(k==='hideHead'){camera.near=value ? .11 : .02;camera.updateProjectionMatrix()}
     if(k==='mirror'||k==='mirrorDist')mirror();
     if(k==='size'&&vrs.eyeY)vrSolver.fit(vrs.eyeY,value);
   }
   function refit(){
-    vrs.eyeY=null;vrs.calT=0;
+    vrs.eyeY=null;vrs.calT=0;vrs.heightSamples=[];
     Object.assign(vrSolver,{step:null,feet:null,yaw:null,hipsXZ:null,vel:null,lastHips:null});
   }
   function swap(){
     const view=!o.view,P=view?null:getPoser();
     if(!view&&!P.ok){roomError='Needs a humanoid rig';return}
-    touch?.restore();endPreview();stopFilm();resetStage();const next=makeSolver(view,P);
+    touch?.restore();endPreview();stopFilm();resetStage();readVRFit(view);
     if(poser?.ok)poser.reset();
     root.position.copy(vrSaved.pos);root.quaternion.copy(vrSaved.quat);root.scale.copy(vrSaved.scale);
     root.updateMatrixWorld(true);
-    vrSolver=next;o.view=view;o.hideHead=!view&&S.vr.hideHead;
-    camera.near=o.hideHead ? .11 : .02;
-    if(view){next.fit();next.drive({head:{pos:menu.head.position,quat:menu.head.orientation}})}
+    const next=makeSolver(view,P);vrSolver=next;o.view=view;o.size=(fitData.size||100)/100;o.hideHead=!view&&S.vr.hideHead;
+    camera.near=o.hideHead ? .11 : .02;camera.updateProjectionMatrix();
+    if(view){next.fit();next.drive({head:{pos:menu.head.position,quat:menu.head.orientation},floorY:vrs.input?.floorY||0});restorePlayback(vrSaved.playback)}
     else refit();
     mirror();menu.panel.visible=false;
   }
@@ -2683,7 +2685,7 @@ function roomItems(menu){if(menu.photoPage)return kit.items();
   const rotate=a=>()=>root.rotateY(a);
   const pct=Math.round(100*o.size)+'%',m=o.mirrorDist.toFixed(1)+' m';
   return studioMenu(menu,swap,[
-    [roomError||(o.view?'Wear model':'Walk around'),roomError?null:swap],
+    [roomError||(o.view?(isRanniModel(model)?'Wear Ranni':'Wear model'):(isRanniModel(model)?'Walk around Ranni':'Walk around')),roomError?null:swap],
     ['Hide menu',()=>menu.panel.visible=false],
     ...(o.view?[
       ['Bring model here',()=>{vrSolver.placed=false;menu.panel.visible=false}],
@@ -2758,7 +2760,7 @@ function renderRoom(dt){
 }
 function vrTick(time,frame){
   const t=time/1000,dt=Math.min(0.05,vrLast?t-vrLast:1/72);vrLast=t;
-  if(!frame||!model||!vrSolver)return;
+  if(!frame||!model||!vrSolver||!roomMenu)return;
   touch?.restore();physPre();
   const drivenSolver=vrSolver;
   vrs.frame(frame,dt,vrSolver);
@@ -2799,22 +2801,25 @@ function vrTick(time,frame){
   if(wall)wall.visible=true;
 }
 async function vrStart(view=false){
-  if(loadingModel){toast('Wait for the textures to finish loading');return}
+  if(vrStarting||vrs.session)return;
+  if(loadingModel||cine.on||rec){toast('Finish loading or recording before entering VR');return}
   saveModelSession();
   if(!model){toast('Open a model first');return}
-  const P=view?null:getPoser();if(!view&&!P.ok){$('vrStatus').textContent=P.reason;return}
+  const P=getPoser();if(!view&&!P?.ok){$('vrStatus').textContent=P?.reason||'Model needs a humanoid rig';return}
+  const playback=sessionCopy(snapshotPlayback()),viewState={position:camera.position.clone(),target:controls.target.clone(),fov:camera.fov};
+  vrStarting=true;vrUI();
   if(live.on)liveStop();stopMotion(false);if(mixer){mixer.stopAllAction();action=null;paused=true;$('aPlay').textContent='Play'}
-  fitKey='quest-fit-v4:'+lastModel?.name;
-  try{fitData=JSON.parse(localStorage.getItem(fitKey)||'{}')}catch{fitData={}}
-  vrSaved={pos:root.position.clone(),quat:root.quaternion.clone(),scale:root.scale.clone()};
+  readVRFit(view);
+  vrSaved={pos:root.position.clone(),quat:root.quaternion.clone(),scale:root.scale.clone(),playback,viewState};
   try{
     vrSolver=makeSolver(view,P);
     await vrs.start({...S.vr,size:fitData.size?fitData.size/100:S.vr.size,view,hideHead:!view&&S.vr.hideHead},{onEnd:vrEnd});
     vrs.setMirror(!view&&S.vr.mirror,S.vr.mirrorDist);
-    touch=new Touch(vrs,model,getPoser());roomError='';roomMenu=new RoomMenu(vrs,roomItems);fxOverlay.add(roomMenu.panel);setupDesk(roomMenu);kit=new CameraKit(vrs,roomMenu);kit.filter=(cam,t)=>{if(!fx.active())return false;filterView(cam,t,t.width,t.height,.016);return true};vrLast=0;renderer.setAnimationLoop(vrTick);
-    $('vrStatus').textContent=`In VR. Stand up straight for a moment so the body fits you.${vrSolver.fingerCount?` ${vrSolver.fingerCount} fingers follow your hands.`:' (No finger bones found on this rig.)'}`;
-  }catch(e){if(vrs.session)vrs.end();vrSolver=null;$('vrStatus').textContent='Couldn’t start VR: '+(e&&e.message||e)}
-  vrUI();
+    if(view)restorePlayback(vrSaved.playback);
+    touch=new Touch(vrs,model,getPoser());roomError='';roomMenu=new RoomMenu(vrs,roomItems);fxOverlay.add(roomMenu.panel);setupDesk(roomMenu);kit=new CameraKit(vrs,roomMenu);kit.onMirrorQuality=setVRMirrorQuality;kit.filter=(cam,t)=>{if(!fx.active())return false;filterView(cam,t,t.width,t.height,.016);return true};vrLast=0;renderer.setAnimationLoop(vrTick);
+    $('vrStatus').textContent=view?'Walk around: character placed in front of you.':'Wear mode: stand upright for 1.5 seconds to fit the body. '+(isRanniModel(model)?'Upper arms track your hands; the other pair uses Auto Arms.':'');
+  }catch(e){if(vrs.session)vrs.end();else if(vrSaved){restorePlayback(vrSaved.playback);vrSaved=null}vrSolver=null;$('vrStatus').textContent='Couldn’t start VR: '+(e&&e.message||e)}
+  vrStarting=false;vrUI();
 }
 function vrEnd(){
   touch?.dispose();touch=null;
@@ -2822,7 +2827,8 @@ function vrEnd(){
   kit?.dispose();kit=null;if($("photoList").open)gallery();roomMenu?.dispose();roomMenu=null;
   renderer.setAnimationLoop(null);renderer.xr.enabled=false;
   if(vrSaved&&root){root.position.copy(vrSaved.pos);root.quaternion.copy(vrSaved.quat);root.scale.copy(vrSaved.scale);root.updateMatrixWorld(true)}
-  vrSolver=null;if(poser&&poser.ok)poser.reset();resize();frameView('front');
+  vrSolver=null;vrStarting=false;if(poser&&poser.ok)poser.reset();resize();
+  if(vrSaved?.viewState){const v=vrSaved.viewState;camera.position.copy(v.position);controls.target.copy(v.target);camera.fov=v.fov;camera.updateProjectionMatrix();controls.update();restorePlayback(vrSaved.playback)}else frameView('front');vrSaved=null;
   $('vrStatus').textContent='Left VR.';vrUI();
   if(pendingPCModel){
     const id=pendingPCModel;pendingPCModel=null;
@@ -2949,7 +2955,7 @@ function physPost(dt){
   physicsStage('autonomous arms',()=>{if(model&&isRanniModel(model)&&(S.ranniArms.on||auxArms)){
     if(!auxArms){auxArms=new RanniArms(getPoser());auxArms.time=auxPhase}
     let authored={L:0,R:0},name='';
-    if(motion){
+    if(renderer.xr.isPresenting&&!vrs.opts?.view){name='VR wear';authored={L:0,R:0}}else if(motion){
       name=motion.kind==='proc'?motion.key:motion.title||'';
       if(motion.kind==='proc')authored=specArmCoverage(poser?.spec);
       else for(const key of motion.src?.keys||[]){const a=specArmCoverage(key.pose);for(const s of ['L','R'])authored[s]=Math.max(authored[s],a[s])}
@@ -3759,7 +3765,7 @@ resize();tick();
 <details id="quest" open style="position:fixed;right:12px;top:calc(108px + env(safe-area-inset-top));z-index:9999;background:#111828f5;color:white;border:1px solid #53647a;padding:14px;border-radius:16px;width:min(320px,88vw);max-height:calc(100dvh - 124px - env(safe-area-inset-top));overflow:auto">
 <summary style="cursor:pointer;font-weight:700">Reelbox · Quest VR</summary>
 <button class="btn" id="questLink">Link to PC</button>
-<p>Quest build 69 · Walk around: A toggles live bone grab, B resets. Right stick gives smooth vertical travel.  Walk around → Hide menu to touch. Grip or pinch near wrists and ankles to hold. Y opens controls. Select Browser screen for the movable full interface. Y opens Main menu. Left stick moves, right stick up/down changes height, left/right turns, click right stick to reset height. Effects is in the VR menu. Pose, Animate and Cinema open Walk around. Point and pinch or press trigger. Hold left pinch or click left stick to recall the menu. Stand upright as VR starts.</p>
+<p>Quest build 70 · Wear Ranni or Walk around. Mirror quality: Camera & mirror → Mirror. Walk around: A toggles live bone grab, B resets. Right stick gives smooth vertical travel.  Walk around → Hide menu to touch. Grip or pinch near wrists and ankles to hold. Y opens controls. Select Browser screen for the movable full interface. Y opens Main menu. Left stick moves, right stick up/down changes height, left/right turns, click right stick to reset height. Effects is in the VR menu. Pose, Animate and Cinema open Walk around. Point and pinch or press trigger. Hold left pinch or click left stick to recall the menu. Stand upright as VR starts.</p>
 <button class="btn" onclick="document.getElementById('mOpen').click()">Open model</button>
 <button class="btn" onclick="document.getElementById('eDemo').click()">Demo</button>
 <details id="photoList"><summary style="cursor:pointer;padding:12px">Photo gallery</summary><div id="questPhotos"></div></details><p id="offline">Preparing offline copy…</p></details>

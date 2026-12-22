@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {Reflector} from 'three/addons/objects/Reflector.js';
+import {mirrorSize,mirrorQuality} from './vr.js';
 
 function photos(mode,action){
   return new Promise((resolve,reject)=>{
@@ -43,7 +44,8 @@ export class CameraKit{
     this.small=this.target(512,288);
     this.screen=new T.Mesh(new T.PlaneGeometry(.32,.18),new T.MeshBasicMaterial({map:this.small.texture,toneMapped:false}));
     this.screen.scale.x=-1;
-    this.mirror=new Reflector(new T.CircleGeometry(.135,64),{textureWidth:512,textureHeight:512,multisample:0,clipBias:.003,color:0xffffff});
+    const [mw,mh]=mirrorSize(vr.opts?.mirrorQuality,true);
+    this.mirror=new Reflector(new T.CircleGeometry(.135,64),{textureWidth:mw,textureHeight:mh,multisample:0,clipBias:.003,color:0xffffff});
     const rim=new T.Mesh(new T.RingGeometry(.135,.143,64),new T.MeshBasicMaterial({color:0x69e5cb,side:T.DoubleSide}));
     this.mirror.add(rim);
     this.mirror.visible=this.screen.visible=false;
@@ -54,6 +56,7 @@ export class CameraKit{
     this.badge=new T.Mesh(new T.PlaneGeometry(.32,.06),new T.MeshBasicMaterial({map,depthTest:false,transparent:true,toneMapped:false}));
     this.badge.renderOrder=6000;this.badge.visible=false;vr.scene.add(this.badge);
   }
+  setMirrorQuality(q){const [w,h]=mirrorSize(q,true);this.mirror.getRenderTarget().setSize(w,h)}
   target(w,h){return new T.WebGLRenderTarget(w,h,{colorSpace:T.SRGBColorSpace})}
   show(mode){
     this.mode=mode;this.pending=null;this.menu.panel.visible=false;
@@ -72,7 +75,7 @@ export class CameraKit{
       ...[1,3,5].map(n=>[n+' second timer',()=>this.delay=n,this.delay===n]),
       ['Put away',()=>this.show('off')],
       ['Take selfie',()=>this.arm('Selfie')],['Screenshot',()=>this.arm('Screenshot')],
-      [this.status,null],['Gallery · Exit VR',()=>{document.getElementById('photoList').open=true;this.vr.end()}]
+      ['Mirror: '+mirrorQuality(this.vr.opts?.mirrorQuality).toUpperCase(),()=>this.onMirrorQuality?.(mirrorQuality(this.vr.opts?.mirrorQuality)==='high'?'low':'high')],['Gallery · Exit VR',()=>{document.getElementById('photoList').open=true;this.vr.end()}]
     ];
   }
   message(text){
@@ -157,3 +160,4 @@ export class CameraKit{
     this.mirror.dispose();
   }
 }
+

@@ -1,0 +1,102 @@
+name: Build Reelbox Quest Q70
+on:
+  push:
+    branches: [build/ranni-quest]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Bundle current viewer with WebXR overlay
+        run: |
+          mkdir -p quest-out/assets
+          cp -r app/src/main/assets/www/. quest-out/assets/
+          cp -r quest-apk/assets/. quest-out/assets/
+          # Blender importer must be the current shared implementation.
+          cp app/src/main/assets/www/lib/blend-three.js quest-out/assets/lib/
+          mkdir -p quest-out/assets/mp/face
+          ARCHIVE=$(npm pack --ignore-scripts --silent @mediapipe/face_mesh@0.4.1633559619)
+          tar -xzf "$ARCHIVE" --strip-components=1 -C quest-out/assets/mp/face
+          test -s quest-out/assets/mp/face/face_mesh.js
+          python quest-apk/cache_manifest.py quest-out/assets
+          node --check quest-out/assets/lib/pose.js
+          node --check quest-out/assets/sw.js
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          index=Path('quest-out/assets/index.html').read_text()
+          Path('quest-out/index-check.mjs').write_text(re.search(r'<script type="module">(.*?)</script>',index,re.S).group(1))
+          PY
+          node --check quest-out/index-check.mjs
+      - name: Run Quest rig and mirror tests
+        run: node --test tests/quest-ranni-vr.test.mjs
+      - name: Compile Quest launcher APK
+        run: |
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
+            sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          mkdir -p quest-out/classes quest-out/dex
+          "$BT/aapt2" compile --dir quest-apk/res -o quest-out/res.zip
+          "$BT/aapt2" link -o quest-out/unsigned.apk -I "$JAR" --manifest quest-apk/AndroidManifest.xml -A quest-out/assets quest-out/res.zip
+          javac -source 8 -target 8 -classpath "$JAR" -d quest-out/classes quest-apk/*.java
+          "$BT/d8" --min-api 29 --lib "$JAR" --output quest-out/dex $(find quest-out/classes -name '*.class')
+          (cd quest-out/dex && zip -q ../unsigned.apk classes.dex)
+          "$BT/zipalign" -f 4 quest-out/unsigned.apk quest-out/aligned.apk
+      - name: Sign and verify Quest APK
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          QUEST_KS_B64: ${{ secrets.QUEST_KEYSTORE_BASE64 }}
+          QUEST_KS_PASS: ${{ secrets.QUEST_KEYSTORE_PASSWORD }}
+          QUEST_KS_ALIAS: ${{ secrets.QUEST_KEY_ALIAS }}
+        run: |
+          if [ -n "$QUEST_KS_B64" ]; then
+            KS_B64="$QUEST_KS_B64"; KS_PASS="$QUEST_KS_PASS"; KS_ALIAS="$QUEST_KS_ALIAS"
+          fi
+          test -n "$KS_B64" || { echo 'A persistent signing key is required'; exit 1; }
+          KS="$RUNNER_TEMP/quest-release.jks"
+          printf '%s' "$KS_B64" | base64 -d > "$KS"
+          export KS_PASS
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out Reelbox-Quest-1.0.57-Q70.apk quest-out/aligned.apk
+          "$BT/apksigner" verify --verbose Reelbox-Quest-1.0.57-Q70.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Reelbox-quest
+          path: Reelbox-Quest-1.0.57-Q70.apk
+          if-no-files-found: error
+  release:
+    needs: [quest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Reelbox-quest
+          path: out
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.57-quest-ranni-70
+          name: Reelbox Quest Q70 - Ranni Wear and Walk Around
+          target_commitish: ${{ github.sha }}
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: out/Reelbox-Quest-1.0.57-Q70.apk
+          body: |
+            Ranni-specific Wear and Walk Around shortcuts. Primary deform hand/finger chains follow the controllers or hands, with the secondary arm pair left to Auto Arms. Body calibration uses the actual eyes and foot samples rather than garment bounds; wear calibration samples standing eye height over 1.5 seconds. Walk Around places the model in front of the viewer, aligned to the floor, with playback restored on entry and previous playback/camera restored on exit. Per-mode calibration is saved separately.
+            Low/High wall and hand mirror quality for both Nano and Ranni; High defaults to 1280x2112 wall and 1024x1024 hand texture. Low preserves original resolution for performance. Change in Pose → VR modes or Camera & mirror in VR.
+            Includes all Build 69 shared viewer features. APK signing verified; physical headset rendering, actual tracking precision and FPS are not verified. Older releases unchanged.
