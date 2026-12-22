@@ -8,8 +8,8 @@ import {measureTorso,torsoObstacles,ellipsoidGap} from './ranni-torso-clearance.
 import {armCapsules,armCollision,predictChain,ArmLearner,armContext,routeIsSafer} from './ranni-arm-learning.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,floppiness:.35,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
-export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),floppiness:clamp(Number.isFinite(v?.floppiness)?v.floppiness:d.floppiness,0,1),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2),hold:clamp(Number.isFinite(v?.hold)?v.hold:d.hold,2.5,10),mode:['adaptive','independent','animation'].includes(v?.mode)?v.mode:d.mode,poseL:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseL)?v.poseL:'auto',poseR:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseR)?v.poseR:'auto'}}
+export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,floppiness:.35,coordination:.70,expressiveness:1,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
+export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),floppiness:clamp(Number.isFinite(v?.floppiness)?v.floppiness:d.floppiness,0,1),coordination:clamp(Number.isFinite(v?.coordination)?v.coordination:d.coordination,0,1),expressiveness:clamp(Number.isFinite(v?.expressiveness)?v.expressiveness:d.expressiveness,0,1.5),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2),hold:clamp(Number.isFinite(v?.hold)?v.hold:d.hold,2.5,10),mode:['adaptive','independent','animation'].includes(v?.mode)?v.mode:d.mode,poseL:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseL)?v.poseL:'auto',poseR:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseR)?v.poseR:'auto'}}
 export function pointSegment(p,a,b){
  const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,dx=p.x-a.x,dy=p.y-a.y,dz=p.z-a.z;
  const t=clamp((dx*x+dy*y+dz*z)/Math.max(x*x+y*y+z*z,1e-12),0,1);return Math.hypot(dx-x*t,dy-y*t,dz-z*t);
@@ -185,8 +185,8 @@ export class RanniArms{
    const choice=cfg['pose'+side],auth=context.authored?.[side]??0;
    this.authorship[side]+=(auth-this.authorship[side])*(1-Math.exp(-d*3.2));
    const key=armContext(primary,a,out,up,front,H,clip),learner=this.learner[side];
-   const intent=this.intents[side]=nextIntent(this.intents[side],this.time,side,choice,cfg.hold,energy,clip,n=>learner.cost(key,'pose:'+n));
-   const p=proceduralGesture(sampleIntent(intent,this.time),intent,this.time,side,energy);
+   const intent=this.intents[side]=nextIntent(this.intents[side],this.time,side,choice,cfg.hold,energy,clip,n=>learner.cost(key,'pose:'+n),cfg.coordination);
+   const p=proceduralGesture(sampleIntent(intent,this.time),intent,this.time,side,energy,cfg.expressiveness);
    const follow=!cfg.on||cfg.mode==='animation'||choice==='animation'||cfg.amount<=.001;
    const weight=follow?0:cfg.amount*(cfg.mode==='adaptive'&&choice==='auto'?1-.72*this.authorship[side]:1);
    this.poseNames[side]=follow?'animation':intent.name;
@@ -233,6 +233,18 @@ export class RanniArms{
      learner.learn(key,action,loss);
      const score=(c.penalty>1e-9?2:0)+c.penalty*1400+forecast.penalty*340+path*420+learned*.10+chain[2].distanceToSquared(desired)/(H*H)*(contact?9:1)+travel*.28+(prev&&id!==prev.id?.006:0);
     if(score<bestScore){best=chain;bestScore=score;bestId=id;selectedLoss=loss}
+   }
+   if(!follow&&escapePenalty>1e-8){
+    // Fallback search is only used in crowded configurations; favor clearance
+    // before returning to gesture, not extra work on every frame.
+    for(const [x,y,z] of [[.19,-.13,-.10],[.19,.04,-.07],[.12,.12,.10],[.18,-.22,.02],[.25,-.06,.04],[.11,-.18,-.17]]){
+     const goal=a.clone().addScaledVector(out,H*x).addScaledVector(up,H*y).addScaledVector(front,H*z);
+     const chain=solveArm(a,goal,l1,l2,out.clone().addScaledVector(front,.3)),c=collision(chain,obstacles,H,cfg.clearance,contact);
+     if(c.penalty<escapePenalty){escape=chain;escapePenalty=c.penalty}
+     const future=armCollision(chain,predicted,H,cfg.clearance);
+     const score=(c.penalty>1e-9?2:0)+c.penalty*1400+future.penalty*340+.18;
+     if(score<bestScore){best=chain;bestScore=score;bestId=90;selectedLoss=Math.min(1,c.penalty*180+future.penalty*80)}
+    }
    }
    if(!best){final[side]=old;continue}
    const gu=best[1].clone().sub(best[0]).applyQuaternion(inv).normalize();

@@ -14,3 +14,12 @@ function rig(){
 test('reference clip preserves bind rotations and stays finite',()=>{const P=rig();const a={indices:ref.bones.map((_,i)=>i),frames:2,duration:1,blendHint:0,sample:()=>ref.bones};const c=retargetXP32Hkx(a,P,'reference');assert.ok(c.tracks.length>=20);for(const t of c.tracks){assert.ok(t.values.every(Number.isFinite));if(t.name.endsWith('.quaternion')){const b=P.bones.find(b=>t.name.startsWith(b.uuid)),q=new T.Quaternion().fromArray(t.values);assert.ok(q.angleTo(b.quaternion)<.002)}}});
 test('auto arm spring is bounded and responsive on all axes',()=>{assert.equal(ranniArmSettings({floppiness:8}).floppiness,1);const d=new T.Vector3(1,0,0),v=new T.Vector3(),g=new T.Vector3(.5,.5,.5).normalize();for(let i=0;i<120;i++)floppyArmDirection(d,g,v,1/60,1);assert.ok(d.angleTo(g)<.2);assert.ok(Math.abs(d.length()-1)<1e-6);assert.ok(v.length()<=1.80001)});
 test('optional user animation fixtures retarget', {skip:!process.env.HKX_TEST_DIR},()=>{const P=rig();let n=0;for(const name of fs.readdirSync(process.env.HKX_TEST_DIR)){if(!name.endsWith('.hkx'))continue;const a=readHkxAnimation(fs.readFileSync(path.join(process.env.HKX_TEST_DIR,name)));const c=retargetXP32Hkx(a,P,name);assert.ok(c.tracks.every(t=>t.values.every(Number.isFinite)));n++}assert.ok(n>0);console.log('Retargeted supplied clips:',n)});
+test('coordination alternates lead and support and responds to combat',async()=>{
+ const {coordinatedIntent,proceduralGesture,ARM_POSES}=await import('../app/src/main/assets/www/lib/ranni-arm-intents.js');
+ const a=coordinatedIntent(0,'L',4,0,'idle'),b=coordinatedIntent(0,'R',4,0,'idle');
+ assert.notEqual(a.name,b.name);assert.equal(a.lead,true);assert.equal(coordinatedIntent(4.1,'L',4,0,'idle').lead,false);
+ const c=coordinatedIntent(0,'L',4,0,'BFCO_Attack1');assert.ok(c.combat);assert.equal(c.name,'guard');
+ const intent={choice:'auto',start:0,name:'wave'};
+ assert.deepEqual(proceduralGesture(ARM_POSES.wave,intent,1,'L',0,0).w,ARM_POSES.wave.w);
+ assert.notDeepEqual(proceduralGesture(ARM_POSES.wave,intent,1,'L',0,1).w,ARM_POSES.wave.w);
+});

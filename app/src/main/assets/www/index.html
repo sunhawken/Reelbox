@@ -910,13 +910,13 @@ function setupCharacter(){
     };
     choices('mode','Animation interaction',[['adaptive','Adaptive · honor keyed lower arms'],['independent','Independent · pose over any animation'],['animation','Follow authored animation']]);
     for(const side of ['L','R'])choices('pose'+side,side==='L'?'Left lower arm pose':'Right lower arm pose',[['auto','Procedural animation'],['animation','Follow animation'],...Object.entries(ARM_POSES).map(([k,v])=>[k,v.label])]);
-    for(const [key,title,min,max,step] of [['amount','Independence',0,1,.05],['speed','Motion speed',.15,2,.05],['reactivity','Body responsiveness',0,1,.05],['floppiness','Arm floppiness',0,1,.05],['clearance','Collision clearance',.6,2,.05],['hold','Pose hold (seconds)',2.5,10,.5]]){
+    for(const [key,title,min,max,step] of [['amount','Independence',0,1,.05],['speed','Motion speed',.15,2,.05],['reactivity','Body responsiveness',0,1,.05],['floppiness','Arm floppiness',0,1,.05],['coordination','Two-arm coordination',0,1,.05],['expressiveness','Gesture expressiveness',0,1.5,.05],['clearance','Collision clearance',.6,2,.05],['hold','Pose hold (seconds)',2.5,10,.5]]){
       const label=add('label','');label.className='lbl';label.htmlFor='ranni-arm-'+key;add('span',title,label);const out=add('span','',label);
       const el=add('input','');el.type='range';el.id='ranni-arm-'+key;el.min=min;el.max=max;el.step=step;el.value=S.ranniArms[key];
       const display=()=>out.textContent=Number(el.value).toFixed(2)+'×';display();
       el.oninput=()=>{S.ranniArms[key]=+el.value;display();persist()};
     }
-    add('p','Auto generates independent gestures during animation playback and learns safer arm paths for this session. Adaptive mode blends with keyed lower arms; Follow animation preserves their authored motion.').className='note';
+    add('p','Auto generates coordinated gestures, counterbalances and protective movements during animation playback and learns safer arm paths for this session. Adaptive mode blends with keyed lower arms; Follow animation preserves their authored motion.').className='note';
     const status=add('p','');status.id='ranni-arm-status';status.className='note';
     resets.push(()=>{S.ranniArms=ranniArmSettings(null);syncArmControls();persist()});
   }
@@ -1016,7 +1016,7 @@ function syncTorsoControls(){
 function syncArmControls(){
   const toggle=$('ranni-arm-on');if(!toggle)return;toggle.checked=S.ranniArms.on;
   for(const k of ['mode','poseL','poseR']){const el=$('ranni-arm-'+k);if(el)el.value=S.ranniArms[k]}
-  for(const k of ['amount','speed','reactivity','floppiness','clearance','hold']){const el=$('ranni-arm-'+k);if(!el)continue;el.value=S.ranniArms[k];el.previousElementSibling.lastElementChild.textContent=Number(el.value).toFixed(2)+'×'}
+  for(const k of ['amount','speed','reactivity','floppiness','coordination','expressiveness','clearance','hold']){const el=$('ranni-arm-'+k);if(!el)continue;el.value=S.ranniArms[k];el.previousElementSibling.lastElementChild.textContent=Number(el.value).toFixed(2)+'×'}
 }
 function characterLook(mode){if(model?.character){model.character.setLook(mode);model.character.sessionLook=mode}}
 $('islaDay').onclick=()=>characterLook('day');
