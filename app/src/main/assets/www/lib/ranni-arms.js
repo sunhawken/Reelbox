@@ -5,9 +5,58 @@ import {ARM_POSES,nextIntent,sampleIntent,proceduralGesture,clipArmCoverage} fro
 export {ARM_POSES,clipArmCoverage,specArmCoverage} from './ranni-arm-intents.js';
 import {calibrateHandContacts,handContactTarget} from './ranni-arm-contact.js';
 import {measureTorso,torsoObstacles,ellipsoidGap} from './ranni-torso-clearance.js';
-import {armCapsules,armCollision,predictChain,ArmLearner,armContext,routeIsSafer} from './ranni-arm-learning.js';
+import {armCapsules,armCollision,segmentDistance,predictChain,ArmLearner,armContext,routeIsSafer} from './ranni-arm-learning.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const rad=d=>d*Math.PI/180;
+// Conservative animation limits in radians, independent of model scale.
+export const ARM_JOINT_LIMITS=Object.freeze({elbowMin:rad(5),elbowMax:rad(145),wristFlex:rad(55),wristDeviation:rad(25),wristTwist:rad(12),forearmRoll:rad(65)});
+function perpendicular(axis,hint){const v=hint.clone().projectOnPlane(axis);if(v.lengthSq()<1e-8)v.set(Math.abs(axis.x)<.8?1:0,Math.abs(axis.x)<.8?0:1,0).projectOnPlane(axis);return v.normalize()}
+export function limitElbowDirection(u,f,previousU=u,previousF=f,maxPlaneStep=Math.PI,fallback=new V(0,0,1)){
+ const a=u.clone().normalize(),b=f.clone().normalize(),bend=clamp(a.angleTo(b),ARM_JOINT_LIMITS.elbowMin,ARM_JOINT_LIMITS.elbowMax);
+ let prior=previousF.clone().projectOnPlane(previousU);
+ if(prior.lengthSq()<1e-8)prior=perpendicular(previousU,fallback);
+ prior.applyQuaternion(new Q().setFromUnitVectors(previousU,a));prior=perpendicular(a,prior);
+ let plane=b.clone().projectOnPlane(a);
+ if(plane.lengthSq()<1e-8)plane=prior.clone();else plane.normalize();
+ const angle=Math.atan2(a.dot(new V().crossVectors(prior,plane)),clamp(prior.dot(plane),-1,1));
+ prior.applyAxisAngle(a,clamp(angle,-maxPlaneStep,maxPlaneStep));
+ return a.multiplyScalar(Math.cos(bend)).addScaledVector(prior,Math.sin(bend)).normalize();
+}
+function frame(dir,bend){const x=dir.clone().normalize(),y=perpendicular(x,bend),z=new V().crossVectors(x,y);return new Q().setFromRotationMatrix(new M().makeBasis(x,y,z))}
+function limbFrames(u,f,fallback){const bend=perpendicular(u,f.clone().projectOnPlane(u).lengthSq()>1e-8?f:fallback),normal=new V().crossVectors(u,bend).normalize();return [frame(u,bend),frame(f,new V().crossVectors(normal,f))]}
+function localHandAxes(direction,lateral){const forward=direction.clone().normalize(),across=perpendicular(forward,lateral),normal=new V().crossVectors(forward,across).normalize();return {forward,across,normal}}
+// Decompose the relative rotation into a swing and axial twist. An
+// elliptical swing envelope prevents large combined flex/deviation.
+export function limitWristRotation(desired,neutral,axes){
+ const {forward,across,normal}=axes,lim=ARM_JOINT_LIMITS;
+ const rel=neutral.clone().invert().multiply(desired).normalize();
+ if(rel.w<0)rel.set(-rel.x,-rel.y,-rel.z,-rel.w);
+ const twistPart=rel.x*forward.x+rel.y*forward.y+rel.z*forward.z;
+ let twist=2*Math.atan2(twistPart,rel.w);twist=Math.atan2(Math.sin(twist),Math.cos(twist));
+ const twistQ=new Q().setFromAxisAngle(forward,twist);
+ const swing=rel.clone().multiply(twistQ.clone().invert()).normalize();
+ if(swing.w<0)swing.set(-swing.x,-swing.y,-swing.z,-swing.w);
+ const v=new V(swing.x,swing.y,swing.z),angle=2*Math.atan2(v.length(),swing.w);
+ if(v.lengthSq()>1e-12)v.setLength(angle);else v.set(0,0,0);
+ let flex=v.dot(across),deviation=v.dot(normal);
+ const ratio=Math.hypot(flex/lim.wristFlex,deviation/lim.wristDeviation);
+ if(ratio>1){flex/=ratio;deviation/=ratio}
+ const axis=across.clone().multiplyScalar(flex).addScaledVector(normal,deviation),len=axis.length();
+ const result=len>1e-8?new Q().setFromAxisAngle(axis.divideScalar(len),len):new Q();
+ return neutral.clone().multiply(result).multiply(new Q().setFromAxisAngle(forward,clamp(twist,-lim.wristTwist,lim.wristTwist))).normalize();
+}
+function bindRotation(P,b){const q=new Q();P.rest.get(b).decompose(new V(),q,new V());return q}
+function handCollision(wrist,end,obstacles,H,clearance,contact){
+ let penalty=0;const r=H*.019*clearance;
+ for(const o of obstacles){
+  if(o.arm){const gap=segmentDistance(wrist,end,o.a,o.b)-o.r-r;if(gap<0)penalty+=(gap/H)**2;continue}
+  if(!o.strict)continue;
+  for(const t of [0,.333,.667,1]){const gap=ellipsoidGap(wrist.clone().lerp(end,t),o,r);if(gap<0)penalty+=(gap/H)**2}
+ }
+ if(contact){const gap=end.clone().sub(contact.point).dot(contact.normal);if(gap< -r)penalty+=((gap+r)/H)**2}
+ return penalty;
+}
 export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,floppiness:.35,coordination:.70,expressiveness:1,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
 export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),floppiness:clamp(Number.isFinite(v?.floppiness)?v.floppiness:d.floppiness,0,1),coordination:clamp(Number.isFinite(v?.coordination)?v.coordination:d.coordination,0,1),expressiveness:clamp(Number.isFinite(v?.expressiveness)?v.expressiveness:d.expressiveness,0,1.5),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2),hold:clamp(Number.isFinite(v?.hold)?v.hold:d.hold,2.5,10),mode:['adaptive','independent','animation'].includes(v?.mode)?v.mode:d.mode,poseL:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseL)?v.poseL:'auto',poseR:['auto','animation',...Object.keys(ARM_POSES)].includes(v?.poseR)?v.poseR:'auto'}}
 export function pointSegment(p,a,b){
@@ -18,7 +67,8 @@ export function pointSegment(p,a,b){
 export function solveArm(a,target,l1,l2,pole){
  const axis=target.clone().sub(a);
  if(axis.lengthSq()<1e-12)axis.copy(pole);
- const d=clamp(axis.length(),Math.abs(l1-l2)+1e-5,(l1+l2)*.985);axis.normalize();
+ const reach=angle=>Math.sqrt(l1*l1+l2*l2+2*l1*l2*Math.cos(angle));
+ const d=clamp(axis.length(),Math.max(Math.abs(l1-l2)+1e-5,reach(ARM_JOINT_LIMITS.elbowMax)),reach(ARM_JOINT_LIMITS.elbowMin));axis.normalize();
  const along=(l1*l1+d*d-l2*l2)/(2*d),height=Math.sqrt(Math.max(0,l1*l1-along*along));
  const perp=pole.clone().addScaledVector(axis,-pole.dot(axis));
  if(perp.lengthSq()<1e-8){perp.set(0,0,1).addScaledVector(axis,-axis.z);if(perp.lengthSq()<1e-8)perp.set(0,1,0).addScaledVector(axis,-axis.y)}
@@ -120,11 +170,24 @@ export class RanniArms{
   this.legs={};for(const side of ['L','R'])this.legs[side]=['hip_','knee_','ankle_'].map(k=>find(k+side));
   this.boneDepth=new Map(this.bones.map(b=>{let n=0;for(let p=b.parent;p;p=p.parent)n++;return [b,n]}));
   this.bones.sort((a,b)=>this.boneDepth.get(a)-this.boneDepth.get(b));
-  this.torsoBands=measureTorso(P);this.contactAnchors=calibrateHandContacts(P);this.contacts=[];this.handDirs={};this.fingerTips={};
+  this.torsoBands=measureTorso(P);this.contactAnchors=calibrateHandContacts(P);this.contacts=[];this.handDirs={};this.fingerTips={};this.anatomy={};
   for(const side of ['L','R']){
-   const wrist=this.chains[side].lower[2],tip=this.bones.find(b=>P.assign.get(b)?.name==='hand2_'+side&&/middle.*03/i.test(b.name));
-   if(tip){this.fingerTips[side]=tip;const origin=P.headOf(wrist),end=P.headOf(tip);
-    const q=new Q();P.rest.get(wrist).decompose(new V(),q,new V());this.handDirs[side]=end.sub(origin).normalize().applyQuaternion(q.invert())}
+   const [shoulder,elbow,wrist]=this.chains[side].lower;
+   const handBones=this.bones.filter(b=>P.assign.get(b)?.name==='hand2_'+side);
+   const tip=handBones.find(b=>/middle.*03/i.test(b.userData?.name||b.name));
+   const point=b=>new V().setFromMatrixPosition(P.rest.get(b));
+   const origin=point(wrist),u=point(elbow).sub(point(shoulder)).normalize(),f=origin.clone().sub(point(elbow)).normalize();
+   const wristQ=bindRotation(P,wrist),upperQ=bindRotation(P,shoulder),foreQ=bindRotation(P,elbow);
+   const handEnd=tip?point(tip):P.J?.['handEnd2_'+side]?.clone()||origin.clone().addScaledVector(f,P.H*.055);
+   if(tip)this.fingerTips[side]=tip;
+   const hand=handEnd.sub(origin),length=Math.max(P.H*.025,hand.length());
+   const index=handBones.find(b=>/index.*01/i.test(b.userData?.name||b.name)),pinky=handBones.find(b=>/pinky.*01/i.test(b.userData?.name||b.name));
+   const lateral=index&&pinky?point(index).sub(point(pinky)):P.basis.fwd.clone();
+   const forward=(hand.lengthSq()>1e-8?hand.normalize():f.clone()).applyQuaternion(wristQ.clone().invert());
+   const axes=localHandAxes(forward,lateral.applyQuaternion(wristQ.clone().invert()));
+   this.handDirs[side]=axes.forward;
+   const fallback=P.basis.fwd.clone(),[uf,ff]=limbFrames(u,f,fallback);
+   this.anatomy[side]={axes,length,upper:uf.invert().multiply(upperQ),fore:ff.invert().multiply(foreQ),hand:foreQ.clone().invert().multiply(wristQ),fallback};
   }
   this.fingerState=new WeakMap();
   this.restChest=new Q();P.rest.get(this.chest).decompose(new V(),this.restChest,new V());this.restChest.invert();
@@ -175,7 +238,9 @@ export class RanniArms{
     obstacles.push(...armCapsules(u,H));
     if(s!==side){
      const oldOther=this.previous[s],aOther=current[s][0],eOther=oldOther?aOther.clone().addScaledVector(oldOther.u.clone().applyQuaternion(rot),aOther.distanceTo(current[s][1])):null;
-     const q=final[s]||(eOther?[aOther,eOther,eOther.clone().addScaledVector(oldOther.f.clone().applyQuaternion(rot),current[s][1].distanceTo(current[s][2]))]:current[s]);otherCapsules.push(...armCapsules(q,H,true));obstacles.push(...otherCapsules);
+     const q=final[s]||(eOther?[aOther,eOther,eOther.clone().addScaledVector(oldOther.f.clone().applyQuaternion(rot),current[s][1].distanceTo(current[s][2]))]:current[s].slice());
+     if(q.length===3&&oldOther?.wrist){const other=this.anatomy[s];q.push(q[2].clone().addScaledVector(other.axes.forward.clone().applyQuaternion(oldOther.wrist).applyQuaternion(rot),other.length*this.model.matrixWorld.getMaxScaleOnAxis()))}
+     otherCapsules.push(...armCapsules(q,H,true));obstacles.push(...otherCapsules);
     }
    }
    const armObstacles=obstacles.filter(o=>o.arm);
@@ -256,7 +321,10 @@ export class RanniArms{
     state={u,f,tu:u.clone(),tf:f.clone(),id:bestId};
    }
    state.id=bestId;
+   const anatomy=this.anatomy[side];
+   if(!follow&&!prev)state.f.copy(limitElbowDirection(state.u,state.f,state.u,state.f,Math.PI,anatomy.fallback));
    const beforeU=state.u.clone(),beforeF=state.f.clone();
+   const bound=(u,f)=>follow?f:limitElbowDirection(u,f,beforeU,beforeF,d*(2+cfg.speed),anatomy.fallback);
    if(!follow&&cfg.floppiness>0){
     state.vu??=new V();state.vf??=new V();
     const strength=cfg.floppiness;
@@ -272,6 +340,7 @@ export class RanniArms{
     dampArmDirection(state.f,gf,state.tf,d,cfg.speed);
    }
    const fromDirections=(u,f)=>{const e=a.clone().addScaledVector(u.clone().applyQuaternion(rot),l1);return [a.clone(),e,e.clone().addScaledVector(f.clone().applyQuaternion(rot),l2)]};
+   state.f.copy(bound(state.u,state.f));
    best=fromDirections(state.u,state.f);
    // A smooth interpolant can still cross a body obstacle. Do not advance
    // an autonomous chain into a deeper intersection along that transition.
@@ -280,14 +349,14 @@ export class RanniArms{
     const safe=c=>routeIsSafer(before,c,armObstacles,H,cfg.clearance,midObstacles)&&collision(c,strict,H,cfg.clearance).penalty<=prior.penalty+1e-8;
     if(after.penalty>prior.penalty+1e-8||!safe(best)){
      const nextU=state.u.clone(),nextF=state.f.clone();let chosen=false;
-     for(const mix of [.5,.25,.125]){state.u.copy(beforeU).lerp(nextU,mix).normalize();state.f.copy(beforeF).lerp(nextF,mix).normalize();const c=fromDirections(state.u,state.f);if(safe(c)){best=c;chosen=true;break}}
+     for(const mix of [.5,.25,.125]){state.u.copy(beforeU).lerp(nextU,mix).normalize();state.f.copy(beforeF).lerp(nextF,mix).normalize();state.f.copy(bound(state.u,state.f));const c=fromDirections(state.u,state.f);if(safe(c)){best=c;chosen=true;break}}
      if(!chosen){state.u.copy(beforeU);state.f.copy(beforeF);best=before;state.vu?.set(0,0,0);state.vf?.set(0,0,0)}
       // A moving primary arm can leave the last valid pose obstructed.
       // Prefer a faster outward recovery only if the actual route improves.
       if(prior.penalty>1e-9&&escape){
        const eu=escape[1].clone().sub(a).applyQuaternion(inv).normalize(),ef=escape[2].clone().sub(escape[1]).applyQuaternion(inv).normalize();
        for(const m of [.25,.12]){
-        const u=beforeU.clone().lerp(eu,m).normalize(),f=beforeF.clone().lerp(ef,m).normalize(),c=fromDirections(u,f);
+        const u=beforeU.clone().lerp(eu,m).normalize(),f=bound(u,beforeF.clone().lerp(ef,m).normalize()),c=fromDirections(u,f);
         if(safe(c)&&collision(c,strict,H,cfg.clearance).penalty<collision(best,strict,H,cfg.clearance).penalty-1e-9){state.u.copy(u);state.f.copy(f);best=c;break}
        }
       }
@@ -302,25 +371,55 @@ export class RanniArms{
     this.clearance[side]=resolved.closest;
     if(!follow)learner.learn(key,'pose:'+intent.name,Math.min(1,selectedLoss+resolved.penalty*200));
    final[side]=best;
-   const t1=segmentTransform(this.chains[side].lower[0],old[0],best[0],old[1].clone().sub(old[0]),best[1].clone().sub(best[0]),beforeU,state,'upperQ',rot,inv,d,cfg.speed);
-   const t2=segmentTransform(this.chains[side].lower[1],old[1],best[1],old[2].clone().sub(old[1]),best[2].clone().sub(best[1]),beforeF,state,'foreQ',rot,inv,d,cfg.speed);
-   // Preserve keyed finger poses, but filter wrist rotations as well as
-   // elbow/wrist positions to avoid twisting snaps across animation changes.
-   const wrist=this.chains[side].lower[2],wq=wrist.getWorldQuaternion(new Q()),swing=new Q().setFromRotationMatrix(new M().extractRotation(t2));
-   const desiredQ=swing.multiply(wq.clone());
-   if(weight>0)desiredQ.premultiply(new Q().setFromAxisAngle(out,p.wrist*weight));
-   if(contact&&this.handDirs[side]){
-    const dir=this.handDirs[side].clone().applyQuaternion(desiredQ).normalize();
-    const aligned=new Q().setFromUnitVectors(dir,contact.tangent).multiply(desiredQ.clone());
-    desiredQ.slerp(aligned,Math.min(1,weight*contactMix));
+   const [shoulder,elbow,wrist]=this.chains[side].lower;
+   const wq=wrist.getWorldQuaternion(new Q());
+   let t1,t2,neutral,desiredQ;
+   if(follow){
+    t1=segmentTransform(shoulder,old[0],best[0],old[1].clone().sub(old[0]),best[1].clone().sub(best[0]),beforeU,state,'upperQ',rot,inv,d,cfg.speed);
+    t2=segmentTransform(elbow,old[1],best[1],old[2].clone().sub(old[1]),best[2].clone().sub(best[1]),beforeF,state,'foreQ',rot,inv,d,cfg.speed);
+    desiredQ=new Q().setFromRotationMatrix(new M().extractRotation(t2)).multiply(wq.clone()).premultiply(inv);
+   }else{
+    // Both bone orientations share the elbow hinge plane; its sign is
+    // transported from the previous frame, rather than swapping at extension.
+    const [uf,ff]=limbFrames(state.u,state.f,anatomy.fallback);
+    const {axes}=anatomy,rollTarget=clamp(sign*(p.palmRoll||0)*weight,-ARM_JOINT_LIMITS.forearmRoll,ARM_JOINT_LIMITS.forearmRoll);
+    state.roll=(state.roll||0)+clamp(rollTarget-(state.roll||0),-d*1.5,d*1.5);
+    state.upperQ=uf.multiply(anatomy.upper).normalize();
+    state.foreQ=ff.multiply(anatomy.fore).premultiply(new Q().setFromAxisAngle(state.f,state.roll)).normalize();
+    t1=around(old[0],best[0],state.upperQ.clone().premultiply(rot).multiply(shoulder.getWorldQuaternion(new Q()).invert()));
+    t2=around(old[1],best[1],state.foreQ.clone().premultiply(rot).multiply(elbow.getWorldQuaternion(new Q()).invert()));
+    neutral=state.foreQ.clone().multiply(anatomy.hand);
+    // Calibrate zero flexion to the forearm direction even if the source
+    // bind pose has a slightly bent hand.
+    neutral.premultiply(new Q().setFromUnitVectors(axes.forward.clone().applyQuaternion(neutral),state.f));
+    desiredQ=neutral.clone().multiply(new Q().setFromAxisAngle(axes.across,sign*p.wrist*weight)).multiply(new Q().setFromAxisAngle(axes.normal,(p.wristSide||0)*weight));
+    if(contact){
+     const dir=axes.forward.clone().applyQuaternion(desiredQ),tangent=contact.tangent.clone().applyQuaternion(inv);
+     desiredQ.slerp(new Q().setFromUnitVectors(dir,tangent).multiply(desiredQ.clone()),Math.min(1,weight*contactMix));
+    }
+    desiredQ=limitWristRotation(desiredQ,neutral,axes);
    }
-   desiredQ.premultiply(inv);
    if(!state.wrist)state.wrist=wq.clone().premultiply(inv);
    if(!state.wristGoal)state.wristGoal=state.wrist.clone();
    state.wristGoal.slerp(desiredQ,1-Math.exp(-d*(3+cfg.speed*2)));
    state.wrist.rotateTowards(state.wristGoal,d*(1.2+cfg.speed*1.5));
+   if(neutral){
+    const axes=anatomy.axes;
+    state.wristGoal.copy(limitWristRotation(state.wristGoal,neutral,axes));
+    state.wrist.copy(limitWristRotation(state.wrist,neutral,axes));
+    const endpoint=q=>best[2].clone().addScaledVector(axes.forward.clone().applyQuaternion(q).applyQuaternion(rot),anatomy.length*this.model.matrixWorld.getMaxScaleOnAxis());
+    const loss=q=>handCollision(best[2],endpoint(q),obstacles,H,cfg.clearance,contact);
+    // The actual articulated hand, not only a straight forearm proxy,
+    // is tested against other arms and the measured torso envelope.
+    let candidate=state.wrist.clone(),penalty=loss(candidate);
+    if(penalty>1e-9)for(const mix of [.25,.5,.75,1]){
+     const q=state.wrist.clone().slerp(neutral,mix),cost=loss(q);
+     if(cost<penalty-1e-9){candidate=q;penalty=cost}
+    }
+    state.wrist.copy(candidate);final[side]=[...best,endpoint(candidate)];
+   }
    const finalQ=state.wrist.clone().premultiply(rot),delta=finalQ.multiply(wq.invert());
-   const t3=new M().makeTranslation(best[2].x,best[2].y,best[2].z).multiply(new M().makeRotationFromQuaternion(delta)).multiply(new M().makeTranslation(-old[2].x,-old[2].y,-old[2].z));
+   const t3=around(old[2],best[2],delta);
    transforms.set('upperArm2_'+side,t1);transforms.set('forearm2_'+side,t2);transforms.set('hand2_'+side,t3);
   }
   const targets=[];

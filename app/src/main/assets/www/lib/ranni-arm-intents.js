@@ -1,27 +1,27 @@
 // Shoulder-relative human gestures, scaled to the character's body height.
 // Each side has its own schedule. All goals pass through the arm collision solver.
 export const ARM_POSES=Object.freeze({
- relaxed:{label:'Relaxed at side',w:[.055,-.225,.055],pole:[1,-.45,.20],wrist:0},
- waist:{label:'Hand near waist',w:[.068,-.13,.092],pole:[1,-.25,-.26],wrist:-.12},
- ready:{label:'Ready / attentive',w:[.12,-.097,.17],pole:[1,-.65,.08],wrist:.08},
- open:{label:'Open palm gesture',w:[.19,-.06,.125],pole:[1,-.65,.12],wrist:.22},
- offer:{label:'Presenting palm',w:[.095,-.115,.216],pole:[1,-.8,.13],wrist:.16},
- reach:{label:'Reach outward',w:[.26,-.095,.09],pole:[1,-.63,.10],wrist:.05},
- guard:{label:'Protective guard',w:[.045,-.02,.175],pole:[1,-.6,.12],wrist:-.1},
- balance:{label:'Balance / counterweight',w:[.155,-.18,-.02],pole:[1,-.25,.3],wrist:0},
- torso:{label:'Hand on upper torso',w:[.06,-.035,.13],pole:[1,-.6,.25],wrist:.1,contact:'torso',contactMix:1},
- wave:{label:'Small wave',w:[.19,.02,.14],pole:[1,-.75,.05],wrist:.22},
- sweep:{label:'Outward sweep',w:[.23,-.08,.14],pole:[1,-.65,.25],wrist:.14},
- point:{label:'Directional gesture',w:[.20,-.035,.205],pole:[1,-.6,.1],wrist:-.04},
- brace:{label:'Low stable brace',w:[.13,-.18,.13],pole:[1,-.3,.15],wrist:-.10},
- retract:{label:'Withdraw / clear space',w:[.15,-.20,-.05],pole:[1,-.5,.15],wrist:0},
- raised:{label:'Raised counterbalance',w:[.20,.04,.02],pole:[1,-.7,.15],wrist:.05},
- hip:{label:'Hand on outer hip',w:[.095,-.21,.055],pole:[1,-.25,-.15],wrist:0,contact:'hip',contactMix:1},
+ relaxed:{label:'Relaxed at side',w:[.055,-.225,.055],pole:[1,-.45,.20],wrist:0,wristSide:0,palmRoll:0},
+ waist:{label:'Hand near waist',w:[.068,-.13,.092],pole:[1,-.25,-.26],wrist:-.12,wristSide:-0.06,palmRoll:0.12},
+ ready:{label:'Ready / attentive',w:[.12,-.097,.17],pole:[1,-.65,.08],wrist:.08,wristSide:0.07,palmRoll:-0.18},
+ open:{label:'Open palm gesture',w:[.19,-.06,.125],pole:[1,-.65,.12],wrist:.22,wristSide:0.1,palmRoll:0.45},
+ offer:{label:'Presenting palm',w:[.095,-.115,.216],pole:[1,-.8,.13],wrist:.16,wristSide:-0.05,palmRoll:0.75},
+ reach:{label:'Reach outward',w:[.26,-.095,.09],pole:[1,-.63,.10],wrist:.05,wristSide:0.04,palmRoll:0.03},
+ guard:{label:'Protective guard',w:[.045,-.02,.175],pole:[1,-.6,.12],wrist:-.1,wristSide:-0.06,palmRoll:-0.5},
+ balance:{label:'Balance / counterweight',w:[.155,-.18,-.02],pole:[1,-.25,.3],wrist:0,wristSide:0.1,palmRoll:0.12},
+ torso:{label:'Hand on upper torso',w:[.06,-.035,.13],pole:[1,-.6,.25],wrist:.1,wristSide:0.02,palmRoll:0.2,contact:'torso',contactMix:1},
+ wave:{label:'Small wave',w:[.19,.02,.14],pole:[1,-.75,.05],wrist:.22,wristSide:0.14,palmRoll:0.42},
+ sweep:{label:'Outward sweep',w:[.23,-.08,.14],pole:[1,-.65,.25],wrist:.14,wristSide:0.11,palmRoll:0.45},
+ point:{label:'Directional gesture',w:[.20,-.035,.205],pole:[1,-.6,.1],wrist:-.04,wristSide:-0.04,palmRoll:0.2},
+ brace:{label:'Low stable brace',w:[.13,-.18,.13],pole:[1,-.3,.15],wrist:-.10,wristSide:-0.07,palmRoll:-0.16},
+ retract:{label:'Withdraw / clear space',w:[.15,-.20,-.05],pole:[1,-.5,.15],wrist:0,wristSide:0.08,palmRoll:-0.22},
+ raised:{label:'Raised counterbalance',w:[.20,.04,.02],pole:[1,-.7,.15],wrist:.05,wristSide:0.09,palmRoll:0.28},
+ hip:{label:'Hand on outer hip',w:[.095,-.21,.055],pole:[1,-.25,-.15],wrist:0,wristSide:-0.08,palmRoll:0.15,contact:'hip',contactMix:1},
 });
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const mix=(a,b,t)=>a+(b-a)*t;
 const ease=x=>{const t=clamp(x,0,1);return t*t*t*(t*(t*6-15)+10)};
-const combine=(a,b,f)=>({w:a.w.map((v,i)=>mix(v,b.w[i],f)),pole:a.pole.map((v,i)=>mix(v,b.pole[i],f)),wrist:mix(a.wrist,b.wrist,f),contact:b.contact||a.contact,contactMix:b.contact?mix(a.contact===b.contact?(a.contactMix||0):0,1,f):mix(a.contactMix||0,0,f)});
+const combine=(a,b,f)=>({w:a.w.map((v,i)=>mix(v,b.w[i],f)),pole:a.pole.map((v,i)=>mix(v,b.pole[i],f)),wrist:mix(a.wrist,b.wrist,f),wristSide:mix(a.wristSide||0,b.wristSide||0,f),palmRoll:mix(a.palmRoll||0,b.palmRoll||0,f),contact:b.contact||a.contact,contactMix:b.contact?mix(a.contact===b.contact?(a.contactMix||0):0,1,f):mix(a.contactMix||0,0,f)});
 const calm=['relaxed','waist','open','ready','offer','torso','reach','guard','hip','balance','wave','sweep','point','relaxed'];
 const active=['balance','ready','relaxed','brace','sweep','reach','raised'];
 const agile=['balance','ready','guard','brace','retract','raised'];
@@ -109,9 +109,14 @@ export function proceduralGesture(p,intent,time,side,energy=0,expressiveness=1){
  w[2]+=amp*express*.026*Math.sin(phase*.83+1.1);
  pole[2]+=amp*express*.14*Math.sin(phase+.4);
  let wrist=p.wrist+amp*express*.10*Math.sin(phase*.85);
- if(intent.name==='wave'){w[1]+=amp*.025*Math.sin(phase*2);w[0]+=amp*.028*Math.sin(phase*2+.5);wrist+=amp*.28*Math.sin(phase*2.2)}
+ let wristSide=(p.wristSide||0)+amp*express*.075*Math.sin(phase*1.18+.8);
+ let palmRoll=(p.palmRoll||0)+amp*express*.13*Math.sin(phase*.71+.4);
+ // Draw the wrist inward and release it to make a deliberate elbow curl.
+ const curl=amp*express*.055*(1+Math.sin(phase*.84+.3));
+ for(let i=0;i<3;i++)w[i]*=1-curl;
+ if(intent.name==='wave'){w[1]+=amp*.025*Math.sin(phase*2);w[0]+=amp*.028*Math.sin(phase*2+.5);wrist+=amp*.28*Math.sin(phase*2.2);wristSide+=amp*.15*Math.sin(phase*2.2+1);palmRoll+=amp*.14*Math.sin(phase)}
  if(intent.name==='sweep'){w[0]+=amp*.05*Math.sin(phase*.7);w[2]+=amp*.045*Math.cos(phase*.7)}
  if(intent.name==='point'){w[2]+=amp*.032*Math.sin(phase*.6);wrist-=amp*.08}
  if(intent.name==='brace'||intent.name==='retract'){w[1]-=amp*.013*Math.sin(phase);pole[2]-=amp*.12*Math.cos(phase)}
- return {...p,w,pole,wrist};
+ return {...p,w,pole,wrist,wristSide,palmRoll};
 }

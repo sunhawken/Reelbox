@@ -33,10 +33,10 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           npm ci --no-audit --no-fund
-          npm version 1.0.58 --no-git-tag-version --allow-same-version
+          npm version 1.0.59 --no-git-tag-version --allow-same-version
           npx electron-builder --win --x64 --publish never
-          test -s dist/Reelbox-Setup-1.0.58.exe
-          test -s dist/Reelbox-Portable-1.0.58.exe
+          test -s dist/Reelbox-Setup-1.0.59.exe
+          test -s dist/Reelbox-Portable-1.0.59.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Reelbox-windows
@@ -54,15 +54,16 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.58-desktop-import
-          name: Reelbox 1.0.58 - Windows Skyrim OAR import fix
+          tag_name: v1.0.59-desktop-autoarms
+          name: Reelbox 1.0.59 - Windows anatomical auto arms
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
           files: |
-            out/Reelbox-Setup-1.0.58.exe
-            out/Reelbox-Portable-1.0.58.exe
+            out/Reelbox-Setup-1.0.59.exe
+            out/Reelbox-Portable-1.0.59.exe
           body: |
+            Auto Arms now share a calibrated elbow hinge plane with 5–145 degree flexion, procedural elbow curls, palm roll, independent bounded wrist swing/twist and articulated hand collision checks. Existing authored animation mode, learning, floppiness and prior features retained. Physical-device motion is not verified.
             Fixes validated 156-track XP32/OAR HKX bindings and removes byte-identical copies in ZIP packs. Retains Build 69 feature parity with the Android shared viewer: blanket cape physics, current-motion/animation-pack recording reels, XP32/HKX imports, body presets, saved model checkpoints, celestial editor, live face/body tracking and existing effects.
             Windows installer and portable use the shared viewer and local Blender conversion. Both Windows executables are unsigned.
             Signed Quest Q72 and Android Build 70 are published separately. Older releases unchanged. Physical Windows UI playback is not verified.
