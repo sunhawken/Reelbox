@@ -106,7 +106,13 @@ export class Jiggle {
       const n=Math.floor(it.acc/h);it.acc-=n*h;
       b.matrixWorld.decompose(_h, _q, _s);
       let len = it.len * _s.y;
-      if(this.ranni){_t.copy(it.axis).multiplyScalar(it.len).applyMatrix4(b.matrixWorld);len=_t.distanceTo(_h);if(it.init&&(dt>.085||_t.distanceTo(it.p)>.20*this.H))it.init=false;}
+      if(this.ranni){
+        _t.copy(it.axis).multiplyScalar(it.len).applyMatrix4(b.matrixWorld);len=_t.distanceTo(_h);
+        // A slow mobile frame is not a teleport. Keep integrating the
+        // spring at fixed substeps, reset only after a true interruption
+        // or a large change in its animated target.
+        if(it.init&&(dt>.35||_t.distanceTo(it.p)>.20*this.H)){it.init=false;it.acc=0;}
+      }
       else _t.copy(it.axis).applyQuaternion(_q).multiplyScalar(len).add(_h);           // where the animation puts the tail
       if (!it.init) { it.p.copy(_t); it.pp.copy(_t); it.init = true; }
       const k = Math.min(0.6, (0.006 + Math.pow(1 - soft, 2) * 0.11) * G.stiff * (1 + it.depth * 0.25));

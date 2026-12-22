@@ -4,8 +4,11 @@
 export class MeshDisplacementGuard{
  constructor(base,index,active){
   const count=base.length/3,ids=new Int32Array(count),nodes=[],lookup=new Map();
-  let ymin=Infinity,ymax=-Infinity;for(let i=0;i<count;i++){ymin=Math.min(ymin,base[3*i+1]);ymax=Math.max(ymax,base[3*i+1])}
-  const scale=Math.max(1e-6,ymax-ymin),eps=scale*1e-6;
+  // Blender meshes are often Z-up or otherwise rotated in bind space.
+  // Use the largest source extent, not an assumed vertical axis.
+  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
+  for(let i=0;i<count;i++)for(let j=0;j<3;j++){const v=base[3*i+j];min[j]=Math.min(min[j],v);max[j]=Math.max(max[j],v)}
+  const scale=Math.max(1e-6,...max.map((v,j)=>v-min[j])),eps=scale*1e-6;
   for(let i=0;i<count;i++){
    const k=3*i,key=`${Math.round(base[k]/eps)},${Math.round(base[k+1]/eps)},${Math.round(base[k+2]/eps)}`;
    let id=lookup.get(key);if(id===undefined){id=nodes.length;lookup.set(key,id);nodes.push({i,active:false,neighbors:new Map(),members:[]})}
@@ -31,10 +34,15 @@ export class MeshDisplacementGuard{
   for(const id of this.hot){const n=this.nodes[id],k=3*id;let x=0,y=0,z=0;for(const i of n.members){x+=this.delta[3*i];y+=this.delta[3*i+1];z+=this.delta[3*i+2]}const l=Math.hypot(x,y,z),s=Math.min(1/n.members.length,this.cap/Math.max(l,1e-12));a[k]=x*s;a[k+1]=y*s;a[k+2]=z*s}
   // Several Jacobi passes smooth high-frequency differences. Then bound
   // each edge's relative displacement, preserving the original silhouette.
-  for(let pass=0;pass<3;pass++){
+  for(let pass=0;pass<2;pass++){
    for(const id of this.hot){const k=3*id,n=this.nodes[id];let x=a[k],y=a[k+1],z=a[k+2],sx=0,sy=0,sz=0,w=0;
     for(const e of n.edges){const t=e.k,weight=e.weight;sx+=a[t]*weight;sy+=a[t+1]*weight;sz+=a[t+2]*weight;w+=weight}
-    if(w){x=x*.70+sx/w*.30;y=y*.70+sy/w*.30;z=z*.70+sz/w*.30}
+    if(w){const dx=sx/w-x,dy=sy/w-y,dz=sz/w-z;
+     // Do not attenuate a coherent, already smooth displacement field.
+     const l=Math.hypot(dx,dy,dz),limit=this.cap*.12;
+     const mix=l>limit?Math.min(.30,(l-limit)/Math.max(l,1e-12)):0;
+     x+=dx*mix;y+=dy*mix;z+=dz*mix;
+    }
     for(const e of n.edges){const t=e.k,dx=x-a[t],dy=y-a[t+1],dz=z-a[t+2],l2=dx*dx+dy*dy+dz*dz,lim=.42*e.d;if(l2>lim*lim){const c=(1-lim/Math.sqrt(l2))*e.factor;x-=dx*c;y-=dy*c;z-=dz*c}}
     b[k]=x;b[k+1]=y;b[k+2]=z;
    }
