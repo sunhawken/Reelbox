@@ -51,18 +51,17 @@ test('same topology authored variants are exclusive and return to saved base',()
  setRanniVariant(profile,'');assert.deepEqual(mesh.morphTargetInfluences,[0,0]);
 });
 
-test('Ranni droplets appear without Water Drips, follow the surface and simply switch off',async()=>{
- const {WaterDrips}=await import('../app/src/main/assets/www/lib/fx.js');
+test('Ranni Skin uses Nano flat droplet texture while preserving the actual material and mesh',async()=>{
+ const {dropNormalTexture}=await import('../app/src/main/assets/www/lib/water-optics.js');
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([0,1,0,1,1,0,0,2,0],3));
- const mesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({name:'Ranni Combine Material'}));mesh.name='Ranni 8.1 Both Combine';
+ const mat=new THREE.MeshStandardMaterial({name:'Ranni Combine Material'}),mesh=new THREE.Mesh(g,mat);mesh.name='Ranni 8.1 Both Combine';
  const model=new THREE.Group();model.userData.reelboxProfile='ranni-2';model.add(mesh);
- const beads=new WaterDrips(new THREE.Scene(),true),cfg={...FX_DEFAULTS.skin,on:true,wet:1,droplets:.8};
- beads.step(1/60,model,2,cfg);assert.equal(beads.mesh.count,184);
- const before=new THREE.Matrix4(),after=new THREE.Matrix4();beads.mesh.getMatrixAt(0,before);
- mesh.position.x=2;beads.step(1/60,model,2,cfg);beads.mesh.getMatrixAt(0,after);
- assert.ok(Math.abs(after.elements[12]-before.elements[12]-2)<1e-5);
- beads.step(1/60,model,2,{...cfg,on:false});assert.equal(beads.mesh.count,0);
- model.userData.reelboxProfile='nano';beads.step(1/60,model,2,cfg);assert.equal(beads.mesh.count,0);
+ const cfg={...FX_DEFAULTS.skin,on:true,wet:1,droplets:.8,dropSize:1};
+ applyRanniSkin(model,cfg);const sh={uniforms:{},fragmentShader:THREE.ShaderLib.standard.fragmentShader,vertexShader:THREE.ShaderLib.standard.vertexShader};mat.onBeforeCompile(sh);
+ assert.equal(sh.uniforms.rbDropNormalMap.value,dropNormalTexture());assert.equal(sh.uniforms.rbSkinWet.value.z,.8);
+ assert.equal(model.children.length,1);assert.equal(mesh.material,mat);assert.match(sh.fragmentShader,/rbDropFrame/);
+ applyRanniSkin(model,{...cfg,dropSize:2,droplets:.2});assert.equal(sh.uniforms.rbSkinOther.value.y,3);assert.equal(sh.uniforms.rbSkinWet.value.z,.2);
+ applyRanniSkin(model,{...cfg,on:false});assert.equal(sh.uniforms.rbSkinWet.value.x,0);
 });
 test('direction damping bounds sudden opposite arm goals and preserves unit length',async()=>{
  const {dampArmDirection}=await import('../app/src/main/assets/www/lib/ranni-arms.js');

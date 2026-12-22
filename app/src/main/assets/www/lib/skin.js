@@ -4,30 +4,12 @@
 import * as THREE from 'three';
 import {isRanniModel} from './ranni-rig.js';
 import {applyRanniSkin,ranniSkinLight} from './ranni-effects.js';
+import {dropNormalTexture} from './water-optics.js';
 
 export const skinUniforms = {
   uRimColor: { value: new THREE.Color(1, 0.85, 0.8) }, uRimStr: { value: 0 }, uRimPow: { value: 3 },
   uTransColor: { value: new THREE.Color(1, 0.35, 0.25) }, uTransStr: { value: 0 }, uLDir: { value: new THREE.Vector3(0, 0, 1) },
 };
-let dropTex = null;
-function droplets() {
-  if (dropTex) return dropTex;
-  const N = 512, c = document.createElement('canvas'); c.width = c.height = N;
-  const x = c.getContext('2d'), img = x.createImageData(N, N), d = img.data;
-  for (let i = 0; i < d.length; i += 4) { d[i] = 128; d[i + 1] = 128; d[i + 2] = 255; d[i + 3] = 255; }
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let k = 0; k < 420; k++) {
-    const cx = rnd() * N, cy = rnd() * N, r = 2 + Math.pow(rnd(), 2.2) * 13, st = rnd() < 0.25 ? 1.8 + rnd() * 2 : 1;
-    for (let yy = -r * st; yy <= r; yy++) for (let xx = -r; xx <= r; xx++) {
-      const u = xx / r, v = yy < 0 ? yy / (r * st) : yy / r, q = u * u + v * v; if (q >= 1) continue;
-      const nz = Math.sqrt(1 - q), px = ((Math.round(cx + xx) % N) + N) % N, py = ((Math.round(cy + yy) % N) + N) % N, o = (py * N + px) * 4;
-      d[o] = 128 + u * 127 * 0.9; d[o + 1] = 128 - v * 127 * 0.9; d[o + 2] = 128 + nz * 127;
-    }
-  }
-  x.putImageData(img, 0, 0);
-  dropTex = new THREE.CanvasTexture(c); dropTex.wrapS = dropTex.wrapT = THREE.RepeatWrapping; dropTex.colorSpace = THREE.NoColorSpace;
-  return dropTex;
-}
 const NEVER = /glass|cornea|lens|eye_?wet|tear/i;
 const NOT_SKIN = /hair|eye|lash|brow|nail|teeth|tooth|tongue|mouth|pierc|jewel|metal|cloth|shirt|pant|shoe|boot|glove|sock|armor|strap|belt|extra/i;
 
@@ -75,7 +57,7 @@ export function applySkin(model, cfg) {
       p.normalScale.copy(u.baseNS).multiplyScalar(cfg.bump); p.bumpScale = (u.baseBump || 1) * cfg.bump;
       p.clearcoat = Math.min(1, w * 1.1); p.clearcoatRoughness = 0.04 + (1 - w) * 0.2;
       if (cfg.droplets > 0.01 && w > 0.01) {
-        const t = droplets(); p.clearcoatNormalMap = t; const r = 6 / Math.max(0.2, cfg.dropSize); t.repeat.set(r, r);
+        const t = dropNormalTexture(); p.clearcoatNormalMap = t; const r = 6 / Math.max(0.2, cfg.dropSize); t.repeat.set(r, r);
         p.clearcoatNormalScale = new THREE.Vector2(cfg.droplets * 1.6, cfg.droplets * 1.6);
       } else p.clearcoatNormalMap = null;
       p.sheen = cfg.sheen; p.sheenColor = new THREE.Color(cfg.sheenColor); p.sheenRoughness = 0.45;

@@ -594,7 +594,7 @@ const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(35,1,0.01,200);
 camera.position.set(0,1.2,5);
 const fx=new FX(renderer,scene,camera);
-const water=new WaterDrips(scene),skinBeads=new WaterDrips(scene,true);const pillow=new Pillow();
+const water=new WaterDrips(scene);const pillow=new Pillow();
 const controls=new OrbitControls(camera,canvas);
 controls.enableDamping=true;controls.target.set(0,1,0);controls.autoRotateSpeed=1.6;
 const pmrem=new THREE.PMREMGenerator(renderer);
@@ -1001,7 +1001,7 @@ function disposeModel(){
   ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
-  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();skinBeads.clear();
+  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
@@ -2189,7 +2189,6 @@ function physPost(dt){
     pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser,auxArms?.contacts);
   });
   physicsStage('water',()=>water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null,soft));
-  physicsStage('surface droplets',()=>skinBeads.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.skin:null,soft));
 }
 function effectiveSoft(){
   const c=activeSoft(),p=activePhys();if(!isRanniModel(model))return c;

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import {isRanniModel,isRanniBody,isRanniStocking} from './ranni-rig.js';
 import {ranniSurfaceFaces,areaFace} from './ranni-effects.js';
 import {RanniSoftMesh} from './ranni-soft-mesh.js';
+import {createWaterDropMaterial,waterOpacityScale} from './water-optics.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -363,8 +364,8 @@ function* waterEdges(src){
   src.ready=true;
 }
 export class WaterDrips {
-  constructor(scene,beads=false){
-    this.beads=beads;this.scene=scene;this.drops=[];this.sources=[];this.credit=0;this.trails=[];
+  constructor(scene){
+    this.scene=scene;this.drops=[];this.sources=[];this.credit=0;this.trails=[];
     this.tmp=new THREE.Object3D();this.frame=new THREE.Matrix4();
     this.tri=new THREE.Triangle();this.normal=new THREE.Vector3();
     this.down=new THREE.Vector3();this.side=new THREE.Vector3();
@@ -372,36 +373,11 @@ export class WaterDrips {
   }
   create(){
     const geometry=new THREE.SphereGeometry(1,10,8);
-    const material=this.ranni?new THREE.MeshPhysicalMaterial({color:0xa4d4f2,roughness:.13,metalness:.12,clearcoat:1,clearcoatRoughness:.08,emissive:0x34475c,emissiveIntensity:.25,transparent:true,opacity:.8,depthWrite:false}):new THREE.ShaderMaterial({
-      transparent:true,depthWrite:false,uniforms:{opacityScale:{value:1}},
-      vertexShader:`
-      varying vec3 N,V;
-      void main(){
-        mat4 mv=modelViewMatrix*instanceMatrix;
-        vec4 p=mv*vec4(position,1.);
-        mat3 m=mat3(mv);
-        N=m*(normal/vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2])));
-        V=-p.xyz;gl_Position=projectionMatrix*p;
-      }`,
-      fragmentShader:`
-      uniform float opacityScale;
-      varying vec3 N,V;
-      void main(){
-        vec3 n=normalize(N),v=normalize(V),r=reflect(-v,n);
-        float edge=pow(1.-clamp(dot(n,v),0.,1.),1.55);
-        float sky=smoothstep(.13,.32,r.y);
-        float glint=pow(max(dot(r,normalize(vec3(-.35,.76,.54))),0.),21.);
-        float arc=pow(max(dot(r,normalize(vec3(.24,-.83,.51))),0.),8.);
-        vec3 col=mix(vec3(.026,.042,.055),vec3(.74,.87,.97),sky);
-        col+=glint*2.4+arc*.95;
-        float alpha=.065+.36*edge+.74*glint+.25*arc+.06*sky;
-        gl_FragColor=vec4(col,min(.95,alpha*opacityScale));
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-      }`
-    });
+    const material=createWaterDropMaterial();
     const mesh=this.mesh=new THREE.InstancedMesh(geometry,material,640);
-    mesh.name=this.beads?'Ranni Skin Droplets':'Water Drips';mesh.frustumCulled=false;mesh.count=0;mesh.renderOrder=this.ranni?4:0;
+    mesh.name='Water Drips';mesh.frustumCulled=false;mesh.count=0;mesh.renderOrder=4;
+    const light=this.scene.children.find(o=>o.isDirectionalLight),dir=new THREE.Vector3(),lightTarget=new THREE.Vector3();
+    if(light)mesh.onBeforeRender=(renderer,scene,camera)=>{dir.setFromMatrixPosition(light.matrixWorld).sub(lightTarget.setFromMatrixPosition(light.target.matrixWorld));if(dir.lengthSq()>1e-8)material.uniforms.lightView.value.copy(dir).transformDirection(camera.matrixWorldInverse);};
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.raycast=()=>{};this.scene.add(mesh);
   }
@@ -420,11 +396,11 @@ export class WaterDrips {
       if(!count)return;
       const mass=surface?surface.area*m.matrixWorld.getMaxScaleOnAxis()**2:count;
       const src={m,count,index:surface?i=>surface.indices[i]:i=>idx?idx.getX(i):i,area:surface?.cdf,end:this.total+=mass};
-      if(!this.beads){src.basePositions=this.soft?.cpu?.meshes.find(x=>x.m===m)?.base;src.builder=waterEdges(src)}this.sources.push(src);
+      src.basePositions=this.soft?.cpu?.meshes.find(x=>x.m===m)?.base;src.builder=waterEdges(src);this.sources.push(src);
     });
     if(this.mesh&&this.materialRanni!==this.ranni){this.scene.remove(this.mesh);this.mesh.geometry.dispose();this.mesh.material.dispose();this.mesh=null}
     if(!this.mesh){this.create();this.materialRanni=this.ranni}
-    if(this.ranni&&!this.beads){for(let i=0;i<18;i++){this.spawn();if(this.drops.length)this.drops.at(-1).age=.18+Math.random()*.4}}
+    if(this.ranni){for(let i=0;i<18;i++){this.spawn();if(this.drops.length)this.drops.at(-1).age=.18+Math.random()*.4}}
     this.credit=1;
   }
   spawn(){
@@ -505,40 +481,22 @@ export class WaterDrips {
       this.tangent(d);
       this.frame.makeBasis(this.side,this.up.copy(this.down).negate(),this.normal);
       t.quaternion.setFromRotationMatrix(this.frame);
-      t.position.addScaledVector(this.normal,r*(this.ranni?.45:.23));
-      t.scale.set(r,r*stretch,r*(this.ranni?.78:.72));
+      t.position.addScaledVector(this.normal,r*.20);
+      t.scale.set(r,r*stretch,r*.60);
     }
     t.updateMatrix();this.mesh.setMatrixAt(this.mesh.count++,t.matrix);
   }
   step(dt,model,height,cfg,soft=null){
     this.soft=soft;
-    if(!model||!cfg?.on||(this.beads&&!isRanniModel(model))){if(this.model)this.clear();return}
+    if(!model||!cfg?.on){if(this.model)this.clear();return}
     if(model!==this.model)this.init(model);
-    if(this.beads){
-      const mesh=this.mesh;mesh.count=0;
-      const wet=Math.max(0,Math.min(1,cfg.wet??0)),density=Math.max(0,Math.min(1,cfg.droplets??0));
-      const count=Math.round(230*density*wet**.45);
-      // Persistent barycentric points; adjusting sliders does not relocate
-      // the existing beads. No dependency on the flowing-water toggle.
-      while(this.drops.length<count&&this.total>0)this.spawn();
-      mesh.material.opacity=.38+.52*wet;
-      model.updateMatrixWorld(true);
-      for(let i=0;i<count&&i<this.drops.length;i++){
-        const d=this.drops[i];if(!d.src.m.visible||!this.sample(d))continue;
-        const r=height*.00245*(cfg.dropSize??1)*(.7+.8*d.size);
-        this.draw(d,r,1+.3*d.size);
-      }
-      mesh.visible=mesh.count>0;mesh.instanceMatrix.needsUpdate=true;
-      return;
-    }
     const end=performance.now()+1.4;
     for(const src of this.sources){
       if(!src.ready)while(performance.now()<end&&!src.builder.next().done){}
       if(performance.now()>=end)break;
     }
     const mesh=this.mesh;mesh.count=0;
-    if(this.ranni)mesh.material.opacity=Math.min(1,.16+.92*(cfg.opacity??.55));
-    else mesh.material.uniforms.opacityScale.value=(cfg.opacity??.55)/.55;
+    mesh.material.uniforms.opacityScale.value=waterOpacityScale(cfg.opacity);
     dt=Math.min(.1,Math.max(0,dt))*cfg.speed;
     this.credit+=dt*cfg.rate;
     const add=Math.min(16,Math.floor(this.credit),(this.ranni?100:160)-this.drops.length);
