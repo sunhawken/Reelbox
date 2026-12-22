@@ -510,6 +510,7 @@ import {PreviewPerformance} from './lib/preview-performance.js';
 import {readNifSkeleton,alignXP32ToRanni,createXP32Overlay} from './lib/xp32-nif.js';
 import {installScrollRail} from './lib/settings-scrollrail.js';
 import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
+import {MoonlitArrival,MOONLIT_ID,moonlitStartupEnabled} from './lib/moonlit-arrival.js';
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
 import {retargetXP32Hkx} from './lib/xp32-animation.js';
@@ -547,7 +548,7 @@ S.vr={...DEF.vr,...(S.vr||{})};
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
-S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
+S.ranniMoonlitStartup=moonlitStartupEnabled(S.ranniMoonlitStartup);S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const completeFX=f=>Object.fromEntries(Object.entries(FX_DEFAULTS).map(([k,v])=>[k,k==='on'?f?.on!==false:{...v,...(f?.[k]||{})}]));
 let effectProfile='generic';
@@ -731,7 +732,7 @@ manager.onLoad=()=>queueMicrotask(cleanTextures);
 manager.addHandler(/\.tga$/i,new TGALoader(manager));
 const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
 
-let motion=null,motionT=0;
+let motion=null,motionT=0,moonlitScene=null;
 let xp32Aligned=null,xp32Overlay=null,xp32LoadToken=0;
 let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
 const activeSoft=()=>isRanniModel(model)?S.ranniPhysics.soft:S.soft;
@@ -853,6 +854,11 @@ function setupCharacter(){
       if(!check.checked&&posed()&&isRanniStartupSpec(poser?.spec)){menu.value='';menu.onchange()}
     };
     const apply=add('button','Apply startup pose now');apply.type='button';apply.className='chip';apply.onclick=()=>{menu.value=RANNI_STARTUP_ID;menu.onchange()};
+    const moonRow=add('label','');moonRow.className='tog';
+    const moon=add('input','',moonRow);moon.type='checkbox';moon.id='ranni-moonlit-startup';moon.dataset.deviceSetting='true';moon.checked=S.ranniMoonlitStartup;moonRow.append(' Moonlit arrival startup animation');
+    moon.onchange=()=>{S.ranniMoonlitStartup=moon.checked;persist();if(!moon.checked&&motion?.key===MOONLIT_ID)stopMotion()};
+    const play=add('button','Play Moonlit arrival');play.type='button';play.className='chip';play.onclick=()=>startMotion({kind:'proc',key:MOONLIT_ID});
+
   }
   if(profile.name==='RANNI'){
     const row=add('label','');row.className='tog';
@@ -1011,6 +1017,11 @@ function setupCharacter(){
     poseUI();
   };
 }
+function applyRanniStartupChoice(resume){
+  if(!isRanniModel(model)||resume)return false;
+  if(S.ranniMoonlitStartup){startMotion({kind:'proc',key:MOONLIT_ID});return motion?.key===MOONLIT_ID}
+  return shouldStartRanni(sessionProfile(),S.ranniStartupPose,resume)&&applyRanniStartupPose();
+}
 function applyRanniStartupPose(){
   if(!isRanniModel(model))return false;
   const P=getPoser();if(!P?.ok)return false;
@@ -1046,6 +1057,7 @@ $('islaDay').onclick=()=>characterLook('day');
 $('islaNight').onclick=()=>characterLook('night');
 
 function disposeModel(){
+  moonlitScene?.stop();
   ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
@@ -1096,7 +1108,7 @@ async function loadModel(buf,name,{resume=false}={}){
     $('fname').textContent=name;$('empty').style.display='none';
     $('saveGlb').style.display=DESK&&/\.glb$/i.test(name)?'':'none';
     setupCharacter();if(isRanniModel(model))void loadXP32(model);motionUI();renderStats(st);applyAll();applyEnv();fxDrawer();frameView('front');if(activePhys().on)setTimeout(()=>{getJiggle();physUI()},0);setTimeout(()=>{if(activeSoft().on)getSoft();softUI()},0);
-    if(!shouldStartRanni(sessionProfile(),S.ranniStartupPose,resume)||!applyRanniStartupPose()){if(clips.length)playClip(0)}
+    if(!applyRanniStartupChoice(resume)){if(clips.length)playClip(0)}
     cleanTextures();
     toast(`Loaded ${name}`);ok=true;
     if(document.querySelector('[data-tab=pose]').getAttribute('aria-expanded')==='true')setTimeout(poseUI,0);
@@ -1454,7 +1466,7 @@ function askResume(state){
   const dialog=$('resumeDialog');
   $('resumeName').textContent=state.name;
   const p=state.playback;
-  const activity=p.kind==='clip'?p.name:p.kind==='proc'?MOTIONS[p.key]?.name:p.kind==='keys'?p.src?.title:p.kind==='pose'?p.spec?.title:null;
+  const activity=p.kind==='clip'?p.name:p.kind==='proc'?activeMotions()[p.key]?.name:p.kind==='keys'?p.src?.title:p.kind==='pose'?p.spec?.title:null;
   $('resumeInfo').textContent='Last saved '+new Date(state.savedAt).toLocaleString()+(activity?' · '+activity:'')+'. Resume your previous camera, animation, pose and settings, or start a new session.';
   return new Promise(resolve=>{
     const finish=answer=>{dialog.oncancel=null;dialog.close();resolve(answer)};
@@ -1538,8 +1550,8 @@ function finishModelSession(key,state,fresh=false,legacyClip){
       const c=state.camera;
       if(finiteVector(c?.position,3)&&finiteVector(c?.target,3)&&Number.isFinite(c.fov)&&c.fov>=10&&c.fov<=120){camera.position.fromArray(c.position);controls.target.fromArray(c.target);camera.fov=c.fov;camera.updateProjectionMatrix();controls.update()}
       jiggle?.reset();soft?.reset();poseUI();motionUI();labels();
-    }else if(fresh){const def=modelDefaults();if(sessionProfile()==='ranni'){S.ranniPhysics=sessionCopy(def.physics);S.ranniArms=ranniArmSettings(null);S.ranniTorso=ranniTorsoSettings(null);auxArms?.reset();torsoMotion?.reset();syncArmControls();syncTorsoControls()}else {S.soft=sessionCopy(def.physics.soft);S.phys=sessionCopy(def.physics.phys)}refreshSessionSettings(def);resetSessionPlayback();if(!shouldStartRanni(sessionProfile(),S.ranniStartupPose,false)||!applyRanniStartupPose()){if(clips.length)playClip(0,0)}frameView('front')}
-    else if(shouldStartRanni(sessionProfile(),S.ranniStartupPose,false))applyRanniStartupPose();
+    }else if(fresh){const def=modelDefaults();if(sessionProfile()==='ranni'){S.ranniPhysics=sessionCopy(def.physics);S.ranniArms=ranniArmSettings(null);S.ranniTorso=ranniTorsoSettings(null);auxArms?.reset();torsoMotion?.reset();syncArmControls();syncTorsoControls()}else {S.soft=sessionCopy(def.physics.soft);S.phys=sessionCopy(def.physics.phys)}refreshSessionSettings(def);resetSessionPlayback();if(!applyRanniStartupChoice(false)){if(clips.length)playClip(0,0)}frameView('front')}
+    else if(applyRanniStartupChoice(false)){}
     else if(clips[legacyClip])playClip(legacyClip,0);
   }catch(e){console.warn('Resume model session',e);good=false}
   finally{
@@ -1883,16 +1895,23 @@ function driveMotion(t){
 function startMotion(m){
   if(!model){toast('Open a model first');return}
   const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
+  if(m.kind==='proc'&&!Object.hasOwn(activeMotions(),m.key))return;
+  moonlitScene?.stop();
   if(isRanniModel(model)){startupHands?.restore();$('islaPose').value='';auxArms?.restore();torsoMotion?.reset()}
   if(mixer){mixer.stopAllAction();action=null}
   paused=true;$('aPlay').textContent='Play';
   if(model?.character)model.character.sessionPose='';
-  motion=m;motionT=0;if(isRanniModel(model)){jiggle?.reset();soft?.reset()}driveMotion(0);motionUI();labels();
+  motion=m;motionT=0;if(isRanniModel(model)){jiggle?.reset();soft?.reset()}driveMotion(0);
+  if(m.kind==='proc'&&m.key===MOONLIT_ID){
+    moonlitScene??=new MoonlitArrival({scene,camera,controls,lights:[hemi,key,fill,rim],renderer,ground:[grid,floor,contact]});
+    moonlitScene.start(model,P,H);
+  }
+  motionUI();labels();
 }
-function stopMotion(reset=true){if(!motion)return;motion=null;if(reset&&poser&&poser.ok)poser.reset();motionUI();labels()}
+function stopMotion(reset=true){if(moonlitScene?.active){moonlitScene.stop();applyLook();applyModelFlags();applyEnv()}if(!motion)return;motion=null;if(reset&&poser&&poser.ok)poser.reset();motionUI();labels()}
 function motionUI(){
   const ups=userMotions();
-  const items=[...Object.entries(MOTIONS).map(([k,v])=>({id:'p:'+k,name:v.name})),...ups.map((u,i)=>({id:'u:'+i,name:u.title||'Motion '+(i+1),user:true}))];
+  const items=[...Object.entries(activeMotions()).map(([k,v])=>({id:'p:'+k,name:v.name})),...ups.map((u,i)=>({id:'u:'+i,name:u.title||'Motion '+(i+1),user:true}))];
   $('motionChips').innerHTML=items.map(()=>'<button class="chip"><span></span></button>').join('');
   [...$('motionChips').children].forEach((b,i)=>{const it=items[i];b.dataset.id=it.id;b.firstChild.textContent=it.name;if(it.user){const x=document.createElement('i');x.textContent=' ×';x.style.cssText='font-style:normal;color:var(--mute)';b.append(x)}
     const cur=motion&&(motion.kind==='proc'?'p:'+motion.key:'u:'+motion.idx);b.setAttribute('aria-pressed',cur===it.id)});
@@ -1929,7 +1948,7 @@ motionUI();
 // ---------- Phone ↔ PC link ----------
 const LK='reelbox_link';
 const linkSaved=()=>{try{return JSON.parse(localStorage.getItem(LK)||'null')}catch(e){return null}};
-const deviceKeys=['previewQuality','texMax','live','vr','link','_ts','modelFX','ranniStartupPose'];
+const deviceKeys=['previewQuality','texMax','live','vr','link','_ts','modelFX','ranniStartupPose','ranniMoonlitStartup'];
 let linkSetT=null,linkLastOpenKey=null;
 const link=new Link({
   peer:(on,name)=>{linkUI();if(on){linkMsg(`Connected${name?' to '+name:''}.`);if(!link.isPC){link.send({t:'state?',ts:S._ts||0});linkAnnounceOpen()}}else{linkMsg('Disconnected.');if(!link.isPC&&!linkManualDrop){clearTimeout(linkRetryT);linkRetryT=setTimeout(linkAuto,2000)}}},
@@ -1978,7 +1997,7 @@ async function linkOnMsg(m){
   if(m.t==='nope'){linkMsg('That model isn’t in the other side’s Recent list any more.');return}
   if(m.t==='lib?'){await renderLib();link.send({t:'lib',items:libItems.map(x=>({key:x.key,name:x.name,size:sizeOf(x),thumb:x.thumb}))});return}
   if(m.t==='lib'){linkShowLib(m.items);return}
-  if(m.t==='motion'&&S.link.follow){if(!model)return;if(m.stop){stopMotion();return}if(m.kind==='proc'&&MOTIONS[m.key])startMotion({kind:'proc',key:m.key});else if(m.src)startMotion({kind:'keys',idx:-1,title:m.src.title,dur:+m.src.duration||1,src:m.src});return}
+  if(m.t==='motion'&&S.link.follow){if(!model)return;if(m.stop){stopMotion();return}if(m.kind==='proc'&&activeMotions()[m.key])startMotion({kind:'proc',key:m.key});else if(m.src)startMotion({kind:'keys',idx:-1,title:m.src.title,dur:+m.src.duration||1,src:m.src});return}
   if(m.t==='pose'&&S.link.follow){const P=model&&getPoser();if(!P||!P.ok)return;   // same path as a local click (stops motion / clip first)
     if(m.spec){applyPose(m.spec,m.spec.title||'',false);$('poseMsg').textContent='Posed from the other side: '+(m.spec.title||'pose')}
     else{motion=null;motionUI();P.reset();if(clips.length){paused=false;playClip(clipIdx,0)}poseUI()}return}
@@ -2814,6 +2833,7 @@ const _fp=new THREE.Vector3();
 const _ld=new THREE.Vector3();
 function renderFrame(dt){
   updateXP32Overlay();
+  if(moonlitScene?.active)moonlitScene.step(cine.on?cine.t*S.speed:motionT,!cine.on);
   if(S.fx.on&&S.fx.skin.on){_ld.subVectors(key.position,key.target.position).normalize();camera.updateMatrixWorld();updateSkinLight(_ld,camera)}
   if(fx.active()){
     if(S.fx.rays.on)placeSun();

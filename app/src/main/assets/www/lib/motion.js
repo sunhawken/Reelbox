@@ -160,3 +160,9 @@ export const RANNI_MOTIONS=Object.fromEntries(Object.entries(MOTIONS).map(([key,
     return out;
   }
 }]));
+
+// Thirty seconds, 24 ordinary gait cycles. Reference-inspired staging is
+// independent of the motion generator and never changes the source rig.
+RANNI_MOTIONS.moonlit={name:'Moonlit arrival · cinematic',period:30,
+ lift:t=>RANNI_MOTIONS.walk.lift((t*24)%1),
+ gen(rest,t){return RANNI_MOTIONS.walk.gen(rest,(t*24)%1)}};
