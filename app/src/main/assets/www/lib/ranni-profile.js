@@ -106,7 +106,7 @@ export function makeBlinkClock(){
 export function makeRanniExpressions(profile,rig=null){
   const available=MORPH_GROUPS.filter(([id,,names])=>names.some(n=>profile.morphs?.has(n))||(id==='blinkL'&&rig?.sides.has('L'))||(id==='blinkR'&&rig?.sides.has('R')));
   const values=new Map(available.map(([id])=>[id,0]));
-  const clock=makeBlinkClock(),saved=new Map();let auto=false,pulse=0;
+  const clock=makeBlinkClock(),saved=new Map();let auto=false,pulse=0,live=null;
   const restore=()=>{
     rig?.restore();
     for(const [t,s] of saved)if(t.mesh.morphTargetInfluences[t.index]===s.after)t.mesh.morphTargetInfluences[t.index]=s.base;
@@ -125,7 +125,7 @@ export function makeRanniExpressions(profile,rig=null){
     else if(!auto)pulse=0;
     let left=0,right=0;
     for(const [id,,names] of available){
-      const blink=/^blink[LR]$/.test(id),w=Math.max(values.get(id)||0,blink||id==='ghostBlink'?pulse:0);
+      const blink=/^blink[LR]$/.test(id),detected=live?(id==='ghostBlink'?Math.max(live.blinkL,live.blinkR):id==='ghostJaw'?live.jaw:live[id]):null,w=Math.max(values.get(id)||0,Number.isFinite(detected)?detected:blink||id==='ghostBlink'?pulse:0);
       if(id==='blinkL')left=w;if(id==='blinkR')right=w;
       // The original facs_cbs shape is a corrective; use it together
       // with the actual bone closure without exaggerating its movement.
@@ -134,7 +134,7 @@ export function makeRanniExpressions(profile,rig=null){
     }
     rig?.apply(left,right);
   };
-  return {available,set(id,w){if(values.has(id)){values.set(id,Math.max(0,Math.min(1,Number(w)||0)));apply(0)}},
+  return {available,setLive(v){live=v||null},set(id,w){if(values.has(id)){values.set(id,Math.max(0,Math.min(1,Number(w)||0)));apply(0)}},
     setAuto(on){auto=!!on;clock.reset();pulse=0;apply(0)},restore,apply,
     reset(){auto=false;clock.reset();pulse=0;for(const k of values.keys())values.set(k,0);apply(0)}};
 }

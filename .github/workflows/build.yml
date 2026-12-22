@@ -28,6 +28,14 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
+      - name: Bundle pinned on-device face tracker
+        run: |
+          mkdir -p app/src/main/assets/www/mp/face
+          cd "$RUNNER_TEMP"
+          ARCHIVE=$(npm pack --ignore-scripts --silent @mediapipe/face_mesh@0.4.1633559619)
+          tar -xzf "$ARCHIVE" --strip-components=1 -C "$GITHUB_WORKSPACE/app/src/main/assets/www/mp/face"
+          test -s "$GITHUB_WORKSPACE/app/src/main/assets/www/mp/face/face_mesh.js"
+
       - name: Prepare signing key
         env:
           KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -52,8 +60,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 62
-          VERSION_NAME: 1.0.50-free-camera
+          VERSION_CODE: 63
+          VERSION_NAME: 1.0.51-cloth-live
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -83,8 +91,8 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.50-free-camera-62
-          name: Reelbox Android 1.0.50 - Free Moonlit camera (Build 62)
+          tag_name: v1.0.51-cloth-live-63
+          name: Reelbox Android 1.0.51 - Cloth, ripple and live tracking (Build 63)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
@@ -107,5 +115,8 @@ jobs:
             Restores the existing live mesh ripple with a broader, frame-rate-tolerant wavefront, working Ripple Shading on the CPU mesh path, impact detection and manual trigger feedback. Existing controls and effects are retained.
             The celestial editor now has its own visible Scene tab on the main toolbar, with live scene settings and startup controls, plus a shortcut from the Ranni model settings.
             Moonlit scene now defaults to manual orbit, pan and zoom, preserving the view and all scene effects. Optional cinematic framing can be switched on; camera gestures or view presets automatically release it. Existing scene presets and startup motion options remain.
+            Cape and hat clearance uses calibrated upper/lower arm and hand dimensions, explicit garment registration, side-aware outward correction even after arm crossings, and hard collision independent of pinned puff weights. The solver remains an approximate GPU surface envelope.
+            Ripple controls remain intact; added a targeted reset and support for split and unindexed mesh patches. Real supplied source geometry was exercised with the calculator and CPU mesh path.
+            Live camera: face-only, face + upper body, and full-body modes, screen framing, 3/5/10-second alignment calibration, on-device MediaPipe Face Mesh refined iris landmarks, eye and mouth signals, head orientation, and non-driver Ranni eye/jaw bone mapping. Higher-resolution accurate mode and visibility checks. Camera behavior on physical Android remains unverified.
             Previous Android, Windows and Quest releases are unchanged.
             Regression tests cover procedural arms, reversible source masks, named spring chain calibration, and six-direction response. Original Blender source mask topology has been verified; physical Android rendering, motion, mesh intersections and FPS are not verified.

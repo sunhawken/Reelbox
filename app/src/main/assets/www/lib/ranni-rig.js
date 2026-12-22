@@ -7,7 +7,7 @@ export const ranniName=o=>String(o?.userData?.name||o?.name||'');
 export const boneKey=n=>String(n).toLowerCase().replace(/[^a-z0-9]/g,'');
 const keyOf=o=>boneKey(ranniName(o));
 const ancestry=(m,re)=>{for(let n=m;n;n=n.parent)if(re.test(ranniName(n)))return true;return false};
-export const isRanniBody=m=>ancestry(m,/^ranni\s*8[._]?1.*combine/i);
+export const isRanniBody=m=>ancestry(m,/^ranni[ _.-]*8[._ -]?1.*combine/i);
 export const isRanniStocking=m=>ancestry(m,/refined.*stockings/i);
 export function ranniPrimary(meshes,skeletons){
   return meshes.find(isRanniBody)?.skeleton||skeletons.reduce((a,b)=>a.bones.length>=b.bones.length?a:b);

@@ -26,3 +26,15 @@ test('measured ellipsoid collision and cape spring are bounded and never stretch
  const before=b.quaternion.clone();cloth.solveChains([{a:new T.Vector3(-.04,-.2,0),b:new T.Vector3(-.04,-.2,0),r:.1}],[],1,{clearance:1,puff:.6,recovery:.65},1/60);
  assert.ok(b.quaternion.angleTo(before)>1e-3);assert.ok(Math.abs(child.getWorldPosition(new T.Vector3()).distanceTo(b.getWorldPosition(new T.Vector3()))-.2)<1e-6);cloth.restore();assert.ok(b.quaternion.angleTo(before)<1e-6);
 });
+test('cape outward sweep clears an arm that already crossed the cloth',async()=>{
+ const {clothOutwardOffset}=await import('../app/src/main/assets/www/lib/ranni-cloth.js'),v=(x,y,z)=>new T.Vector3(x,y,z);
+ const a=v(.3,0,0),b=v(.3,1,0),p=v(.12,.5,0),r=.08,dir=v(1,0,0);
+ const d=clothOutwardOffset(p,a,b,r,dir,.3);assert.ok(d.x>.25);assert.ok(p.add(d).x>=.38-1e-8);assert.equal(clothOutwardOffset(v(.12,.5,.25),a,b,r,dir,.3).length(),0);
+});
+test('rig weighted arm dimensions are measured independently for both arm sets',async()=>{
+ const {measureClothArms}=await import('../app/src/main/assets/www/lib/ranni-cloth.js'),v=(x,y,z)=>new T.Vector3(x,y,z),model=new T.Group(),g=new T.BufferGeometry(),p=[],si=[],sw=[],bones=[];
+ for(const [j,n] of ['DEF-upper_arm.L','DEF-upper_arm.L.004'].entries()){const b=new T.Bone();b.name=n;bones.push(b);model.add(b);for(let i=0;i<20;i++){p.push(j*.3+.055+j*.012,.1+i*.01,0);si.push(j,0,0,0);sw.push(1,0,0,0)}}
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('skinIndex',new T.Uint16BufferAttribute(si,4));g.setAttribute('skinWeight',new T.Float32BufferAttribute(sw,4));const m=new T.SkinnedMesh(g,new T.MeshBasicMaterial());m.name='Ranni_8_1_Combine';model.add(m);model.updateMatrixWorld(true);m.bind(new T.Skeleton(bones));
+ const J={shoulder_L:v(0,0,0),elbow_L:v(0,.4,0),shoulder2_L:v(.3,0,0),elbow2_L:v(.3,.4,0)};
+ const r=measureClothArms({H:1,J,meshes:[m],toModel:new T.Matrix4()});assert.ok(r.upperArm_L>.05);assert.ok(r.upperArm2_L>r.upperArm_L);
+});

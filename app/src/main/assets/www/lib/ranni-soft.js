@@ -5,7 +5,7 @@ const V=THREE.Vector3,M=THREE.Matrix4;
 const clamp=x=>Math.min(1,Math.max(0,x));
 const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
 export function calibrateRanniSoft(poser) {
-  const bodies=poser.meshes.filter(m=>isRanniBody(m)&&m.geometry.index);
+  const bodies=poser.meshes.filter(m=>isRanniBody(m)&&m.geometry.attributes.position&&m.geometry.attributes.skinIndex&&m.geometry.attributes.skinWeight);
   if(!bodies.length||!poser.J.hip_L||!poser.J.hip_R)return null;
   const H=poser.H, B=poser.basis, center=poser.J.hip_L.clone().lerp(poser.J.hip_R,.5), back=B.fwd.clone().negate();
   const hips=Object.fromEntries(['L','R'].map(s=>{const hip=poser.J['hip_'+s],knee=poser.J['knee_'+s],ax=knee.clone().sub(hip);return [s,{hip,knee,ax,len2:ax.lengthSq(),apex:null,crease:[],samples:[]}] }));
@@ -66,9 +66,9 @@ export function calibrateRanniSoft(poser) {
     a.th=clamp(a.thigh+.28*a.pelvis)*a.seam*smooth(.04,.23,a.t)*(1-smooth(.66,.98,a.t))*(.45+.55*smooth(-.35,.68,a.bk))*(1-smooth(.115*H,.15*H,a.r));
     a.rp=clamp(a.w)*a.seam*upper*(1-smooth(.72,.98,a.t))*Math.max(posterior*(1-smooth(.25,.55,a.t)),smooth(.05,.64,a.bk)*smooth(.05,.23,a.t));
   }
-  for(const body of bodies){const ix=body.geometry.index,which=whichByMesh.get(body);
-  for(let i=0;i+2<ix.count;i+=3){
-    const a=which[ix.getX(i)],b=which[ix.getX(i+1)],c=which[ix.getX(i+2)];
+  for(const body of bodies){const ix=body.geometry.index,which=whichByMesh.get(body),at=i=>ix?ix.getX(i):i,count=ix?ix.count:which.length;
+  for(let i=0;i+2<count;i+=3){
+    const a=which[at(i)],b=which[at(i+1)],c=which[at(i+2)];
     for(const [x,y] of [[a,b],[b,c],[c,a]])if(x>=0&&y>=0&&x!==y){
       const n=nodes[x],m=nodes[y];if(n.s!==m.s||n.rp<.005||m.rp<.005)continue;
       const d=n.p.distanceTo(m.p);if(d>.09*H)continue;
@@ -82,6 +82,14 @@ export function calibrateRanniSoft(poser) {
   for(const s of ['L','R']){
     const seed=hips[s].seed;nodes[seed].dist=0;push([seed,0]);
     while(heap.length){const [i,d]=pop(),n=nodes[i];if(d!==n.dist)continue;for(const [j,len] of n.edges){const next=d+len;if(next<nodes[j].dist&&next<.55*H){nodes[j].dist=next;push([j,next])}}}
+  }
+  // Source exporters may split islands at material/UV boundaries. Retain
+  // graph geodesics where available; for a disconnected eligible patch use
+  // a conservative same-side surface-distance estimate. Never assign a wave
+  // to vertices outside the calibrated skin mask.
+  const graphReachable=nodes.filter(a=>Number.isFinite(a.dist)&&a.rp>.005).length;
+  for(const a of nodes)if(!Number.isFinite(a.dist)&&a.rp>.005){
+    a.dist=a.p.distanceTo(hips[a.s].apex)*1.18;
   }
   const make=m=>({m,G:new Float32Array(m.geometry.attributes.position.count*2),T:new Float32Array(m.geometry.attributes.position.count*2),R:new Float32Array(m.geometry.attributes.position.count*2),side:new Float32Array(m.geometry.attributes.position.count)});
   const attrs=[];let count=0;
@@ -113,5 +121,5 @@ export function calibrateRanniSoft(poser) {
     for(const {mesh,vertex} of indices){v.fromBufferAttribute(mesh.geometry.attributes.position,vertex);mesh.applyBoneTransform(vertex,v);out.add(v.applyMatrix4(mesh.matrixWorld))}
     return out.multiplyScalar(1/indices.length);
   };
-  return {attrs,hips,count,body:bodies[0],samplePoint,nodeCount:nodes.length,reachable:nodes.filter(a=>Number.isFinite(a.dist)).length};
+  return {attrs,hips,count,body:bodies[0],samplePoint,nodeCount:nodes.length,graphReachable,reachable:nodes.filter(a=>Number.isFinite(a.dist)&&a.rp>.005).length};
 }

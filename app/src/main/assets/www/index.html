@@ -345,7 +345,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         <div><div class="lbl"><span>Compression</span><span id="v_softComp"></span></div><input type="range" id="softComp" min="0" max="1.5" step="0.05"></div>
         <div><div class="lbl"><span>Ripple shading</span><span id="v_softShade"></span></div><input type="range" id="softShade" min="0" max="4" step="0.1"></div>
         <div><div class="lbl"><span>Effect exaggeration</span><span id="v_softExag"></span></div><input type="range" id="softExag" min="1" max="3" step="0.05"></div>
-        <div class="lbl">3D motion response</div><p class="note">Follows model movement automatically. These controls also affect Ranni’s Chest and NYL chain springs.</p><div><div class="lbl"><span>Left / right</span><span id="v_softMotionSide"></span></div><input type="range" id="softMotionSide" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Up / down</span><span id="v_softMotionUp"></span></div><input type="range" id="softMotionUp" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Forward / backward</span><span id="v_softMotionDepth"></span></div><input type="range" id="softMotionDepth" min="0" max="2" step="0.05"></div><div class="lbl">Test movement direction</div><div class="chips" id="softDirectionTests"><button class="chip" data-motion-dir="left">Left</button><button class="chip" data-motion-dir="right">Right</button><button class="chip" data-motion-dir="up">Up</button><button class="chip" data-motion-dir="down">Down</button><button class="chip" data-motion-dir="forward">Forward</button><button class="chip" data-motion-dir="backward">Backward</button></div><div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button></div>
+        <div class="lbl">3D motion response</div><p class="note">Follows model movement automatically. These controls also affect Ranni’s Chest and NYL chain springs.</p><div><div class="lbl"><span>Left / right</span><span id="v_softMotionSide"></span></div><input type="range" id="softMotionSide" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Up / down</span><span id="v_softMotionUp"></span></div><input type="range" id="softMotionUp" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Forward / backward</span><span id="v_softMotionDepth"></span></div><input type="range" id="softMotionDepth" min="0" max="2" step="0.05"></div><div class="lbl">Test movement direction</div><div class="chips" id="softDirectionTests"><button class="chip" data-motion-dir="left">Left</button><button class="chip" data-motion-dir="right">Right</button><button class="chip" data-motion-dir="up">Up</button><button class="chip" data-motion-dir="down">Down</button><button class="chip" data-motion-dir="forward">Forward</button><button class="chip" data-motion-dir="backward">Backward</button></div><div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button><button class="chip" id="softRippleReset">Reset ripple controls</button></div>
       </div>
     </section>
 
@@ -367,8 +367,11 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         <p class="note" id="liveStatus" style="margin:4px 0 8px">Move in front of your phone camera and the model copies you live. Prop the phone up and step back so your whole body is in view.</p>
         <div class="row"><button class="btn pri" id="liveGo">Start live body</button><button class="btn" id="liveRec" disabled>Record take</button></div>
         <div class="grid2" style="margin-top:8px">
+          <div><div class="lbl">Screen tracking mode</div><select id="liveMode"><option value="face">Face / head</option><option value="upper">Face + upper body</option><option value="full">Full body</option></select></div>
+          <div><div class="lbl">Calibration countdown</div><select id="liveCalTime"><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select></div>
+          <button class="btn" id="liveCalibrate">Start calibration</button><p class="note" id="liveGuide">Align with the camera guide.</p>
           <div><div class="lbl">Camera</div><select id="liveFacing"><option value="front">Front (selfie)</option><option value="back">Back</option></select></div>
-          <div><div class="lbl">Tracking</div><select id="liveAcc"><option value="fast">Fast</option><option value="better">More accurate</option></select></div>
+          <div><div class="lbl">Tracking</div><select id="liveAcc"><option value="fast">Fast</option><option value="better">More accurate · higher resolution</option></select></div>
           <label class="tog"><input type="checkbox" id="liveMirror">Mirror me</label><label class="tog"><input type="checkbox" id="liveUpper">Upper body only</label>
           <label class="tog"><input type="checkbox" id="liveHead">Copy head</label><label class="tog"><input type="checkbox" id="livePrev">Camera preview</label>
         </div>
@@ -447,8 +450,8 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
 
 <style>
 #cineHit{position:fixed;inset:0;z-index:8;display:none}
-#livePip{position:fixed;right:10px;top:64px;width:108px;height:144px;border-radius:12px;border:1px solid #fff4;z-index:8;display:none;background:#000;box-shadow:0 4px 18px #0008}
-body.live #livePip.show{display:block}
+#livePip{position:fixed;right:10px;top:116px;width:132px;height:176px;pointer-events:none;border-radius:12px;border:1px solid #fff4;z-index:8;display:none;background:#000;box-shadow:0 4px 18px #0008}
+body.live #livePip.show{display:block}body.live #livePip.calibrating{width:min(50vw,240px);height:auto;aspect-ratio:3/4}
 #cineHint{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#000a;padding:8px 14px;border-radius:999px;font-size:13px;z-index:9;display:none;transition:opacity 1s}
 body.cine #sheet,body.cine #top,body.cine #empty{display:none}
 body.cine #cineHit,body.cine #cineHint{display:block}
@@ -500,6 +503,8 @@ import {Soft} from './lib/soft.js';
 import {modelHasPairedMask,setModelPairedMask,modelPairedMaskFemale} from './lib/source-geometry.js';
 import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
+import {liveMode,liveGuide} from './lib/live-face.js';
+import {RanniLiveFaceRig} from './lib/ranni-live-face.js';
 import {BodySolver,VRSession} from './lib/vr.js';
 import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
@@ -542,13 +547,13 @@ const PRESETS={
   forest:{name:'Forest',bgTop:'#3d5a3a',bgBot:'#0e1a12',key:['#fff1c9',2.6],fill:['#7fd1a5',0.6],rim:['#d6ffb0',1.6],hemi:0.5}
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
-const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,motionSide:1,motionUp:1,motionDepth:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
+const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,motionSide:1,motionUp:1,motionDepth:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{mode:'full',calTime:5,facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
 DEF.previewQuality='auto';
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
 delete S.eyes;
 S.soft={...DEF.soft,...(S.soft||{})};
-S.live={...DEF.live,...(S.live||{})};
+S.live={...DEF.live,...(S.live||{})};S.live.mode=liveMode(S.live.mode);if(S.live.upper&&S.live.mode==='full')S.live.mode='upper';S.live.upper=S.live.mode==='upper';
 S.vr={...DEF.vr,...(S.vr||{})};
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
@@ -954,6 +959,7 @@ function setupCharacter(){
   }
   if(profile.name==='RANNI'){
     const clothTitle=add('div','Cape & hat collision');clothTitle.className='lbl';
+    const clothStatus=add('p','Waiting for garment calibration…');clothStatus.id='ranni-cloth-status';clothStatus.className='note';
     const clothRow=add('label','');clothRow.className='tog';
     const clothOn=add('input','',clothRow);clothOn.type='checkbox';clothOn.id='ranni-cloth-on';clothOn.checked=S.ranniCloth.on;clothRow.append(' Cloth collision and puff');
     clothOn.onchange=()=>{S.ranniCloth.on=clothOn.checked;persist()};
@@ -995,6 +1001,7 @@ function setupCharacter(){
     }
     resets.push(()=>{expressions.reset();const check=$('ranni-auto-blink');if(check){check.checked=true;expressions.setAuto(true)}});
   }
+  profile.setLiveExpression=v=>expressions?.setLive(v);
   profile.restore=()=>{
     if(profile.name==='RANNI')startupHands?.restore();
     expressions?.restore();
@@ -2217,40 +2224,52 @@ for(const [id,k] of [['vrDist','mirrorDist'],['vrSize','size']])$(id).addEventLi
 vrUI();
 
 // ---------- Live body capture (phone camera → model) ----------
-const live=new LiveCapture('./mp/');
-let liveRecT=null,liveKeys=[],liveLastK=0,livePipT=0,liveTakes=0;
+const live=new LiveCapture('./mp/');let liveFaceRig=null;
+let liveRecT=null,liveKeys=[],liveLastK=0,livePipT=0,liveTakes=0,liveCalWas=false;
 function liveUI(){
-  const L=S.live;$('liveFacing').value=L.facing;$('liveAcc').value=L.acc;$('liveMirror').checked=L.mirror;$('liveUpper').checked=L.upper;$('liveHead').checked=L.head;$('livePrev').checked=L.preview;
+  const L=S.live;$('liveMode').value=L.mode;$('liveCalTime').value=L.calTime;$('liveGuide').textContent=liveGuide(L.mode);$('liveFacing').value=L.facing;$('liveAcc').value=L.acc;$('liveMirror').checked=L.mirror;$('liveUpper').checked=L.upper;$('liveHead').checked=L.head;$('livePrev').checked=L.preview;
   $('liveSmooth').value=L.smooth;$('vLiveSmooth').textContent=Math.round(L.smooth*100)+'%';
   $('liveGo').textContent=live.on?'Stop live body':'Start live body';$('liveGo').classList.toggle('pri',!live.on);
-  $('liveRec').disabled=!live.on;$('liveRec').textContent=liveRecT!=null?'Stop & save take':'Record take';
-  $('livePip').classList.toggle('show',live.on&&L.preview);document.body.classList.toggle('live',live.on);
+  $('liveRec').disabled=!live.on||live.calibration.active;$('liveRec').textContent=liveRecT!=null?'Stop & save take':'Record take';
+  $('livePip').classList.toggle('show',live.on&&(L.preview||live.calibration.active));$('livePip').classList.toggle('calibrating',live.calibration.active);document.body.classList.toggle('live',live.on);
 }
-function liveOpts(){live.opt={...live.opt,facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth}}
+function liveOpts(){live.opt={...live.opt,facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth,mode:S.live.mode}}
 function liveDrive(dt){
   const P=getPoser();if(!P||!P.ok)return;
-  const sp=live.spec({upper:S.live.upper,head:S.live.head});
+  const sp=live.spec({mode:S.live.mode,head:S.live.head});
+  const sig=live.faceSignals();model.character?.setLiveExpression?.(sig);if(sig&&isRanniModel(model)&&!liveFaceRig)liveFaceRig=new RanniLiveFaceRig(P,model.character);
   if(sp){P.drive(sp);
     if(liveRecT!=null){const t=(performance.now()-liveRecT)/1000;if(t-liveLastK>=1/15||!liveKeys.length){liveKeys.push({t:+t.toFixed(3),pose:sp});liveLastK=t}if(t>60)liveRecStop()}}
-  const now=performance.now();if(now-livePipT>66){livePipT=now;if(S.live.preview)live.draw($('livePip'));
+  const now=performance.now();if(now-livePipT>66){livePipT=now;if(S.live.preview||live.calibration.active)live.draw($('livePip'));if(liveCalWas!==live.calibration.active){liveCalWas=live.calibration.active;liveUI()}
     $('liveStatus').textContent=(liveRecT!=null?'● Recording '+((now-liveRecT)/1000).toFixed(1)+' s · ':'')+live.status+(live.fps?` · ${live.fps} fps`:'')}
+}
+function liveFrame(mode){
+  const P=getPoser();if(!P?.ok)return;
+  moonlitScene?.releaseCamera();
+  if(mode==='full'){frameView('fit');return}
+  const pos=P.J.head;if(!pos)return;
+  const focus=pos.clone();if(mode==='upper'&&P.J.chest)focus.lerp(P.J.chest,.65);
+  focus.applyMatrix4(model.matrixWorld);
+  const h=P.H*model.matrixWorld.getMaxScaleOnAxis(),span=h*(mode==='face'?.30:.75),dist=span/(2*Math.tan(camera.fov*Math.PI/360))*Math.max(1,.8/camera.aspect);
+  const d=camera.position.clone().sub(controls.target).normalize();controls.target.copy(focus);camera.position.copy(focus).addScaledVector(d,dist);camera.near=Math.max(.001,dist/250);camera.far=Math.max(40,dist*40);camera.updateProjectionMatrix();controls.update();
 }
 async function liveStart(){
   if(!model){toast('Open a model first');return}
   const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
   stopMotion(false);if(mixer){mixer.stopAllAction();action=null;paused=true;$('aPlay').textContent='Play'}
-  $('liveGo').disabled=true;$('liveStatus').textContent='Loading body tracker…';
+  $('liveGo').disabled=true;$('liveCalibrate').disabled=true;$('liveStatus').textContent='Loading body and face trackers…';
   try{
-    await live.start({facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth});
-    toast('Live body on — step back so your whole body is in view',4000);
+    await live.start({facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth,mode:S.live.mode});
+    liveFrame(S.live.mode);toast(liveGuide(S.live.mode),4000);
   }catch(e){
     live.stop();const n=e&&e.name;
     $('liveStatus').textContent=n==='NotAllowedError'||n==='SecurityError'?'Camera access was blocked. Allow camera for Reelbox and try again.':n==='NotFoundError'?'No camera found.':'Couldn’t start live body: '+(e&&e.message||e);
   }
-  $('liveGo').disabled=false;liveUI();
+  $('liveGo').disabled=false;$('liveCalibrate').disabled=false;liveUI();
 }
-function liveStop(){if(liveRecT!=null)liveRecStop();live.stop();if(poser&&poser.ok)poser.reset();$('liveStatus').textContent='Live body stopped.';liveUI()}
+function liveStop(){model?.character?.setLiveExpression?.(null);liveFaceRig?.restore();liveFaceRig=null;if(liveRecT!=null)liveRecStop();live.stop();if(poser&&poser.ok)poser.reset();$('liveStatus').textContent='Live body stopped.';liveUI()}
 function liveRecStop(){
+  model?.character?.setLiveExpression?.(null);liveFaceRig?.restore();liveFaceRig=null;
   const keys=liveKeys;liveRecT=null;liveKeys=[];liveUI();
   if(keys.length<3){toast('Take too short');return}
   const dur=keys[keys.length-1].t+1/15;liveTakes++;
@@ -2258,9 +2277,13 @@ function liveRecStop(){
   importMotions([{title:'Live take '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),duration:dur,keys}],'live camera');
 }
 $('liveGo').addEventListener('click',()=>live.on?liveStop():liveStart());
+$('liveCalTime').addEventListener('change',e=>{S.live.calTime=+e.target.value;persist()});
+$('liveCalibrate').addEventListener('click',async()=>{if(!live.on)await liveStart();if(!live.on)return;if(liveRecT!=null){toast('Stop recording before calibration');return}live.beginCalibration(S.live.calTime);liveUI();toast(liveGuide(S.live.mode),4000)});
+$('liveMode').addEventListener('change',async e=>{S.live.mode=liveMode(e.target.value);S.live.upper=S.live.mode==='upper';persist();if(live.on){liveStop();await liveStart()}else liveUI()});
 $('liveRec').addEventListener('click',()=>{if(!live.on)return;if(liveRecT!=null)liveRecStop();else{liveKeys=[];liveLastK=0;liveRecT=performance.now();liveUI()}});
 for(const [id,k] of [['liveFacing','facing'],['liveAcc','acc']])$(id).addEventListener('change',async e=>{S.live[k]=e.target.value;persist();if(live.on){live.stop();await liveStart()}});
-for(const [id,k] of [['liveMirror','mirror'],['liveUpper','upper'],['liveHead','head'],['livePrev','preview']])$(id).addEventListener('change',e=>{S.live[k]=e.target.checked;persist();liveOpts();liveUI()});
+for(const [id,k] of [['liveMirror','mirror'],['liveHead','head'],['livePrev','preview']])$(id).addEventListener('change',e=>{S.live[k]=e.target.checked;persist();liveOpts();liveUI()});
+$('liveUpper').addEventListener('change',async e=>{S.live.mode=e.target.checked?'upper':'full';S.live.upper=e.target.checked;persist();if(live.on){liveStop();await liveStart()}else liveUI()});
 $('liveSmooth').addEventListener('input',e=>{S.live.smooth=+e.target.value;persist();liveOpts();liveUI()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&live.on)liveStop()});
 liveUI();
@@ -2295,7 +2318,7 @@ function physPre(){
   physicsStage('contact restore',()=>pillow.restoreRanniContact());
   physicsStage('surface restore',()=>soft?.cpu?.restore());
   physicsStage('spring restore',()=>{if(jiggle&&activePhys().on)jiggle.restore()});
-  physicsStage('expression restore',()=>model?.character?.restore());
+  physicsStage('expression restore',()=>{if(typeof liveFaceRig!=='undefined')liveFaceRig?.restore();model?.character?.restore()});
   physicsStage('arm restore',()=>auxArms?.restore());
   physicsStage('torso restore',()=>torsoMotion?.restore());
 }
@@ -2322,7 +2345,7 @@ function physPost(dt){
     if(status){const title=k=>ARM_POSES[k]?.label||'Animation';const txt='Left: '+title(auxArms.poseNames.L)+' · Right: '+title(auxArms.poseNames.R);if(status.textContent!==txt)status.textContent=txt}
 
   }else auxArms?.restore()});
-  physicsStage('expressions',()=>model?.character?.apply(dt));
+  physicsStage('expressions',()=>{model?.character?.apply(dt);if(typeof liveFaceRig!=='undefined'&&liveFaceRig&&live.on)liveFaceRig.apply(live.faceSignals())});
   physicsStage('secondary motion',()=>{if(model&&isRanniModel(model)&&activePhys().on&&!jiggle)getJiggle();
   if(jiggle&&activePhys().on){
     jiggle.capture();
@@ -2336,7 +2359,7 @@ function physPost(dt){
   physicsStage('contact',()=>{if(!motion)pillow.liveContact=null;
     pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser,auxArms?.contacts);
   });
-  physicsStage('cloth clearance',()=>{if(model&&isRanniModel(model)){if(!ranniCloth&&S.ranniCloth?.on)ranniCloth=new RanniCloth(getPoser());ranniCloth?.step(dt,S.ranniCloth)}});
+  physicsStage('cloth clearance',()=>{if(model&&isRanniModel(model)){if(!ranniCloth&&S.ranniCloth?.on)ranniCloth=new RanniCloth(getPoser());ranniCloth?.step(dt,S.ranniCloth);const el=$('ranni-cloth-status');if(el){const txt=!S.ranniCloth.on?'Off':ranniCloth?.ok?'Active · '+ranniCloth.meshes.length+' garment meshes · '+ranniCloth.B.filter(b=>b.w>0).length+' arm colliders':'No compatible garment mesh found';if(el.textContent!==txt)el.textContent=txt}}});
   physicsStage('water',()=>water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null,soft));
 }
 function effectiveSoft(){
@@ -2356,6 +2379,7 @@ function softUI(){
 const pct=v=>Math.round(v*100)+'%';
 const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softMotionSide','motionSide',pct],['softMotionUp','motionUp',pct],['softMotionDepth','motionDepth',pct],['softSoft','soft',pct],['softBounce','bounce',pct],['softRipple','ripple',pct],['softSens','sens',v=>(+v).toFixed(2)+'×'],['softSpeed','speed',v=>Math.round(56*v)+' cm/s'],['softReach','reach',v=>Math.round(v)+' cm'],['softVib','vib',pct],['softComp','compress',pct],['softShade','shade',v=>(+v).toFixed(1)],['softExag','exag',v=>(+v).toFixed(2)+'×']];
 for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{activeSoft()[k]=+e.target.value;persist();softUI()});
+$('softRippleReset').addEventListener('click',()=>{const c=activeSoft();const d=isRanniModel(model)?ranniPhysicsSettings(null,DEF.soft,DEF.phys).soft:DEF.soft;for(const k of ['ripple','sens','speed','reach','vib','shade','exag'])c[k]=d[k];persist();softUI();toast('Ripple controls restored')});
 $('softOn').addEventListener('change',e=>{activeSoft().on=e.target.checked;if(activeSoft().on)getSoft();persist();softUI()});
 for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!activeSoft().on){activeSoft().on=true;persist()}const T=getSoft();if(T&&T.ok){if(activeSoft().ripple<=0){toast('Raise Ripple strength above 0% to see the wave.')}else{T.ripple(side,1);toast('Ripple triggered: '+(side==='both'?'both sides':side==='L'?'left':'right'))}}else toast(T?.reason||'Ripple needs a supported rig');softUI()});
 $('softDirectionTests').addEventListener('click',e=>{const b=e.target.closest('[data-motion-dir]');if(!b||!model)return;const direction=b.dataset.motionDir,T=effectiveSoft().on?getSoft():null;T?.kick('both',1,direction);const p=activePhys();if(isRanniModel(model)&&p.on&&(p.groups.chest||p.groups.nyl))getJiggle()?.kickDirectional(direction,1);if(!T&&!p.on)toast('Enable soft physics first');});
