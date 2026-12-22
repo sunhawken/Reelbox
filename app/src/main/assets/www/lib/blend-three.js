@@ -1,4 +1,4 @@
-import {faceVisibility} from './source-geometry.js';
+import {faceVisibility,selectableMaskVisibility,registerPairedMask} from './source-geometry.js';
 import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 // Builds a three.js scene from a .blend file (meshes, UVs incl. UDIM tiles, Principled textures).
 import * as THREE from 'three';
@@ -292,26 +292,28 @@ export async function loadBlend(buf, opts = {}) {
     const me = B.readMesh(mv);
     if (!me.pos || !me.faceOff || !me.corner || !me.nf || me.pos.length!==me.nv*3 || me.faceOff.length!==me.nf+1 || me.corner.length!==me.nc) { info.skipped++; continue; }
     if(ranni)B.applySavedShapes(mv,me.pos);
-    const mask=ranni&&o.hardMasks?.length?faceVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
-    if(mask?.hidden===me.nf)continue;
+    const paired=ranni&&o.hardMasks?.length&&/^Ranni[ _]8[._]?1.*Combine/i.test(o.name)?selectableMaskVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
+    const mask=paired?paired.masked:ranni&&o.hardMasks?.length?faceVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
+    const topology=paired?.switchable?paired.unmasked:mask;
+    if(topology?.hidden===me.nf)continue;
     // smooth vertex normals from face normals
-    const P = me.pos, vn = new Float32Array(me.nv * 3), fn = new Float32Array(me.nf * 3);
+    const P = me.pos, vn = new Float32Array(me.nv * 3), fn = new Float32Array(me.nf * 3), maskedVN=paired?.switchable?new Float32Array(me.nv*3):null;
     for (let f = 0; f < me.nf; f++) {
-      if(mask&&!mask.flags[f])continue;
+      if(topology&&!topology.flags[f])continue;
       const s = me.faceOff[f], e = me.faceOff[f + 1]; let nx = 0, ny = 0, nz = 0;
       for (let c = s; c < e; c++) { // Newell's method
         const a = me.corner[c] * 3, b = me.corner[c + 1 < e ? c + 1 : s] * 3;
         nx += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]); ny += (P[a + 2] - P[b + 2]) * (P[a] + P[b]); nz += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
       }
       fn[f * 3] = nx; fn[f * 3 + 1] = ny; fn[f * 3 + 2] = nz;
-      for (let c = s; c < e; c++) { const v = me.corner[c] * 3; vn[v] += nx; vn[v + 1] += ny; vn[v + 2] += nz; }
+      for (let c = s; c < e; c++) { const v = me.corner[c] * 3; vn[v] += nx; vn[v + 1] += ny; vn[v + 2] += nz; if(maskedVN&&mask.flags[f]){maskedVN[v]+=nx;maskedVN[v+1]+=ny;maskedVN[v+2]+=nz} }
     }
     // group faces by (material slot, UDIM tile)
     const slots = Math.max(1, me.mats.length, o.obmats.length), groups = new Map();
     const slotPointers=Array.from({length:slots},(_,slot)=>o.matbits?.[slot]&&o.obmats[slot]||me.mats[slot]||o.obmats[slot]||0);
     const slotUVs=ranni?slotPointers.map(p=>ranniUVs(me,p?B.readMaterial(p):null)):null;
     for (let f = 0; f < me.nf; f++) {
-      if(mask&&!mask.flags[f])continue;
+      if(topology&&!topology.flags[f])continue;
       const s = me.faceOff[f], e = me.faceOff[f + 1];
       let tile = 0;
       if (!ranni&&me.uv) { let u = 0, v = 0; for (let c = s; c < e; c++) { u += me.uv[c * 2]; v += me.uv[c * 2 + 1]; } u /= (e - s); v /= (e - s); tile = Math.max(0, Math.min(9, Math.floor(u))) + 10 * Math.max(0, Math.min(9, Math.floor(v))); }
@@ -321,7 +323,7 @@ export async function loadBlend(buf, opts = {}) {
       groups.get(k).push(f);
     }
     const geo = new THREE.BufferGeometry();
-    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [], alternateUV=[],blendWeight=[];
+    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [], alternateUV=[],blendWeight=[],maskedIdx=[],maskedGroups=[],maskedNor=[];
     let vcount = 0;
     for (const [k, faces] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
       const slot = Math.floor(k / 100), tile = k % 100, tu = tile % 10, tv = Math.floor(tile / 10);
@@ -329,7 +331,7 @@ export async function loadBlend(buf, opts = {}) {
       const mp = useOb ? o.obmats[slot] : me.mats[slot] || o.obmats[slot] || 0;
       const selectedUV=slotUVs?.[slot];
       const primary=selectedUV?.primary||me.uv;
-      const start = idx.length;
+      const start = idx.length, maskedStart=maskedIdx.length;
       for (const f of faces) {
         const s = me.faceOff[f], e = me.faceOff[f + 1], flat = me.sharp && me.sharp[f], b0 = vcount;
         for (let c = s; c < e; c++) {
@@ -337,6 +339,7 @@ export async function loadBlend(buf, opts = {}) {
           pos.push(P[v], P[v + 1], P[v + 2]);
           const n = flat ? [fn[f * 3], fn[f * 3 + 1], fn[f * 3 + 2]] : [vn[v], vn[v + 1], vn[v + 2]];
           nor.push(n[0], n[1], n[2]);
+          if(maskedVN){const q=flat?n:[maskedVN[v],maskedVN[v+1],maskedVN[v+2]];maskedNor.push(...q);}
           if (primary) uv.push(primary[c*2]-tu,primary[c*2+1]-tv); else uv.push(0,0);
           if(ranni&&me.blendValues){
             const alt=selectedUV?.alternate||primary;
@@ -345,9 +348,10 @@ export async function loadBlend(buf, opts = {}) {
           }
           vcount++;
         }
-        for (let c = 1; c < e - s - 1; c++) idx.push(b0, b0 + c, b0 + c + 1);
+        for (let c = 1; c < e - s - 1; c++) {idx.push(b0, b0 + c, b0 + c + 1);if(maskedVN&&mask.flags[f])maskedIdx.push(b0,b0+c,b0+c+1);}
       }
       geo.addGroup(start, idx.length - start, mats.length);
+      if(maskedVN&&maskedIdx.length>maskedStart)maskedGroups.push({start:maskedStart,count:maskedIdx.length-maskedStart,materialIndex:mats.length});
       mats.push(material(mp, tile));
     }
     let brow=false;
@@ -376,6 +380,13 @@ export async function loadBlend(buf, opts = {}) {
     }
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     if(brow)geo.computeVertexNormals();else geo.normalizeNormals();
+    if(maskedVN){
+      const unmasked={index:geo.index,groups:geo.groups.map(x=>({...x})),normal:geo.getAttribute('normal')};
+      const normal=new THREE.Float32BufferAttribute(maskedNor,3);
+      geo.setAttribute('normal',normal);geo.normalizeNormals();
+      const masked={index:vcount>65535?new THREE.Uint32BufferAttribute(maskedIdx,1):new THREE.Uint16BufferAttribute(maskedIdx,1),groups:maskedGroups,normal};
+      registerPairedMask(geo,masked,unmasked);
+    }
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }
     if(ranni){
       const rows=B.readMorphs(mv,me.nv);

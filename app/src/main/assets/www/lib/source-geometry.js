@@ -22,3 +22,42 @@ export function faceVisibility(mesh,data,masks){
   }
   return {flags,hidden};
 }
+
+// Only the named paired source masks are switchable. Other hard masks
+// (including clothing and corrective visibility masks) always stay applied.
+export function isGenitalMask(mask){
+  const text=(String(mask?.name||'')+' '+String(mask?.group||'')).toLowerCase();
+  return /pussy|dick|genital|penis|vagina|vulva|futa/.test(text);
+}
+export function selectableMaskVisibility(mesh,data,masks){
+  const masked=faceVisibility(mesh,data,masks);
+  if(!masks.some(isGenitalMask))return {masked,unmasked:masked,switchable:false};
+  const unmasked=faceVisibility(mesh,data,masks.filter(m=>!isGenitalMask(m)));
+  return {masked,unmasked,switchable:unmasked.hidden<masked.hidden};
+}
+// Two index/group sets share all original attributes, skinning and morphs.
+// Keep runtime buffers out of userData so exports cannot serialize them.
+const pairedMasks=new WeakMap();
+export function registerPairedMask(geometry,masked,unmasked){
+  pairedMasks.set(geometry,{masked,unmasked,on:null});
+  setPairedMask(geometry,true);
+}
+export function setPairedMask(geometry,on){
+  const pair=pairedMasks.get(geometry);
+  if(!pair||pair.on===!!on)return false;
+  const state=on?pair.masked:pair.unmasked;
+  geometry.setIndex(state.index);
+  geometry.clearGroups();
+  for(const group of state.groups)geometry.addGroup(group.start,group.count,group.materialIndex);
+  if(state.normal)geometry.setAttribute('normal',state.normal);
+  pair.on=!!on;
+  return true;
+}
+export function modelHasPairedMask(model){
+  let found=false;model?.traverse(mesh=>{if(mesh.isMesh&&pairedMasks.has(mesh.geometry))found=true});
+  return found;
+}
+export function setModelPairedMask(model,on){
+  let changed=false;model?.traverse(mesh=>{if(mesh.isMesh&&setPairedMask(mesh.geometry,on))changed=true});
+  return changed;
+}

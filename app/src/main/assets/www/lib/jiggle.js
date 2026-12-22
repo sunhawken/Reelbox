@@ -5,7 +5,11 @@ import * as THREE from 'three';
 import {isRanniBody,isRanniModel,ranniName} from './ranni-rig.js';
 import {MotionFrame,newMotionState,resetMotion,spring3D} from './motion-3d.js';
 
+// Exact named secondary deform chains; never select controller twins or
+// unrelated pelvis/hip bones based on a loose substring.
+export const isNylChain=name=>/^(?:def)?(?:nyl(?:root|base|shaft(?:0*[1-5])?|rod|balls(?:0*[12])?|foreskin(?:0*[1-5])?)|nyforeskin(?:0*[1-5])?)$/.test(String(name||'').toLowerCase().replace(/[^a-z0-9]/g,'').replace(/^(def)(?=ny)/,''));
 export const JIGGLE_GROUPS = {
+  nyl: {name:'NYL chains',re:/^(?:DEF[-_. ])?NYL?(?:Root|Base|Shaft(?:[ ._-]*[1-5])?|Foreskin(?:[ ._-]*[1-5])?|Rod|Balls(?:[ ._-]*[12])?)$/i,stiff:.42,len:1,max:.40},
   dicc: {name:'DICC_FK',re:/^DICC_FK[.]00[1-6]$/},
   chest: { name: 'Chest', re: /breast|boob|bust|(^|[^a-z])(bob|tit)s?([^a-z]|$)|pec_?soft/i, stiff: 0.85, len: 1, max: 0.6 },
   glutes: { name: 'Glutes', re: /glute|butt|buttock|booty|(^|[^a-z])ass([^a-z]|_|$)|hip_?fat/i, stiff: 0.6, len: 1, boost: 1.6, max: 0.5 },
@@ -23,7 +27,7 @@ export class Jiggle {
   constructor(model,poser=null) {
     this.model = model;
     this.ranni=isRanniModel(model);
-    model.updateMatrixWorld(true);this.motionFrame=new MotionFrame(model,poser,'chest');this.pecOffset=new V();this.pecLocal=new V();this.pecInverse=new THREE.Matrix3();this.kickDir=new V();
+    model.updateMatrixWorld(true);this.motionFrame=new MotionFrame(model,poser,'chest');this.chainFrame=new MotionFrame(model,poser,'hips');this.chainOffset=new V();this.chainDirection=new V();this.pecOffset=new V();this.pecLocal=new V();this.pecInverse=new THREE.Matrix3();this.kickDir=new V();
     const meshes = [];
     model.traverse(o => { if (o.isSkinnedMesh && o.skeleton) meshes.push(o); });
     // bind-pose world matrix of every bone, and which bones actually deform vertices
@@ -45,13 +49,14 @@ export class Jiggle {
     this.items = []; this.counts = {};
     for (const b of order) {
       if (SKIP.test(b.name) || !deforms(b)) continue;
+      const nyl=this.ranni&&isNylChain(ranniName(b));
       const pectoral = this.ranni && /^(?:DEF[-_.])?pectoral[._-]?[lr]$/i.test(ranniName(b)) && used.has(b);
-      let g = pectoral ? 'chest' : null;
+      let g = pectoral ? 'chest' : nyl ? 'nyl' : null;
       if (!g) for (const [k, G] of Object.entries(JIGGLE_GROUPS)) if (G.re.test(b.name)) { g = k; break; }
-      if (!g) continue;
+      if (!g||g==='nyl'&&!nyl) continue;
       // Only the actual weighted pectoral pair, hair and ear bones use this solver.
       // Unweighted driver twins and generic chest/spine controls are excluded.
-      if(this.ranni&&!(pectoral||g==='hair'&&/^hair (left|right|middle)/i.test(ranniName(b))||g==='ears'&&/^ear[._]?[lr]$/i.test(ranniName(b))))continue;
+      if(this.ranni&&!(nyl||pectoral||g==='hair'&&/^hair (left|right|middle)/i.test(ranniName(b))||g==='ears'&&/^ear[._]?[lr]$/i.test(ranniName(b))))continue;
       const W0 = bindW.get(b), inv = new M().copy(W0).invert();
       let tail = null;
       if (b.userData.tail) { // .blend: tail stored in armature space
@@ -63,8 +68,8 @@ export class Jiggle {
       }
       let local = tail ? tail.applyMatrix4(inv) : null;
       if (!local || local.lengthSq() < 1e-12) local = new V(0, 0.03 * this.H / W0.getMaxScaleOnAxis(), 0);
-      const depth = (() => { let n = 0, p = b.parent; while (p && p.isBone && JIGGLE_GROUPS[g].re.test(p.name)) { n++; p = p.parent; } return n; })();
-      this.items.push({ b, g, pectoral, translation:pectoral?newMotionState():null,basePosition:b.position.clone(),wrotePosition:null, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
+      const depth = (() => { let n = 0, p = b.parent; while (p && p.isBone && (nyl?isNylChain(ranniName(p)):JIGGLE_GROUPS[g].re.test(p.name))) { n++; p = p.parent; } return n; })();
+      this.items.push({ b, g, pectoral, nyl, chainMotion:nyl?newMotionState():null,chainPoint:nyl?new V():null, translation:pectoral?newMotionState():null,basePosition:b.position.clone(),wrotePosition:null, axis: local.clone().normalize(), len: local.length(), depth, base: b.quaternion.clone(), wrote: null, p: new V(), pp: new V(), init: false });
       this.counts[g] = (this.counts[g] || 0) + 1;
     }
     if(model.character?.name==='REINETTE'){
@@ -93,21 +98,23 @@ export class Jiggle {
   restore() { this.pulse?.restore(); this.urethraPulse?.restore(); this.fk?.restore(); for (const it of this.items) {if(it.wrote&&it.b.quaternion.equals(it.wrote))it.b.quaternion.copy(it.base);if(it.wrotePosition&&it.b.position.equals(it.wrotePosition))it.b.position.copy(it.basePosition);it.wrotePosition=null;} }
   /** Remember the animated/posed rotation for this frame. */
   capture() { this.fk?.capture(); for (const it of this.items) {it.base.copy(it.b.quaternion);it.basePosition.copy(it.b.position);} }
-  reset() { this.restore();this.pulse?.reset(); this.urethraPulse?.reset(); this.fk?.reset(); for (const it of this.items) { it.wrote=null;it.init=false;if(it.translation)resetMotion(it.translation); } }
-  kickDirectional(direction='up',amount=1){if(!this.ranni)return;this.model.updateMatrixWorld(true);this.motionFrame.update();const d=this.motionFrame.direction(direction,this.kickDir);for(const it of this.items)if(it.translation)it.translation.v.addScaledVector(d,this.H*.085*Math.min(1.5,amount));}
+  reset() { this.restore();this.pulse?.reset(); this.urethraPulse?.reset(); this.fk?.reset(); for (const it of this.items) { it.wrote=null;it.init=false;if(it.translation)resetMotion(it.translation);if(it.chainMotion)resetMotion(it.chainMotion); } }
+  kickDirectional(direction='up',amount=1){this.model.updateMatrixWorld(true);this.motionFrame.update();const d=this.motionFrame.direction(direction,this.kickDir);this.chainFrame.update();const chainDir=this.chainFrame.direction(direction,this.chainDirection);for(const it of this.items){if(it.translation)it.translation.v.addScaledVector(d,this.H*.085*Math.min(1.5,amount));if(it.chainMotion)it.chainMotion.v.addScaledVector(chainDir,this.H*.14*Math.min(1.5,amount))}}
   kick(amount = 1) {
     this.kickDirectional('up',amount);this.fk?.kick(amount);
     for (const it of this.items) { const s = this.H * 0.012 * amount * (0.6 + Math.random() * 0.8); it.pp.y += s; it.pp.x += (Math.random() - 0.5) * s * 0.6; }
   }
   step(dt, cfg) {
-    this.model.updateMatrixWorld(true);if(this.ranni)this.motionFrame.update();
+    this.model.updateMatrixWorld(true);this.motionFrame.update();this.chainFrame.update();
+    // Capture all animated targets before solving the parent chain.
+    for(const it of this.items)if(it.chainMotion)it.chainPoint.setFromMatrixPosition(it.b.matrixWorld);
     this.fk?.step(dt,cfg);
     this.pulse?.step(dt,cfg); this.urethraPulse?.step(dt,cfg,cfg.urethraOn===true,true);
     const h=1/60;
     const soft = cfg.soft, bounce = cfg.bounce, g = cfg.weight * 9.8 * this.H / 1.7;
     for (const it of this.items) {
       const b = it.b;
-      if (!cfg.groups[it.g]||cfg[it.g+'Strength']===0||cfg.amount===0) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; }if(it.wrotePosition&&b.position.equals(it.wrotePosition))b.position.copy(it.basePosition);it.wrotePosition=null;if(it.translation)resetMotion(it.translation);b.updateMatrixWorld(true);it.init = false; continue; }
+      if (!cfg.groups[it.g]||cfg[it.g+'Strength']===0||cfg.amount===0) { if (it.wrote) { b.quaternion.copy(it.base); it.wrote = null; }if(it.wrotePosition&&b.position.equals(it.wrotePosition))b.position.copy(it.basePosition);it.wrotePosition=null;if(it.translation)resetMotion(it.translation);if(it.chainMotion)resetMotion(it.chainMotion);b.updateMatrixWorld(true);it.init = false; continue; }
       const G = JIGGLE_GROUPS[it.g];
       // Keep independent fixed-step clocks, including fractional steps above 60 Hz.
       if(!it.init)it.acc=0;
@@ -137,6 +144,13 @@ export class Jiggle {
       }
       // aim the bone at the simulated tail, limited to a sane angle
       const a = _d.subVectors(_t, _h).normalize(), c = new V().subVectors(it.p, _h).normalize();
+      if(it.chainMotion){
+        const cap=Math.max(.00015,Math.min(.012,len/this.H*.32));
+        spring3D(it.chainMotion,it.chainPoint,dt,this.H,this.chainFrame,cfg,{frequency:2.1*(1.45-soft)*(cfg.nylSpeed??1),damping:.18+(1-bounce)*.60,response:.48,cap,amount:1,maxGain:1},this.chainOffset);
+        // Apply lateral deflection as an angle, not a positional offset:
+        // chained joints stay connected and their authored lengths never grow.
+        c.multiplyScalar(len).add(this.chainOffset).normalize();
+      }
       _q2.setFromUnitVectors(a, c);
       let ang = 2 * Math.acos(Math.min(1, Math.abs(_q2.w)));
       const amt = (cfg.amount != null ? cfg.amount : 1.2) * (cfg[it.g+'Strength']??1) * (G.boost || 1), maxA = it.pectoral ? 0.18 : (G.max || 0.8);

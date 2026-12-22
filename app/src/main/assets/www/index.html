@@ -338,7 +338,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
         <div><div class="lbl"><span>Compression</span><span id="v_softComp"></span></div><input type="range" id="softComp" min="0" max="1.5" step="0.05"></div>
         <div><div class="lbl"><span>Ripple shading</span><span id="v_softShade"></span></div><input type="range" id="softShade" min="0" max="4" step="0.1"></div>
         <div><div class="lbl"><span>Effect exaggeration</span><span id="v_softExag"></span></div><input type="range" id="softExag" min="1" max="3" step="0.05"></div>
-        <div class="lbl">3D motion response</div><p class="note">Follows model movement automatically. These controls also affect Ranni’s pectoral translation when Chest soft physics is enabled.</p><div><div class="lbl"><span>Left / right</span><span id="v_softMotionSide"></span></div><input type="range" id="softMotionSide" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Up / down</span><span id="v_softMotionUp"></span></div><input type="range" id="softMotionUp" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Forward / backward</span><span id="v_softMotionDepth"></span></div><input type="range" id="softMotionDepth" min="0" max="2" step="0.05"></div><div class="lbl">Test movement direction</div><div class="chips" id="softDirectionTests"><button class="chip" data-motion-dir="left">Left</button><button class="chip" data-motion-dir="right">Right</button><button class="chip" data-motion-dir="up">Up</button><button class="chip" data-motion-dir="down">Down</button><button class="chip" data-motion-dir="forward">Forward</button><button class="chip" data-motion-dir="backward">Backward</button></div><div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button></div>
+        <div class="lbl">3D motion response</div><p class="note">Follows model movement automatically. These controls also affect Ranni’s Chest and NYL chain springs.</p><div><div class="lbl"><span>Left / right</span><span id="v_softMotionSide"></span></div><input type="range" id="softMotionSide" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Up / down</span><span id="v_softMotionUp"></span></div><input type="range" id="softMotionUp" min="0" max="2" step="0.05"></div><div><div class="lbl"><span>Forward / backward</span><span id="v_softMotionDepth"></span></div><input type="range" id="softMotionDepth" min="0" max="2" step="0.05"></div><div class="lbl">Test movement direction</div><div class="chips" id="softDirectionTests"><button class="chip" data-motion-dir="left">Left</button><button class="chip" data-motion-dir="right">Right</button><button class="chip" data-motion-dir="up">Up</button><button class="chip" data-motion-dir="down">Down</button><button class="chip" data-motion-dir="forward">Forward</button><button class="chip" data-motion-dir="backward">Backward</button></div><div class="row" style="margin-top:8px"><button class="btn" id="softRipL">Ripple left</button><button class="btn" id="softRipR">Ripple right</button><button class="btn pri" id="softRipB">Ripple both</button></div>
       </div>
     </section>
 
@@ -490,6 +490,8 @@ import {TGALoader} from 'three/addons/loaders/TGALoader.js';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'three/addons/libs/fflate.module.js';
 import {Soft} from './lib/soft.js';
+import {RanniSoftMesh} from './lib/ranni-soft-mesh.js';
+import {modelHasPairedMask,setModelPairedMask} from './lib/source-geometry.js';
 import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
 import {BodySolver,VRSession} from './lib/vr.js';
@@ -847,6 +849,24 @@ function setupCharacter(){
       if(!check.checked&&posed()&&isRanniStartupSpec(poser?.spec)){menu.value='';menu.onchange()}
     };
     const apply=add('button','Apply startup pose now');apply.type='button';apply.className='chip';apply.onclick=()=>{menu.value=RANNI_STARTUP_ID;menu.onchange()};
+  }
+  if(profile.name==='RANNI'){
+    const row=add('label','');row.className='tog';
+    const check=add('input','',row);check.id='ranni-genital-mask';check.type='checkbox';check.checked=true;
+    row.append(' Genital Mask');
+    check.disabled=!modelHasPairedMask(model);
+    if(check.disabled)add('p','Source mask geometry is unavailable. Open the original Ranni Blender file.').className='note';
+    check.onchange=()=>{
+      if(check.disabled)return;
+      pillow.restoreRanniContact();soft?.cpu?.restore();
+      if(setModelPairedMask(model,check.checked)){
+        pillow.contactCpu=null;
+        if(soft?.cpu)soft.cpu=new RanniSoftMesh(soft.attrs);
+        water.clear();
+      }
+      scheduleModelSave();
+    };
+    resets.push(()=>{check.checked=true;check.onchange()});
   }
   if(profile.name==='RANNI'){
     const available=BODY_VARIANTS.filter(([n])=>profile.morphs?.has(n));
@@ -2209,7 +2229,7 @@ const SOFTS=[['softThigh','thigh',pct],['softGlute','glute',pct],['softMotionSid
 for(const [id,k] of SOFTS)$(id).addEventListener('input',e=>{activeSoft()[k]=+e.target.value;persist();softUI()});
 $('softOn').addEventListener('change',e=>{activeSoft().on=e.target.checked;if(activeSoft().on)getSoft();persist();softUI()});
 for(const [id,side] of [['softRipL','L'],['softRipR','R'],['softRipB','both']])$(id).addEventListener('click',()=>{if(!model)return;if(!activeSoft().on){activeSoft().on=true;persist()}const T=getSoft();if(T&&T.ok)T.ripple(side,1);softUI()});
-$('softDirectionTests').addEventListener('click',e=>{const b=e.target.closest('[data-motion-dir]');if(!b||!model)return;const direction=b.dataset.motionDir,T=effectiveSoft().on?getSoft():null;T?.kick('both',1,direction);const p=activePhys();if(isRanniModel(model)&&p.on&&p.groups.chest)getJiggle()?.kickDirectional(direction,1);if(!T&&!p.on)toast('Enable soft physics first');});
+$('softDirectionTests').addEventListener('click',e=>{const b=e.target.closest('[data-motion-dir]');if(!b||!model)return;const direction=b.dataset.motionDir,T=effectiveSoft().on?getSoft():null;T?.kick('both',1,direction);const p=activePhys();if(isRanniModel(model)&&p.on&&(p.groups.chest||p.groups.nyl))getJiggle()?.kickDirectional(direction,1);if(!T&&!p.on)toast('Enable soft physics first');});
  // ---------- glass ----------
 function glassTick(dt){
   const G=S.fx.glass,on=S.fx.on&&G.on&&!!model;
@@ -2254,7 +2274,7 @@ function physUI(){
   $('fkFlex').value=activePhys().fkFlex??.7;
   $('fkValue').textContent=Math.round($('fkFlex').value*100)+'%';
   $('physOn').checked=activePhys().on;
-  $('physStatus').textContent=isRanniModel(model)?'Ranni calibration: body surface, weighted pectoral pair, hair and ear bones.':!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
+  $('physStatus').textContent=isRanniModel(model)?'Ranni calibration: body surface, weighted pectoral pair, hair and ear bones. NYL chains: '+(J?.counts.nyl||0)+' matched bones.':!model?'Open a model to use physics.':n?'Found '+Object.entries(J.counts).map(([k,v])=>JIGGLE_GROUPS[k].name.toLowerCase()+' '+v).join(', ')+' soft bones.':'No soft bones found in this rig (needs bones named like breast, glute/butt, belly, hair, tail or ear).';
 
   const groupBox=$('physGroups');
   const keys=Object.keys(JIGGLE_GROUPS).filter(k=>J?.counts[k]||isRanniModel(model)&&k==='glutes');

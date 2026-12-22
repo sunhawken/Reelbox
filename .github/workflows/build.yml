@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 53
-          VERSION_NAME: 1.0.41-autoarms
+          VERSION_CODE: 54
+          VERSION_NAME: 1.0.42-rig-controls
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -83,8 +83,8 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.41-autoarms-53
-          name: Reelbox Android 1.0.41 - Learning procedural Auto Arms (Build 53)
+          tag_name: v1.0.42-rig-controls-54
+          name: Reelbox Android 1.0.42 - Ranni rig controls (Build 54)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
@@ -96,5 +96,6 @@ jobs:
             Water Drips now uses a neutral transparent Fresnel material with sharp light highlights. Skin Droplets uses Nano's UV normal detail on Ranni's existing protected body atlas instead of an instanced particle layer. The existing water flow, trails, pose and FPS features are retained.
             Glutes, thighs and Ranni's weighted pectoral pair now use three-axis acceleration springs, including diagonal movement, with body-relative axis gains and six directional test buttons. Existing XP32 rotation springs and surface effects remain active.
             Auto Arms generates independent lower-arm gesture phrases while authored animations play. Analytic upper-arm, forearm and hand capsule checks, short motion prediction, transition guards and a bounded session-local online learner favor safe routes and gestures. Manual poses and authored-only mode remain available.
+            Single source-mask switch in the Ranni character panel; original source mask state is enabled by default, with other masks, skin weights and morph targets preserved. NYL chain group uses existing six-direction inertial motion controls, bounded rotational deflection, and per-group strength and speed.
             Previous Android, Windows and Quest releases are unchanged.
-            Six procedural arm regression tests passed, including synthetic animated four-arm playback. Physical Android motion, mesh intersections and FPS are not verified.
+            21 regression tests passed, including procedural arms, reversible source masks, named spring chain calibration, and six-direction response. Actual Ranni import, physical Android motion, mesh intersections and FPS are not verified.

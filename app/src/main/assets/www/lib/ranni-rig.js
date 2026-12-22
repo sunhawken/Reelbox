@@ -92,7 +92,7 @@ export function ranniBodyHeight(poser,primary){
 }
 export function ranniPhysicsSettings(saved,soft,phys){
   return {soft:{...soft,thigh:.65,glute:.65,ripple:.6,compress:.35,shade:1,exag:1,...saved?.soft},
-    phys:{...phys,on:true,amount:.7,weight:.1,...saved?.phys,groups:{...phys.groups,...saved?.phys?.groups}}};
+    phys:{...phys,on:true,amount:.7,weight:.1,...saved?.phys,groups:{...phys.groups,nyl:true,...saved?.phys?.groups}}};
 }
 
 export function ranniFootSamples(poser){

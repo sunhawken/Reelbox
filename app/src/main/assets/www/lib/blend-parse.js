@@ -327,7 +327,7 @@ export function parseBlend(u8) {
       if(structs[b.sdna]?.name!=='MaskModifierData'||seen.has(b.data))continue;
       direct.push(new V(structs[b.sdna],b.data,b.group));seen.add(b.data);
     }
-    return direct.filter(md=>md.int('mode')===0&&(md.sub('modifier')?.int('mode')&1)).map(md=>({group:md.str('vgroup'),threshold:md.float('threshold')||0,invert:!!(md.int('flag')&1),smooth:!!(md.int('flag')&2)}));
+    return direct.filter(md=>md.int('mode')===0&&(md.sub('modifier')?.int('mode')&1)).map(md=>({name:md.sub('modifier')?.str('name')||'',group:md.str('vgroup'),threshold:md.float('threshold')||0,invert:!!(md.int('flag')&1),smooth:!!(md.int('flag')&2)}));
   }
   // ---- objects ----
   const objectsRestrict = new Map();
