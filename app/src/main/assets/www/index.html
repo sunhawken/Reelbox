@@ -222,7 +222,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       <div class="libwrap" style="display:none"><div class="lbl"><span>Recent models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
       <div class="row"><button class="btn pri" id="mZip">Import ZIP</button><button class="btn" id="mOpen">Open files</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
       <div class="row" id="nativeBlend" style="display:none"><button class="btn" id="mBlend">Blender conversion</button><select id="blendScope" aria-label="Blender import scope"><option value="character">Character / visible model</option><option value="scene">Entire visible scene</option></select><label><input type="checkbox" id="blendAnimations"> Export animations</label><label><input type="checkbox" id="blendExpressions" checked> Facial morphs</label><select id="blendFrameStep" aria-label="Animation frame sampling"><option value="1">Every frame</option><option value="2">Every 2 frames</option><option value="4" selected>Every 4 frames</option><option value="8">Every 8 frames</option></select></div>
-      <div id="sessionControls" hidden><div class="lbl"><span>Save state</span><span id="sessionStatus" aria-live="polite">Autosave on</span></div><button class="btn" id="sessionSave">Save now</button><p class="note" style="margin:4px 0">Your camera, pose, animation and settings are saved for this model.</p></div>
+      <div id="sessionControls" hidden><div class="lbl"><span>Save state</span><span id="sessionStatus" aria-live="polite">Autosave on</span></div><button class="btn" id="sessionSave">Save now</button><p class="note" style="margin:4px 0">Your camera, pose, animation, character presets, scene and settings are saved for this model.</p></div>
       <button class="btn" id="saveGlb" style="display:none">Save portable GLB</button>
       <details class="dl" id="dlWrap" hidden>
         <summary><span>From Downloads</span><span id="dlCount" class="note"></span></summary>
@@ -533,7 +533,7 @@ import {RANNI_STARTUP_TITLE,RANNI_STARTUP_ID,ranniStartupEnabled,isRanniStartupS
 import {RanniStartupHands} from './lib/ranni-startup-hands.js';
 import {PhysicsStages} from './lib/physics-stages.js';
 import {RanniTorso,ranniTorsoSettings,TORSO_CONTROLS,torsoLabel} from './lib/ranni-torso.js';
-import {SessionStore,modelFingerprint,modelSettings,restoreSettings,copy as sessionCopy,finiteVector,matchClip,sessionTime} from './lib/model-session.js';
+import {SESSION_VERSION,SessionStore,modelFingerprint,modelSettings,restoreSettings,copy as sessionCopy,finiteVector,matchClip,sessionTime,snapshotRanniFeatures,ranniSessionFeatures,savedView} from './lib/model-session.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -744,7 +744,7 @@ manager.addHandler(/\.tga$/i,new TGALoader(manager));
 const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
 
 let motion=null,motionT=0,moonlitScene=null,celestialManual=false,celestialTime=0;
-let xp32Aligned=null,xp32Overlay=null,xp32LoadToken=0;
+let xp32Aligned=null,xp32Overlay=null,xp32LoadToken=0,xp32Reference=null;
 let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
 const activeSoft=()=>isRanniModel(model)?S.ranniPhysics.soft:S.soft;
 const activePhys=()=>isRanniModel(model)?S.ranniPhysics.phys:S.phys;
@@ -1133,7 +1133,7 @@ $('islaNight').onclick=()=>characterLook('night');
 
 function disposeModel(){
   moonlitScene?.stop();celestialManual=false;celestialTime=0;$('sceneControls').replaceChildren();$('sceneHelp').textContent='Open Ranni to edit a live scene, save presets and choose a startup animation.';
-  ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
+  ++xp32LoadToken;xp32Aligned=null;xp32Reference=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
   auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;ranniCloth?.restore();ranniCloth=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
@@ -1469,6 +1469,7 @@ async function importFiles(list,libId){
   for(const f of list){
     if(/\.(fbx|glb|gltf|blend)$/i.test(f.name)){if(f!==modelFile&&(!modelFile||f.size!==modelFile.size||modelFingerprint(await f.arrayBuffer())!==key))extra.push(f)}
     else if(/\.hkx$/i.test(f.name))extra.push(f);
+    else if(/\.nif$/i.test(f.name))continue;
     else{const k=assetPath(f.assetPath||f.webkitRelativePath||f.name);if(files.has(k))URL.revokeObjectURL(files.get(k));files.set(k,URL.createObjectURL(f));tex++}
   }
   if(modelFile){
@@ -1481,6 +1482,12 @@ async function importFiles(list,libId){
       for(const f of savedAnims)if(!seen.has(fileIdentity(f))){extra.push(f);seen.add(fileIdentity(f))}
       if(extra.length)await addAnims(extra,true,true);
       await libRecord(orig,modelFile,prior?.id,prior?suppliedList.filter(f=>f!==modelFile&&(!/\.(blend|fbx|glb|gltf)$/i.test(f.name)||extra.includes(f))):orig,key);
+      const ref=resume&&ranniSessionFeatures(checkpoint)?.xp32Reference;
+      if(ref&&isRanniModel(model)){
+        const f=list.find(f=>/\.nif$/i.test(f.name)&&fileIdentity(f)===ref);
+        if(f)await loadXP32(model,f);
+        else toast('Saved custom skeleton is unavailable; using the bundled reference.',4000);
+      }
     }finally{sessionBusy=false}
     finishModelSession(key,resume?checkpoint:null,fresh,prior?.clip);
     return true;
@@ -1523,12 +1530,14 @@ function snapshotPlayback(){
   return {kind:'rest'};
 }
 function saveModelSession(manual=false){
-  if(!sessionId||!model||sessionBusy||cine.on||rec||renderer.xr.isPresenting||live.on){if(manual)toast('Exit cinema, recording or live capture to save this session.');return false}
+  if(!sessionId||!model||sessionBusy||cine.on||rec||renderer.xr.isPresenting){if(manual)toast('Exit cinema, recording or VR to save this session.');return false}
   try{
-    const data={version:1,name:lastModel.name,savedAt:Date.now(),profile:sessionProfile(),
+    const tracking=live.on||liveStarting||liveBackgroundResume;
+    const view=savedView(tracking?sessions.get(sessionId):null,{camera:{position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov},playback:sessionCopy(snapshotPlayback())},tracking);
+    const data={version:SESSION_VERSION,name:lastModel.name,savedAt:Date.now(),profile:sessionProfile(),
       settings:modelSettings(S),physics:sessionCopy({soft:activeSoft(),phys:activePhys()}),
-      camera:{position:camera.position.toArray(),target:controls.target.toArray(),fov:camera.fov},
-      character:snapshotCharacter(),arms:isRanniModel(model)?{...S.ranniArms,phase:auxArms?.time??auxPhase}:null,playback:sessionCopy(snapshotPlayback())};
+      ...view,character:snapshotCharacter(),arms:isRanniModel(model)?{...S.ranniArms,phase:auxArms?.time??auxPhase}:null,
+      ranni:isRanniModel(model)?snapshotRanniFeatures(S,{active:moonlitScene?.active,manual:celestialManual,time:celestialTime,xp32Show:$('xp32Show').checked,xp32Reference}):null};
     const ok=sessions.put(sessionId,data);
     $('sessionStatus').textContent=ok?'Saved '+new Date(data.savedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'Could not save';
     if(ok){sessionWarned=false;if(manual)toast('Model session saved')}
@@ -1577,6 +1586,9 @@ function refreshSessionSettings(state){
   const profile=sessionProfile();
   if(state.profile===profile&&state.physics){const defaults=modelDefaults().physics;if(profile==='ranni')S.ranniPhysics=defaults;else {S.soft=defaults.soft;S.phys=defaults.phys}}
   restoreSettings(S,state,profile,activeSoft(),activePhys());
+  S.live={...DEF.live,...S.live};S.live.mode=liveMode(S.live.mode);S.live.upper=S.live.mode==='upper';
+  if(!['auto','performance','quality'].includes(S.previewQuality))S.previewQuality='auto';
+  $('previewQuality').value=S.previewQuality;previewPerformance.reset();resize();liveUI();vrUI();
   for(const el of document.querySelectorAll('input[data-k],select[data-k]')){
     const k=el.dataset.k;if(!(k in S))continue;
     if(el.type==='checkbox')el.checked=!!S[k];else if(S[k]!=null)el.value=S[k];
@@ -1584,6 +1596,29 @@ function refreshSessionSettings(state){
   // Refresh settings without broadcasting another model's physics over the link.
   rememberFX();try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}
   rebuildClips();applyAll();applyEnv();fx.apply(S.fx);fxTiles();fxDrawer();syncChips();physUI();softUI();glass.apply(S.fx.glass);
+}
+function restoreRanniSessionSettings(state){
+  const r=ranniSessionFeatures(state);if(!r)return null;
+  if(r.celestial)S.celestial=celestialSettings(r.celestial);
+  if(r.cloth)S.ranniCloth=clothSettings(r.cloth);
+  if(r.torso)S.ranniTorso=ranniTorsoSettings(r.torso);
+  if(typeof r.startupPose==='boolean')S.ranniStartupPose=r.startupPose;
+  if(typeof r.moonlitStartup==='boolean')S.ranniMoonlitStartup=r.moonlitStartup;
+  if(Object.hasOwn(r,'startupPlayback')){
+    if(r.startupPlayback&&typeof r.startupPlayback.kind==='string')S.celestialStartupPlayback=sessionCopy(r.startupPlayback);
+    else delete S.celestialStartupPlayback;
+  }
+  const startup=$('ranni-startup-pose');if(startup)startup.checked=S.ranniStartupPose;
+  const cloth=$('ranni-cloth-on');if(cloth){cloth.checked=S.ranniCloth.on;for(const k of ['clearance','puff','recovery']){const el=$('ranni-cloth-'+k);if(el){el.value=S.ranniCloth[k];el.oninput?.()}}}
+  syncTorsoControls();setupSceneEditor();
+  if(typeof r.xp32Show==='boolean')$('xp32Show').checked=r.xp32Show;
+  return r.scene;
+}
+function restoreSessionScene(sceneState){
+  if(!sceneState||typeof sceneState.active!=='boolean')return;
+  celestialManual=sceneState.active&&sceneState.manual===true;
+  setCelestialStage(sceneState.active);
+  if(sceneState.active&&Number.isFinite(sceneState.time))celestialTime=Math.max(0,sceneState.time);
 }
 function resetSessionPlayback(){
   if(isRanniModel(model)){startupHands?.restore();auxArms?.reset();torsoMotion?.reset();$('islaPose').value=''}
@@ -1621,7 +1656,8 @@ function finishModelSession(key,state,fresh=false,legacyClip){
   sessionBusy=true;
   let good=true;
   try{
-    if(state){if(isRanniModel(model)&&state.profile==='ranni'&&state.arms){S.ranniArms=ranniArmSettings(state.arms);auxPhase=Number.isFinite(state.arms.phase)?Math.max(0,state.arms.phase):0;if(auxArms)auxArms.time=auxPhase;syncArmControls()}refreshSessionSettings(state);good=restorePlayback(state.playback);restoreCharacter(state.character);
+    if(state){if(isRanniModel(model)&&state.profile==='ranni'&&state.arms){S.ranniArms=ranniArmSettings(state.arms);auxPhase=Number.isFinite(state.arms.phase)?Math.max(0,state.arms.phase):0;if(auxArms)auxArms.time=auxPhase;syncArmControls()}const sceneState=isRanniModel(model)?restoreRanniSessionSettings(state):null;refreshSessionSettings(state);good=restorePlayback(state.playback);restoreCharacter(state.character);restoreSessionScene(sceneState);
+      if(state.profile==='ranni'&&state.arms&&Number.isFinite(state.arms.phase)){auxPhase=Math.max(0,state.arms.phase);if(auxArms)auxArms.time=auxPhase}
       const c=state.camera;
       if(finiteVector(c?.position,3)&&finiteVector(c?.target,3)&&Number.isFinite(c.fov)&&c.fov>=10&&c.fov<=120){camera.position.fromArray(c.position);controls.target.fromArray(c.target);camera.fov=c.fov;camera.updateProjectionMatrix();controls.update()}
       jiggle?.reset();soft?.reset();poseUI();motionUI();labels();
@@ -1642,7 +1678,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)saveModelSe
 window.addEventListener('pagehide',()=>saveModelSession());
 window.reelSaveSession=()=>saveModelSession();
 let sessionSaveTimer;function scheduleModelSave(){clearTimeout(sessionSaveTimer);sessionSaveTimer=setTimeout(()=>saveModelSession(),250)}
-document.addEventListener('change',scheduleModelSave);document.addEventListener('click',scheduleModelSave);
+document.addEventListener('change',scheduleModelSave);document.addEventListener('input',scheduleModelSave);document.addEventListener('click',scheduleModelSave);
 controls.addEventListener('end',scheduleModelSave);
 
 // ---------- recent models library (IndexedDB, on this device) ----------
@@ -2239,7 +2275,7 @@ for(const [id,k] of [['vrDist','mirrorDist'],['vrSize','size']])$(id).addEventLi
 vrUI();
 
 // ---------- Live body capture (phone camera → model) ----------
-const live=new LiveCapture('./mp/');let liveFaceRig=null;
+const live=new LiveCapture('./mp/');let liveFaceRig=null,liveBackgroundResume=false,liveStarting=false;
 let liveRecT=null,liveKeys=[],liveLastK=0,livePipT=0,liveTakes=0,liveCalWas=false;
 function liveUI(){
   const L=S.live;$('liveMode').value=L.mode;$('liveCalTime').value=L.calTime;$('liveGuide').textContent=liveGuide(L.mode);$('liveFacing').value=L.facing;$('liveAcc').value=L.acc;$('liveMirror').checked=L.mirror;$('liveUpper').checked=L.upper;$('liveHead').checked=L.head;$('livePrev').checked=L.preview;
@@ -2272,7 +2308,7 @@ async function liveStart(){
   if(!model){toast('Open a model first');return}
   const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
   stopMotion(false);if(mixer){mixer.stopAllAction();action=null;paused=true;$('aPlay').textContent='Play'}
-  $('liveGo').disabled=true;$('liveCalibrate').disabled=true;$('liveStatus').textContent='Loading body and face trackers…';
+  liveStarting=true;$('liveGo').disabled=true;$('liveCalibrate').disabled=true;$('liveStatus').textContent='Loading body and face trackers…';
   try{
     await live.start({facing:S.live.facing,accuracy:S.live.acc,mirror:S.live.mirror,smooth:S.live.smooth,mode:S.live.mode});
     liveFrame(S.live.mode);toast(liveGuide(S.live.mode),4000);
@@ -2280,7 +2316,7 @@ async function liveStart(){
     live.stop();const n=e&&e.name;
     $('liveStatus').textContent=n==='NotAllowedError'||n==='SecurityError'?'Camera access was blocked. Allow camera for Reelbox and try again.':n==='NotFoundError'?'No camera found.':'Couldn’t start live body: '+(e&&e.message||e);
   }
-  $('liveGo').disabled=false;$('liveCalibrate').disabled=false;liveUI();
+  liveStarting=false;$('liveGo').disabled=false;$('liveCalibrate').disabled=false;liveUI();
 }
 function liveStop(){model?.character?.setLiveExpression?.(null);liveFaceRig?.restore();liveFaceRig=null;if(liveRecT!=null)liveRecStop();live.stop();if(poser&&poser.ok)poser.reset();$('liveStatus').textContent='Live body stopped.';liveUI()}
 function liveRecStop(){
@@ -2291,16 +2327,16 @@ function liveRecStop(){
   live.stop();liveUI();
   importMotions([{title:'Live take '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),duration:dur,keys}],'live camera');
 }
-$('liveGo').addEventListener('click',()=>live.on?liveStop():liveStart());
+$('liveGo').addEventListener('click',()=>{if(live.on)liveStop();else {saveModelSession();void liveStart()}});
 $('liveCalTime').addEventListener('change',e=>{S.live.calTime=+e.target.value;persist()});
-$('liveCalibrate').addEventListener('click',async()=>{if(!live.on)await liveStart();if(!live.on)return;if(liveRecT!=null){toast('Stop recording before calibration');return}live.beginCalibration(S.live.calTime);liveUI();toast(liveGuide(S.live.mode),4000)});
+$('liveCalibrate').addEventListener('click',async()=>{if(!live.on){saveModelSession();await liveStart()}if(!live.on)return;if(liveRecT!=null){toast('Stop recording before calibration');return}live.beginCalibration(S.live.calTime);liveUI();toast(liveGuide(S.live.mode),4000)});
 $('liveMode').addEventListener('change',async e=>{S.live.mode=liveMode(e.target.value);S.live.upper=S.live.mode==='upper';persist();if(live.on){liveStop();await liveStart()}else liveUI()});
 $('liveRec').addEventListener('click',()=>{if(!live.on)return;if(liveRecT!=null)liveRecStop();else{liveKeys=[];liveLastK=0;liveRecT=performance.now();liveUI()}});
 for(const [id,k] of [['liveFacing','facing'],['liveAcc','acc']])$(id).addEventListener('change',async e=>{S.live[k]=e.target.value;persist();if(live.on){live.stop();await liveStart()}});
 for(const [id,k] of [['liveMirror','mirror'],['liveHead','head'],['livePrev','preview']])$(id).addEventListener('change',e=>{S.live[k]=e.target.checked;persist();liveOpts();liveUI()});
 $('liveUpper').addEventListener('change',async e=>{S.live.mode=e.target.checked?'upper':'full';S.live.upper=e.target.checked;persist();if(live.on){liveStop();await liveStart()}else liveUI()});
 $('liveSmooth').addEventListener('input',e=>{S.live.smooth=+e.target.value;persist();liveOpts();liveUI()});
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&live.on)liveStop()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&live.on){liveBackgroundResume=true;liveStop()}else if(!document.hidden)liveBackgroundResume=false});
 liveUI();
 
 // ---------- XP32 skeleton reference ----------
@@ -2315,16 +2351,17 @@ async function loadXP32(obj,file){
    const nif=file?readNifSkeleton(await file.arrayBuffer()):await bundledXP32;
    if(token!==xp32LoadToken||model!==obj)return;
    const alignment=alignXP32ToRanni(nif,getPoser());
-   xp32Aligned=alignment;const springs=getJiggle().setReferenceAxes(alignment.axes);
+   xp32Aligned=alignment;xp32Reference=file?fileIdentity(file):null;const springs=getJiggle().setReferenceAxes(alignment.axes);
    // Enable independent secondary arms on first XP32 activation; keep later user overrides.
    if(!S.xp32AutoArmsConfigured){S.ranniArms=ranniArmSettings({...S.ranniArms,on:true,mode:'independent',poseL:'auto',poseR:'auto'});S.xp32AutoArmsConfigured=true;syncArmControls();persist()}
    removeXP32Overlay();xp32Overlay=createXP32Overlay(alignment);scene.add(xp32Overlay);
    $('xp32Status').textContent=(file?.name||'skeletonbeast_female.nif')+' · '+alignment.pairs.length+' mapped joints · '+springs+' linked pectoral springs. Ranni bind pivots retained.';
+   return true;
  }catch(e){if(token===xp32LoadToken&&model===obj)$('xp32Status').textContent='XP32 reference: '+e.message+(xp32Aligned?' (previous reference retained)':'');}
 }
 function updateXP32Overlay(){if(xp32Overlay){xp32Overlay.visible=$('xp32Show').checked&&!rec&&!cine.on;if(xp32Overlay.visible){model.updateMatrixWorld(true);xp32Overlay.userData.refresh()}}}
 $('xp32Import').addEventListener('click',()=>$('xp32File').click());
-$('xp32File').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)void loadXP32(model,f)});
+$('xp32File').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f){const obj=model;void (async()=>{if(await loadXP32(obj,f)&&obj===model){if(curLib)await libAppend('files',[f]);scheduleModelSave()}})()}});
 // ---------- Soft physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle){jiggle=new Jiggle(model,isRanniModel(model)?getPoser():null);if(xp32Aligned)jiggle.setReferenceAxes(xp32Aligned.axes)}return jiggle}

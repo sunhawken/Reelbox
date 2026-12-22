@@ -1,6 +1,7 @@
 // Compact, local-only model checkpoints. Model bytes and texture blobs stay in Recent.
-export const SESSION_KEY='reelbox_model_sessions_v1';
-export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx'];
+export const SESSION_KEY='reelbox_model_sessions_v1'; // retained for in-place migration
+export const SESSION_VERSION=2;
+export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','live','vr'];
 const MAX_COUNT=32,MAX_CHARS=1500000;
 export const copy=v=>JSON.parse(JSON.stringify(v));
 const record=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -16,9 +17,31 @@ export function modelFingerprint(buf){
 }
 export const validKey=k=>typeof k==='string'&&/^m1-[0-9a-z]+-[a-f0-9]{16}$/.test(k);
 export function validSession(s){
-  return record(s)&&s.version===1&&Number.isFinite(s.savedAt)&&typeof s.name==='string'&&record(s.settings)&&record(s.playback)&&Number.isFinite(s.savedAt)&&['ranni','generic'].includes(s.profile);
+  return record(s)&&[1,SESSION_VERSION].includes(s.version)&&Number.isFinite(s.savedAt)&&typeof s.name==='string'&&record(s.settings)&&record(s.playback)&&Number.isFinite(s.savedAt)&&['ranni','generic'].includes(s.profile);
 }
-export function modelSettings(S){return copy(Object.fromEntries(SESSION_SETTINGS.filter(k=>k in S).map(k=>[k,S[k]])))}
+export function modelSettings(S){
+ const data=copy(Object.fromEntries(SESSION_SETTINGS.filter(k=>k in S).map(k=>[k,S[k]])));
+ // HTML selects produce strings; use a consistent texture limit type.
+ if(data.texMax!=null)data.texMax=Number(data.texMax);
+ return data;
+}
+// Scene presets are a shared user collection (already stored by Settings &
+// Backup), not copied into every checkpoint. Save the active scene itself.
+export function snapshotRanniFeatures(S,runtime={}){
+ return copy({celestial:S.celestial,cloth:S.ranniCloth,torso:S.ranniTorso,
+  startupPose:!!S.ranniStartupPose,moonlitStartup:!!S.ranniMoonlitStartup,
+  startupPlayback:record(S.celestialStartupPlayback)?S.celestialStartupPlayback:null,
+  scene:{active:!!runtime.active,manual:!!runtime.manual,time:Number.isFinite(runtime.time)?Math.max(0,runtime.time):0},
+  xp32Show:!!runtime.xp32Show,xp32Reference:typeof runtime.xp32Reference==='string'?runtime.xp32Reference.slice(0,1024):null});
+}
+export function ranniSessionFeatures(state){
+ return state?.profile==='ranni'&&record(state.ranni)?state.ranni:null;
+}
+// Never serialize camera imagery, raw landmarks or calibration references.
+// Saving settings while the tracker is open retains the last normal view.
+export function savedView(previous,current,live){
+ return live&&previous?.camera&&previous?.playback?{camera:copy(previous.camera),playback:copy(previous.playback)}:current;
+}
 // Overlay only known typed values. Physics includes user-created per-group numeric tuning fields.
 export function overlay(base,patch,extra=false){
   if(!record(base)||!record(patch))return copy(base);

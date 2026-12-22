@@ -60,8 +60,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 66
-          VERSION_NAME: 1.0.54-slim-preset
+          VERSION_CODE: 67
+          VERSION_NAME: 1.0.55-save-state
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -91,8 +91,8 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.54-slim-preset-66
-          name: Reelbox Android 1.0.54 - Slim proportions (Build 66)
+          tag_name: v1.0.55-save-state-67
+          name: Reelbox Android 1.0.55 - Expanded save state (Build 67)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
@@ -121,5 +121,6 @@ jobs:
             Smooth radial ripple phase no longer follows individual triangle edges. Fitted fabric interpolates surface weights instead of snapping to the nearest vertex. Welded, area-weighted normal corrections reduce faceted shading with all existing ripple controls retained.
             Adds a reversible Curvy silhouette preset with bounded waist, hip and upper-leg morphs on compatible rigged body and fitted stocking meshes. Original proportions, source morphs, rig, skin effects and existing controls remain available; selection is saved per model.
             Adds a separate Slim body proportion option with a substantially narrower torso, hips and upper legs and a reduced upper-torso depth. Original and Curvy remain fully selectable; body presets are mutually exclusive.
+            Extends per-model checkpoints to version 2 while reading existing version 1 saves. Saves active celestial scene, timing and startup playback, garment and torso settings, XP32 overlay, preview performance, texture and recording choices, live-tracking configuration and existing character presets, effects, physics, camera and animation. Camera imagery and raw calibration landmarks are not persisted.
             Previous Android, Windows and Quest releases are unchanged.
             Regression tests cover procedural arms, reversible source masks, named spring chain calibration, and six-direction response. Original Blender source mask topology has been verified; physical Android rendering, motion, mesh intersections and FPS are not verified.
