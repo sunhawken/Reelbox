@@ -873,9 +873,9 @@ function setupCharacter(){
     resets.push(()=>{S.ranniTorso=ranniTorsoSettings(null);torsoMotion?.reset();syncTorsoControls();persist()});
   }
   if(profile.name==='RANNI'){
-    const heading=add('div','Independent lower arms');heading.className='lbl';
+    const heading=add('div','Auto Arms · procedural animation');heading.className='lbl';
     const row=add('label','');row.className='tog';
-    const check=add('input','',row);check.id='ranni-arm-on';check.type='checkbox';check.checked=S.ranniArms.on;row.append(' Autonomous movement');
+    const check=add('input','',row);check.id='ranni-arm-on';check.type='checkbox';check.checked=S.ranniArms.on;row.append(' Autonomous movement and collision learning');
     check.onchange=()=>{S.ranniArms.on=check.checked;persist()};
     const choices=(key,title,items)=>{
       const label=add('label',title);label.className='lbl';label.htmlFor='ranni-arm-'+key;
@@ -884,14 +884,14 @@ function setupCharacter(){
       el.value=S.ranniArms[key];el.onchange=()=>{S.ranniArms[key]=el.value;persist()};
     };
     choices('mode','Animation interaction',[['adaptive','Adaptive · honor keyed lower arms'],['independent','Independent · pose over any animation'],['animation','Follow authored animation']]);
-    for(const side of ['L','R'])choices('pose'+side,side==='L'?'Left lower arm pose':'Right lower arm pose',[['auto','Auto poses'],['animation','Follow animation'],...Object.entries(ARM_POSES).map(([k,v])=>[k,v.label])]);
+    for(const side of ['L','R'])choices('pose'+side,side==='L'?'Left lower arm pose':'Right lower arm pose',[['auto','Procedural animation'],['animation','Follow animation'],...Object.entries(ARM_POSES).map(([k,v])=>[k,v.label])]);
     for(const [key,title,min,max,step] of [['amount','Independence',0,1,.05],['speed','Motion speed',.15,2,.05],['reactivity','Body responsiveness',0,1,.05],['clearance','Collision clearance',.6,2,.05],['hold','Pose hold (seconds)',2.5,10,.5]]){
       const label=add('label','');label.className='lbl';label.htmlFor='ranni-arm-'+key;add('span',title,label);const out=add('span','',label);
       const el=add('input','');el.type='range';el.id='ranni-arm-'+key;el.min=min;el.max=max;el.step=step;el.value=S.ranniArms[key];
       const display=()=>out.textContent=Number(el.value).toFixed(2)+'×';display();
       el.oninput=()=>{S.ranniArms[key]=+el.value;display();persist()};
     }
-    add('p','Independent gestures are held and blended. Adaptive mode yields to authored lower-arm motion; select a specific pose to override that arm.').className='note';
+    add('p','Auto generates independent gestures during animation playback and learns safer arm paths for this session. Adaptive mode blends with keyed lower arms; Follow animation preserves their authored motion.').className='note';
     const status=add('p','');status.id='ranni-arm-status';status.className='note';
     resets.push(()=>{S.ranniArms=ranniArmSettings(null);syncArmControls();persist()});
   }

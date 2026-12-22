@@ -1,10 +1,11 @@
 // Independent secondary-arm layer for Ranni's actual lower deformation chains.
 // Operates on the current pose, preserves limb lengths and never runs on Nano.
 import * as THREE from 'three';
-import {ARM_POSES,nextIntent,sampleIntent,clipArmCoverage} from './ranni-arm-intents.js';
+import {ARM_POSES,nextIntent,sampleIntent,proceduralGesture,clipArmCoverage} from './ranni-arm-intents.js';
 export {ARM_POSES,clipArmCoverage,specArmCoverage} from './ranni-arm-intents.js';
 import {calibrateHandContacts,handContactTarget} from './ranni-arm-contact.js';
 import {measureTorso,torsoObstacles,ellipsoidGap} from './ranni-torso-clearance.js';
+import {armCapsules,armCollision,predictChain,ArmLearner,armContext,routeIsSafer} from './ranni-arm-learning.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,clearance:1,hold:4.6,mode:'independent',poseL:'auto',poseR:'auto'};
@@ -41,7 +42,9 @@ export function dampArmDirection(current,goal,target,dt,speed){
  return soften(current,target,b,dt*(.75+speed*1.05));
 }
 function collision(chain,obstacles,H,clearance,contact=null){
- let penalty=0,closest=Infinity;
+ const arms=armCollision(chain,obstacles.filter(o=>o.arm),H,clearance);
+ let {penalty,closest}=arms;
+ obstacles=obstacles.filter(o=>!o.arm);
  for(let j=0;j<2;j++)for(let i=0;i<=5;i++){
   // Both lower shoulders are attached to the torso; don't count the joint itself.
   const t=j===0?.27+.73*i/5:i/5,p=chain[j].clone().lerp(chain[j+1],t);
@@ -89,7 +92,7 @@ function segmentTransform(b,oldPivot,newPivot,oldDir,newDir,previousDir,state,ke
 }
 export class RanniArms{
  constructor(P){
-  this.P=P;this.model=P?.model;this.ok=false;this.stored=[];this.time=0;this.lastHip=null;this.velocity=new V();this.previous={};this.clearance={L:0,R:0};this.intents={};this.authorship={L:0,R:0};this.poseNames={L:'relaxed',R:'relaxed'};this.clipCache=new WeakMap();this.boneSides=new Map();
+  this.P=P;this.model=P?.model;this.ok=false;this.stored=[];this.time=0;this.lastHip=null;this.velocity=new V();this.previous={};this.clearance={L:0,R:0};this.intents={};this.authorship={L:0,R:0};this.poseNames={L:'relaxed',R:'relaxed'};this.clipCache=new WeakMap();this.boneSides=new Map();this.learner={L:new ArmLearner(),R:new ArmLearner()};this.primaryHistory=null;this.motionContext=null;
   if(!P?.ranni||!P.ok)return;
   const find=k=>P.bones.find(b=>b.name===P.found[k]);
   this.chest=find('chest');this.hip=find('hips');this.head=find('head');
@@ -122,7 +125,7 @@ export class RanniArms{
   if(this.stored.length)this.model.updateMatrixWorld(true);
   this.stored=[];
  }
- reset(){this.restore();this.previous={};this.intents={};this.fingerState=new WeakMap();this.authorship={L:0,R:0};this.lastHip=null;this.velocity.set(0,0,0)}
+ reset(){this.restore();this.previous={};this.intents={};this.fingerState=new WeakMap();this.authorship={L:0,R:0};this.lastHip=null;this.velocity.set(0,0,0);this.primaryHistory=null;this.motionContext=null;this.learner={L:new ArmLearner(),R:new ArmLearner()}}
  coverage(clip){if(!clip)return {L:0,R:0};if(!this.clipCache.has(clip))this.clipCache.set(clip,clipArmCoverage(clip,this.boneSides));return this.clipCache.get(clip)}
  step(dt,config,context={}){
   if(!this.ok)return;
@@ -144,27 +147,34 @@ export class RanniArms{
   for(const side of ['L','R']){const leg=this.legs[side];if(leg.every(Boolean)){const [a,b,c]=leg.map(pos);body.push({a,b,r:H*.048,body:true},{a:b,b:c,r:H*.034,body:true})}}
   const current={},primary={};
   for(const side of ['L','R']){current[side]=this.chains[side].lower.map(pos);primary[side]=this.chains[side].upper.map(pos)}
-  const final={},transforms=new Map(),contacts={};
+  const clip=String(context.name||'');
+   const previousPrimary=clip===this.motionContext&&dt>0&&dt<=.12?this.primaryHistory:null;
+   const history=previousPrimary&&['L','R'].every(s=>primary[s].every((p,i)=>p.distanceTo(previousPrimary[s][i])<.18*H))?previousPrimary:null;
+   const predicted=['L','R'].flatMap(s=>armCapsules(predictChain(primary[s],history?.[s],dt,.12,H),H));
+   this.primaryHistory=primary;this.motionContext=clip;
+   const final={},transforms=new Map(),contacts={};
   for(const side of ['L','R']){
    const sign=side==='L'?1:-1,out=left.clone().multiplyScalar(sign),a=current[side][0],old=current[side],main=primary[side],
      l1=a.distanceTo(old[1]),l2=old[1].distanceTo(old[2]);
    if(l1<H*.015||l2<H*.015){final[side]=old;continue}
-   const obstacles=body.slice();
+   const obstacles=body.slice(),otherCapsules=[];
    for(const s of ['L','R']){
     const u=primary[s];
-    obstacles.push({a:u[0],b:u[1],r:H*.029},{a:u[1],b:u[2],r:H*.026},
-      {a:u[2],b:u[2].clone().addScaledVector(u[2].clone().sub(u[1]).normalize(),H*.055),r:H*.032});
+    obstacles.push(...armCapsules(u,H));
     if(s!==side){
      const oldOther=this.previous[s],aOther=current[s][0],eOther=oldOther?aOther.clone().addScaledVector(oldOther.u.clone().applyQuaternion(rot),aOther.distanceTo(current[s][1])):null;
-     const q=final[s]||(eOther?[aOther,eOther,eOther.clone().addScaledVector(oldOther.f.clone().applyQuaternion(rot),current[s][1].distanceTo(current[s][2]))]:current[s]);obstacles.push({a:q[0],b:q[1],r:H*.025},{a:q[1],b:q[2],r:H*.025});
+     const q=final[s]||(eOther?[aOther,eOther,eOther.clone().addScaledVector(oldOther.f.clone().applyQuaternion(rot),current[s][1].distanceTo(current[s][2]))]:current[s]);otherCapsules.push(...armCapsules(q,H,true));obstacles.push(...otherCapsules);
     }
    }
-   const t=this.time+(side==='L'?0:2.17),gesture=main[2].clone().sub(main[0]),speed=this.velocity.dot(front)/H;
+   const armObstacles=obstacles.filter(o=>o.arm);
+    const midObstacles=history?['L','R'].flatMap(s=>armCapsules(primary[s].map((p,i)=>p.clone().lerp(history[s][i],.5)),H)).concat(otherCapsules):armObstacles;
+    const t=this.time+(side==='L'?0:2.17),gesture=main[2].clone().sub(main[0]),speed=this.velocity.dot(front)/H;
    const energy=Math.min(1,this.velocity.length()/Math.max(H,.001)*2+(context.activity||0));
    const choice=cfg['pose'+side],auth=context.authored?.[side]??0;
    this.authorship[side]+=(auth-this.authorship[side])*(1-Math.exp(-d*3.2));
-   const intent=this.intents[side]=nextIntent(this.intents[side],this.time,side,choice,cfg.hold,energy,context.name||'');
-   const p=sampleIntent(intent,this.time);
+   const key=armContext(primary,a,out,up,front,H,clip),learner=this.learner[side];
+   const intent=this.intents[side]=nextIntent(this.intents[side],this.time,side,choice,cfg.hold,energy,clip,n=>learner.cost(key,'pose:'+n));
+   const p=proceduralGesture(sampleIntent(intent,this.time),intent,this.time,side,energy);
    const follow=!cfg.on||cfg.mode==='animation'||choice==='animation'||cfg.amount<=.001;
    const weight=follow?0:cfg.amount*(cfg.mode==='adaptive'&&choice==='auto'?1-.72*this.authorship[side]:1);
    this.poseNames[side]=follow?'animation':intent.name;
@@ -178,19 +188,21 @@ export class RanniArms{
    const oldAxis=old[2].clone().sub(a).normalize();
    const basePole=old[1].clone().sub(a).projectOnPlane(oldAxis);
    if(basePole.lengthSq()<1e-9)basePole.copy(out);basePole.normalize();
-   let best=null,bestScore=Infinity,bestId=0,id=-1;
+   let best=null,bestScore=Infinity,bestId=0,id=-1,escape=null,escapePenalty=Infinity,selectedLoss=0;
    const prev=this.previous[side];
    if(follow&&!prev){final[side]=old;continue}
    // Authored lower chains can be used exactly when requested. In the
    // active layer, vary both wrist and elbow pole to route around obstacles.
-   const contactOptions=[[0,0,0,0],[0,0,0,.9],[0,0,0,-.9],[0,0,0,1.6],[0,0,0,-1.6],[.014,0,.018,.8],[.014,0,-.012,-.8],[.026,-.015,.015,0],[.05,-.035,.025,.45]];
+   const contactOptions=[[0,0,0,0],[0,0,0,.9],[0,0,0,-.9],[0,0,0,1.6],[0,0,0,-1.6],[.014,0,.018,.8],[.014,0,-.012,-.8],[.026,-.015,.015,0],[.05,-.035,.025,.45],[.10,-.14,-.08,-1.3],[.06,-.18,.08,1.3]];
    if(follow)best=old;
-   else for(const [x,y,z,pf] of (contact&&contactMix>.3?contactOptions:[[0,0,0,0],[.035,0,0,0],[.075,-.025,.04,0],[.055,-.04,-.04,0],[.1,.035,-.03,0],[.03,-.06,.08,0],[.09,-.07,.06,0],[.105,-.015,-.09,0],[.04,-.08,-.09,0],[.12,-.08,.03,0],[.055,.03,.1,0],[.02,-.035,.06,.6],[.045,.015,-.025,-.65],[.07,-.08,-.03,.75]])){
+   else for(const [x,y,z,pf] of (contact&&contactMix>.3?contactOptions:[[0,0,0,0],[.035,0,0,0],[.075,-.025,.04,0],[.055,-.04,-.04,0],[.1,.035,-.03,0],[.03,-.06,.08,0],[.09,-.07,.06,0],[.105,-.015,-.09,0],[.04,-.08,-.09,0],[.12,-.08,.03,0],[.055,.03,.1,0],[.02,-.035,.06,.6],[.045,.015,-.025,-.65],[.07,-.08,-.03,.75],[.10,-.14,-.08,-1.3],[.05,-.19,.01,1.3],[.08,.025,.12,1.5],[.14,-.09,-.12,-1.5]])){
     id++;const goal=desired.clone().addScaledVector(out,H*x).addScaledVector(up,H*y).addScaledVector(front,H*z);
     const pole=basePole.clone().lerp(out.clone().multiplyScalar(p.pole[0]).addScaledVector(front,p.pole[2]+pf).addScaledVector(up,p.pole[1]).normalize(),weight).normalize();
     if(pole.lengthSq()<.01)pole.copy(out);
     const chain=solveArm(a,goal,l1,l2,pole),c=collision(chain,obstacles,H,cfg.clearance,contact);
-    const travel=prev?chain[2].clone().sub(a).applyQuaternion(inv).distanceToSquared(prev.u.clone().multiplyScalar(l1).addScaledVector(prev.f,l2))/(H*H):0;
+    const forecast=armCollision(chain,predicted,H,cfg.clearance);
+     if(c.penalty<escapePenalty){escapePenalty=c.penalty;escape=chain}
+     const travel=prev?chain[2].clone().sub(a).applyQuaternion(inv).distanceToSquared(prev.u.clone().multiplyScalar(l1).addScaledVector(prev.f,l2))/(H*H):0;
     // Look ahead through a short eased transition, penalizing routes that
     // cross a primary arm even when the final target itself is clear.
     let path=0;
@@ -200,10 +212,15 @@ export class RanniArms{
       const e=a.clone().addScaledVector(pu.clone().lerp(u,mix).normalize(),l1);
       const w=e.clone().addScaledVector(pf.clone().lerp(f,mix).normalize(),l2);
       path+=collision([a,e,w],obstacles,H,cfg.clearance,contact).penalty;
+       path+=armCollision([a,e,w],predicted,H,cfg.clearance).penalty*.6;
      }
     }
-    const score=c.penalty*650+path*230+chain[2].distanceToSquared(desired)/(H*H)*(contact?9:1)+travel*.28+(prev&&id!==prev.id?.006:0);
-    if(score<bestScore){best=chain;bestScore=score;bestId=id}
+    const loss=Math.min(1,c.penalty*180+forecast.penalty*80+path*65);
+     const action=intent.name+':'+(contact&&contactMix>.3?'contact:':'free:')+id;
+     const learned=learner.cost(key,action);
+     learner.learn(key,action,loss);
+     const score=(c.penalty>1e-9?2:0)+c.penalty*1400+forecast.penalty*340+path*420+learned*.10+chain[2].distanceToSquared(desired)/(H*H)*(contact?9:1)+travel*.28+(prev&&id!==prev.id?.006:0);
+    if(score<bestScore){best=chain;bestScore=score;bestId=id;selectedLoss=loss}
    }
    if(!best){final[side]=old;continue}
    const gu=best[1].clone().sub(best[0]).applyQuaternion(inv).normalize();
@@ -223,11 +240,21 @@ export class RanniArms{
    // A smooth interpolant can still cross a body obstacle. Do not advance
    // an autonomous chain into a deeper intersection along that transition.
    if(!follow){
-    const strict=obstacles.filter(o=>o.strict),before=fromDirections(beforeU,beforeF),prior=collision(before,strict,H,cfg.clearance),after=collision(best,strict,H,cfg.clearance);
-    if(after.penalty>prior.penalty+1e-8){
+    const strict=obstacles.filter(o=>o.strict||o.arm),before=fromDirections(beforeU,beforeF),prior=collision(before,strict,H,cfg.clearance),after=collision(best,strict,H,cfg.clearance);
+    const safe=c=>routeIsSafer(before,c,armObstacles,H,cfg.clearance,midObstacles)&&collision(c,strict,H,cfg.clearance).penalty<=prior.penalty+1e-8;
+    if(after.penalty>prior.penalty+1e-8||!safe(best)){
      const nextU=state.u.clone(),nextF=state.f.clone();let chosen=false;
-     for(const mix of [.5,.25,.125]){state.u.copy(beforeU).lerp(nextU,mix).normalize();state.f.copy(beforeF).lerp(nextF,mix).normalize();const c=fromDirections(state.u,state.f);if(collision(c,strict,H,cfg.clearance).penalty<=prior.penalty+1e-8){best=c;chosen=true;break}}
+     for(const mix of [.5,.25,.125]){state.u.copy(beforeU).lerp(nextU,mix).normalize();state.f.copy(beforeF).lerp(nextF,mix).normalize();const c=fromDirections(state.u,state.f);if(safe(c)){best=c;chosen=true;break}}
      if(!chosen){state.u.copy(beforeU);state.f.copy(beforeF);best=before}
+      // A moving primary arm can leave the last valid pose obstructed.
+      // Prefer a faster outward recovery only if the actual route improves.
+      if(prior.penalty>1e-9&&escape){
+       const eu=escape[1].clone().sub(a).applyQuaternion(inv).normalize(),ef=escape[2].clone().sub(escape[1]).applyQuaternion(inv).normalize();
+       for(const m of [.25,.12]){
+        const u=beforeU.clone().lerp(eu,m).normalize(),f=beforeF.clone().lerp(ef,m).normalize(),c=fromDirections(u,f);
+        if(safe(c)&&collision(c,strict,H,cfg.clearance).penalty<collision(best,strict,H,cfg.clearance).penalty-1e-9){state.u.copy(u);state.f.copy(f);best=c;break}
+       }
+      }
     }
    }
    state.release=follow?(state.release||0)+d:0;
@@ -235,7 +262,9 @@ export class RanniArms{
      delete this.previous[side];final[side]=old;continue;
    }
    this.previous[side]=state;
-   this.clearance[side]=collision(best,obstacles,H,cfg.clearance,contact).closest;
+   const resolved=collision(best,obstacles,H,cfg.clearance,contact);
+    this.clearance[side]=resolved.closest;
+    if(!follow)learner.learn(key,'pose:'+intent.name,Math.min(1,selectedLoss+resolved.penalty*200));
    final[side]=best;
    const t1=segmentTransform(this.chains[side].lower[0],old[0],best[0],old[1].clone().sub(old[0]),best[1].clone().sub(best[0]),beforeU,state,'upperQ',rot,inv,d,cfg.speed);
    const t2=segmentTransform(this.chains[side].lower[1],old[1],best[1],old[2].clone().sub(old[1]),best[2].clone().sub(best[1]),beforeF,state,'foreQ',rot,inv,d,cfg.speed);

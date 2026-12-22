@@ -24,7 +24,7 @@ export function sampleIntent(s,time){
  const f=ease((time-s.start)/s.duration);
  return f<=0?s.from:f>=1?ARM_POSES[s.name]:combine(s.from,ARM_POSES[s.name],f);
 }
-export function nextIntent(previous,time,side,choice='auto',hold=4.6,energy=0,context=''){
+export function nextIntent(previous,time,side,choice='auto',hold=4.6,energy=0,context='',learned=null){
  const slot=Math.floor((time+(side==='R'?hold*.45:0))/hold);
  const manual=Object.hasOwn(ARM_POSES,choice);
  const list=energy>.58||/run|jog|jump|sprint/i.test(context)?agile:energy>.28||/walk|dance|catwalk/i.test(context)?active:calm;
@@ -32,6 +32,17 @@ export function nextIntent(previous,time,side,choice='auto',hold=4.6,energy=0,co
  // a pose boundary, not every frame as the body moves.
  let name=manual?choice:list[((slot*(side==='L'?5:7)+(side==='L'?0:3))%list.length+list.length)%list.length];
  if(!manual&&previous?.slot===slot&&previous.choice===choice)return previous;
+ if(!manual&&learned){
+  // Prefer gestures that have actually cleared the current animated pose;
+  // small deterministic variation keeps exploring rather than getting stuck.
+  let best=Infinity;
+  const offset=list.indexOf(name);
+  for(let i=0;i<list.length;i++){
+   const n=list[(i+offset)%list.length];
+   const cost=learned(n)+i*.022+(n===previous?.name?0.035:0);
+   if(cost<best){best=cost;name=n}
+  }
+ }
  if(previous?.choice===choice&&previous.name===name&&(manual||previous.slot===slot))return previous;
  const from=previous?sampleIntent(previous,time):ARM_POSES.relaxed;
  return {name,choice,slot,from,start:time,duration:Math.min(2.1,Math.max(.85,hold*.40))};
@@ -64,4 +75,19 @@ export function specArmCoverage(spec){
  const out={L:0,R:0};
  for(const s of ['L','R'])if(['upperArm2_','forearm2_','hand2_'].some(k=>spec?.[k+s]))out[s]=1;
  return out;
+}
+
+// A complete movement phrase, not just a held pose. The two arms use
+// different rhythms, with arcs, preparatory motion and a gentle return.
+export function proceduralGesture(p,intent,time,side,energy=0){
+ if(!intent||intent.choice!=='auto')return p;
+ const t=time-intent.start,phase=t*(1.35+energy*1.6)+(side==='R'?1.7:0);
+ const amp=(p.contactMix||0)>.5?0.12:1;
+ const express=['open','offer','reach','guard','balance','ready'].includes(intent.name)?1:.35;
+ const w=p.w.slice(),pole=p.pole.slice();
+ w[0]+=amp*express*.022*Math.sin(phase);
+ w[1]+=amp*express*.018*Math.sin(phase*1.37+.7);
+ w[2]+=amp*express*.026*Math.sin(phase*.83+1.1);
+ pole[2]+=amp*express*.14*Math.sin(phase+.4);
+ return {...p,w,pole,wrist:p.wrist+amp*express*.10*Math.sin(phase*.85)};
 }
