@@ -76,22 +76,65 @@ export function prepareRanni(model){
 }
 // Blend each user-controlled expression on top of the saved shape. The
 // converter's deltas start from the saved frame, not from a generic face.
-export function makeRanniExpressions(profile){
-  const available=MORPH_GROUPS.filter(([, ,names])=>names.some(n=>profile.morphs?.has(n)));
+// A frame-safe, asymmetric blink: close quickly, briefly reach full
+// closure, and reopen more slowly. Deterministic interval variation avoids
+// a mechanical fixed rhythm. Full closure is rendered at least once.
+export function makeBlinkClock(){
+ let phase='rest',elapsed=0,interval=.9,count=0,double=false;
+ const smooth=x=>{const t=Math.max(0,Math.min(1,x));return t*t*(3-2*t)};
+ return {reset(){phase='rest';elapsed=0;interval=.9;count=0;double=false},step(dt){
+  elapsed+=Math.max(0,Math.min(.25,dt||0));
+  if(phase==='rest'){
+   if(elapsed>=interval){phase='close';elapsed=0}
+   return 0;
+  }
+  if(phase==='close'){
+   if(elapsed>=.09){phase='hold';elapsed=0;return 1}
+   return smooth(elapsed/.09);
+  }
+  if(phase==='hold'){
+   if(elapsed>=.065){phase='open';elapsed=0}
+   return 1;
+  }
+  if(elapsed<.145)return 1-smooth(elapsed/.145);
+  phase='rest';elapsed=0;
+  if(!double&&++count%5===0){double=true;interval=.18}
+  else{double=false;interval=2.65+((count*1.618)%1)*2.0}
+  return 0;
+ }};
+}
+export function makeRanniExpressions(profile,rig=null){
+  const available=MORPH_GROUPS.filter(([id,,names])=>names.some(n=>profile.morphs?.has(n))||(id==='blinkL'&&rig?.sides.has('L'))||(id==='blinkR'&&rig?.sides.has('R')));
   const values=new Map(available.map(([id])=>[id,0]));
-  let clock=0,auto=false;
-  const write=(name,weight)=>{
-    for(const t of profile.morphs.get(name)||[])t.mesh.morphTargetInfluences[t.index]=t.base+(1-t.base)*weight;
+  const clock=makeBlinkClock(),saved=new Map();let auto=false,pulse=0;
+  const restore=()=>{
+    rig?.restore();
+    for(const [t,s] of saved)if(t.mesh.morphTargetInfluences[t.index]===s.after)t.mesh.morphTargetInfluences[t.index]=s.base;
+    saved.clear();
   };
-  const apply=dt=>{
-    clock=(clock+Math.min(Math.max(dt||0,0),.25))%4.6;
-    const pulse=auto?Math.max(0,1-Math.abs(clock-4.3)/.13):0;
-    for(const [id,,names] of available){
-      const w=Math.max(values.get(id)||0, /^(blinkL|blinkR)$/.test(id)?pulse:0);
-      for(const n of names)write(n,w);
+  const write=(name,weight)=>{
+    for(const t of profile.morphs.get(name)||[]){
+      if(weight<=0)continue;
+      const old=t.mesh.morphTargetInfluences[t.index],base=Math.max(t.base,old),after=base+(1-base)*weight;
+      saved.set(t,{base:old,after});t.mesh.morphTargetInfluences[t.index]=after;
     }
   };
+  const apply=dt=>{
+    restore();
+    if(auto&&dt>0)pulse=clock.step(dt);
+    else if(!auto)pulse=0;
+    let left=0,right=0;
+    for(const [id,,names] of available){
+      const blink=/^blink[LR]$/.test(id),w=Math.max(values.get(id)||0,blink||id==='ghostBlink'?pulse:0);
+      if(id==='blinkL')left=w;if(id==='blinkR')right=w;
+      // The original facs_cbs shape is a corrective; use it together
+      // with the actual bone closure without exaggerating its movement.
+      const correction=blink&&rig?.sides.has(id.at(-1))?.55:1;
+      for(const n of names)write(n,w*correction);
+    }
+    rig?.apply(left,right);
+  };
   return {available,set(id,w){if(values.has(id)){values.set(id,Math.max(0,Math.min(1,Number(w)||0)));apply(0)}},
-    setAuto(on){auto=!!on;clock=0;apply(0)},apply,
-    reset(){auto=false;clock=0;for(const k of values.keys())values.set(k,0);apply(0)}};
+    setAuto(on){auto=!!on;clock.reset();pulse=0;apply(0)},restore,apply,
+    reset(){auto=false;clock.reset();pulse=0;for(const k of values.keys())values.set(k,0);apply(0)}};
 }

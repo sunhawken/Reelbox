@@ -52,8 +52,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 41
-          VERSION_NAME: 1.0.35-ranni-smooth
+          VERSION_CODE: 42
+          VERSION_NAME: 1.0.35-ranni-poses
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then

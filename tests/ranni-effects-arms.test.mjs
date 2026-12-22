@@ -83,3 +83,29 @@ test('Ranni CPU deformation changes the actual skinned point and restores origin
  assert.ok(Math.abs(g.attributes.position.getX(0)-.03)<1e-6);
  assert.equal(g.attributes.position.getY(1),1);cpu.restore();assert.equal(g.attributes.position.getX(0),0);
 });
+
+test('Ranni arm pose scheduler creates independent held and eased gestures',async()=>{
+ const {ARM_POSES,nextIntent,sampleIntent,clipArmCoverage,specArmCoverage}=await import('../app/src/main/assets/www/lib/ranni-arm-intents.js');
+ let L=null,R=null;const left=new Set(),right=new Set();
+ for(let i=0;i<360;i++){
+  let t=i/10;L=nextIntent(L,t,'L','auto',4,0,'idle');R=nextIntent(R,t,'R','auto',4,0,'idle');left.add(L.name);right.add(R.name);
+ }
+ assert.ok(left.size>=5);assert.ok(right.size>=5);
+ const chosen=nextIntent(L,36,'L','guard',4,0),before=sampleIntent(L,36),first=sampleIntent(chosen,36);
+ assert.deepEqual(first.w,before.w);assert.deepEqual(sampleIntent(chosen,40).w,ARM_POSES.guard.w);
+ assert.deepEqual(clipArmCoverage({tracks:[{name:'DEF-upper_arm.L.002.quaternion'},{name:'DEF-upper_arm.R.quaternion'}]}),{L:1,R:0});
+ assert.deepEqual(clipArmCoverage({tracks:[{name:'fakeuuid.quaternion'}]},new Map([['fakeuuid','R']])),{L:0,R:1});
+ assert.deepEqual(clipArmCoverage({tracks:[{name:'DEF-upper_arm.L.002.quaternion'}],userData:{ranniArmCoverage:{L:0,R:0}}}),{L:0,R:0});
+ assert.deepEqual(specArmCoverage({forearm2_R:{dir:[0,1,0]}}),{L:0,R:1});
+ assert.equal(ranniArmSettings({poseL:'bogus'}).poseL,'auto');
+});
+test('eyelid bone closure is additive and fully reversible',async()=>{
+ const {RanniBlinkRig}=await import('../app/src/main/assets/www/lib/ranni-blink.js');
+ const model=new THREE.Group();
+ function bone(name,x){const b=new THREE.Bone();b.name=name;b.position.x=x;model.add(b);return b}
+ bone('eye.L',.04);bone('eye.R',-.04);
+ const u=bone('eyelidUpper.L',.04),l=bone('eyelidLower.L',.04),r=bone('eyelidUpper.R',-.04);
+ const rig=new RanniBlinkRig(model);const neutral=u.quaternion.clone();
+ rig.apply(1,0);assert.ok(u.quaternion.angleTo(neutral)>.4);assert.ok(l.quaternion.x<0&&u.quaternion.x>0);assert.ok(r.quaternion.equals(neutral));
+ const closed=u.quaternion.clone();rig.apply(1,0);assert.ok(u.quaternion.equals(closed));rig.restore();assert.ok(u.quaternion.equals(neutral));
+});

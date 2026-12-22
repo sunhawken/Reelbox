@@ -28,9 +28,10 @@ export class RanniSoftMesh {
     this.tmp={p:new V(),q:new V(),n:new V(),morph:new V(),blend:new M(),pre:new M(),tmp:new M()};
   }
   has(m){return this.active.has(m)}
+  capture(){for(const a of this.meshes){a.base.set(a.p.array);a.overlayAfter??=new Float32Array(a.p.array.length)}}
   restore(){
     for(const a of this.meshes)if(a.dirty){
-      for(const i of a.vertices){const k=i*3;a.p.array[k]=a.base[k];a.p.array[k+1]=a.base[k+1];a.p.array[k+2]=a.base[k+2]}
+      for(const i of a.vertices){const k=i*3;if(a.overlayAfter&&(a.p.array[k]!==a.overlayAfter[k]||a.p.array[k+1]!==a.overlayAfter[k+1]||a.p.array[k+2]!==a.overlayAfter[k+2]))continue;a.p.array[k]=a.base[k];a.p.array[k+1]=a.base[k+1];a.p.array[k+2]=a.base[k+2]}
       a.p.needsUpdate=true;a.dirty=false;
     }
   }
@@ -67,7 +68,7 @@ export class RanniSoftMesh {
           a.p.setXYZ(i,base[k]+q.x,base[k+1]+q.y,base[k+2]+q.z);
         }
       }
-      a.p.needsUpdate=true;a.dirty=true;
+      if(a.overlayAfter)a.overlayAfter.set(a.p.array);a.p.needsUpdate=true;a.dirty=true;
     }
   }
 }
