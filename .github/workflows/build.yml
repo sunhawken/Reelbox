@@ -91,7 +91,7 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.57-cinema-pack-reels-69
+          tag_name: v1.0.58-oar-import-70
           name: Reelbox Android 1.0.58 - Skyrim OAR animation import fix (Build 70)
           target_commitish: ${{ github.sha }}
           make_latest: false
