@@ -1,11 +1,12 @@
-// Lightweight accessory cloth envelope. GPU vertex clearance handles both
-// authored and Auto Arms motion without a CPU collision pass over the mesh.
+// Constraint-based cape cage with GPU interpolation and bounded garment clearance.
 import * as THREE from 'three';
 import {ranniName,isRanniBody} from './ranni-rig.js';
 import {measureTorso,torsoObstacles} from './ranni-torso-clearance.js';
+import {buildClothProxy,simulateClothProxy,resetClothProxy,CLOTH_ATLAS} from './cloth-proxy.js';
 const V=THREE.Vector3,M=THREE.Matrix4,Q=THREE.Quaternion,MAX=18,BANDS=8,clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-export const RANNI_CLOTH_DEFAULTS={on:true,clearance:1,puff:.65,recovery:.65};
-export function clothSettings(v={}){const d=RANNI_CLOTH_DEFAULTS,f=(k,a,b)=>clamp(Number.isFinite(v?.[k])?v[k]:d[k],a,b);return {on:v?.on!==false,clearance:f('clearance',.5,1.6),puff:f('puff',0,1.5),recovery:f('recovery',0,1)}}
+const WORLD_UP=new V(0,1,0);
+export const RANNI_CLOTH_DEFAULTS={on:true,clearance:1,puff:.65,recovery:.65,stiffness:.8,gravity:1};
+export function clothSettings(v={}){const d=RANNI_CLOTH_DEFAULTS,f=(k,a,b)=>clamp(Number.isFinite(v?.[k])?v[k]:d[k],a,b);return {on:v?.on!==false,clearance:f('clearance',.5,1.6),puff:f('puff',0,1.5),recovery:f('recovery',0,1),stiffness:f('stiffness',.15,1),gravity:f('gravity',0,1.5)}}
 export function closestCapsulePoint(p,a,b,out=new V()){const d=b.clone().sub(a),t=clamp(p.clone().sub(a).dot(d)/Math.max(d.lengthSq(),1e-9),0,1);return out.copy(a).addScaledVector(d,t)}
 export function clothCapsuleOffset(p,a,b,r,preferred=new V(1,0,0),out=new V()){
  const c=closestCapsulePoint(p,a,b),d=out.copy(p).sub(c),l=d.length();if(l>=r)return out.set(0,0,0);if(l<1e-7)d.copy(preferred).normalize();else d.divideScalar(l);return d.multiplyScalar(r-l);
@@ -25,7 +26,16 @@ export function clothSpring(state,goal,dt,H,recovery=.65){
 }
 // Recognize garment names after export renaming and by their own rig.
 const named=(o,re)=>{for(let node=o;node;node=node.parent)if(re.test(ranniName(node)))return true;return false};
-const isCape=o=>named(o,/mant(?:le)?[ _.-]*mesh|ranni[ _.-]*mant(?:le)?$|cape|cloak/i)||o.skeleton?.bones.some(b=>/^mant[ _.-]/i.test(ranniName(b)));
+const isCape=o=>{
+ if(isRanniBody(o))return false;
+ if(named(o,/mant(?:le)?[ _.-]*mesh|ranni[ _.-]*mant(?:le)?$|cape|cloak/i))return true;
+ const si=o.geometry?.attributes.skinIndex,sw=o.geometry?.attributes.skinWeight,bs=o.skeleton?.bones;
+ if(!si||!sw||!bs)return false;
+ const mask=bs.map(b=>/^mant[ _.-]/i.test(ranniName(b)));
+ if(!mask.some(Boolean))return false;
+ let hits=0,samples=0;for(let i=0;i<si.count;i+=Math.max(1,Math.floor(si.count/256))){let w=0;for(let k=0;k<4;k++)if(mask[si.getComponent(i,k)])w+=sw.getComponent(i,k);if(w>.35)hits++;samples++}
+ return hits>samples*.22;
+};
 const isHat=o=>named(o,/ranni[ _.-]*hat/i);
 const armKeys=()=>['L','R'].flatMap(side=>['','2'].flatMap(suffix=>['upperArm','forearm','hand'].map((part,i)=>({key:part+suffix+'_'+side,a:['shoulder','elbow','wrist'][i]+suffix+'_'+side,b:['elbow','wrist','handEnd'][i]+suffix+'_'+side,i}))));
 const partForBone=b=>{
@@ -63,6 +73,9 @@ export function clothOutwardOffset(p,a,b,r,dir,maxDepth,out=new V()){
 const make=()=>Array.from({length:MAX},()=>new THREE.Vector4());
 const SHADER=`
 attribute float rbClothWeight,rbClothKind;
+attribute vec4 rbClothNode,rbClothBlend;
+uniform sampler2D rbClothSimTex;
+vec3 rbClothSample(float id){return texture2D(rbClothSimTex,vec2((id+.5)/${CLOTH_ATLAS.toFixed(1)},.5)).xyz;}
 uniform vec4 rbClothA[${MAX}], rbClothB[${MAX}], rbClothTrailA[${MAX}], rbClothTrailB[${MAX}];
 uniform vec4 rbClothConfig;
 uniform vec4 rbClothTorsoC[${BANDS}],rbClothTorsoR[${BANDS}];
@@ -94,7 +107,7 @@ vec3 rbTorsoPush(vec3 p,vec4 c,vec4 r,float pad,vec3 fallback){
 `;
 export class RanniCloth{
  constructor(P){
-  this.P=P;this.A=make();this.B=make();this.TA=make();this.TB=make();this.cfg=new THREE.Vector4();this.meshes=[];this.chains=[];this.writes=[];this.TC=Array.from({length:BANDS},()=>new THREE.Vector4());this.TR=Array.from({length:BANDS},()=>new THREE.Vector4());this.left=new V(1,0,0);this.up=new V(0,1,0);this.front=new V(0,0,1);this.patched=new WeakSet();this.initial=false;this.ok=false;
+  this.P=P;this.A=make();this.B=make();this.TA=make();this.TB=make();this.cfg=new THREE.Vector4();this.meshes=[];this.chains=[];this.writes=[];this.proxies=[];this.proxyCount=0;this.simData=new Float32Array(CLOTH_ATLAS*4);this.simTex=new THREE.DataTexture(this.simData,CLOTH_ATLAS,1,THREE.RGBAFormat,THREE.FloatType);this.simTex.needsUpdate=true;this.TC=Array.from({length:BANDS},()=>new THREE.Vector4());this.TR=Array.from({length:BANDS},()=>new THREE.Vector4());this.left=new V(1,0,0);this.up=new V(0,1,0);this.front=new V(0,0,1);this.patched=new WeakSet();this.initial=false;this.ok=false;
   if(!P?.ok||!P.ranni)return;
   this.bones=Object.fromEntries(Object.entries(P.found).map(([k,n])=>[k,P.bones.find(b=>b.name===n)]));
   this.p=new V();this.world=new M();
@@ -102,17 +115,18 @@ export class RanniCloth{
   this.armRadii=measureClothArms(P);
   this.handTips={};for(const {a,b,i} of armKeys())if(i===2&&P.J?.[b]&&this.bones[a]&&P.rest?.get(this.bones[a]))this.handTips[a]=P.J[b].clone().applyMatrix4(P.rest.get(this.bones[a]).clone().invert());
   const chest=this.bones.chest,rest=P.rest?.get(chest);this.restChest=new Q();if(rest)rest.decompose(new V(),this.restChest,new V());
-  const seenBones=new Set();
+  const seenBones=new Set(),simulatedBones=new Set();
   P.model.traverse(o=>{
-   if(!o.isMesh||!o.geometry?.attributes.position||(!isCape(o)&&!isHat(o)))return;
-   if(isCape(o)&&o.skeleton)for(const b of o.skeleton.bones){
+   if(!o.isMesh||!o.geometry?.attributes.position)return;
+   const cape=isCape(o),hat=isHat(o);if(!cape&&!hat)return;
+   if(cape&&o.skeleton)for(const b of o.skeleton.bones){
     if(seenBones.has(b)||!/^mant\b/i.test(ranniName(b)))continue;seenBones.add(b);
     const rest=P.rest?.get(b),tail=P.tailOf?.(b);let localTail;
     if(rest&&tail)localTail=tail.clone().applyMatrix4(rest.clone().invert());
     else {const child=b.children.find(x=>x.isBone);localTail=child?child.position.clone():new V(0,P.H*.10,0)}
     if(localTail.lengthSq()>1e-9)this.chains.push({b,localTail,state:{},depth:(()=>{let n=0;for(let x=b.parent;x;x=x.parent)n++;return n})()});
    }
-   const g=o.geometry,p=g.attributes.position,w=new Float32Array(p.count),kind=new Float32Array(p.count),si=g.attributes.skinIndex,sw=g.attributes.skinWeight,hat=isHat(o);
+   const g=o.geometry,p=g.attributes.position,w=new Float32Array(p.count),kind=new Float32Array(p.count),si=g.attributes.skinIndex,sw=g.attributes.skinWeight;
    const local=new M().multiplyMatrices(P.toModel,o.matrixWorld),head=P.J.head;
    const keys=o.skeleton?.bones.map(b=>ranniName(b))||[];
    for(let i=0;i<p.count;i++){
@@ -120,26 +134,42 @@ export class RanniCloth{
     else if(si&&sw){let pin=0;for(let j=0;j<4;j++){const name=keys[si.getComponent(i,j)]||'';if(/shoulder|mant .* [123]a$/i.test(name))pin+=sw.getComponent(i,j)}w[i]=clamp(1-pin,0,1)}
     else w[i]=1;
    }
-   g.setAttribute('rbClothWeight',new THREE.BufferAttribute(w,1));kind.fill(hat?2:1);g.setAttribute('rbClothKind',new THREE.BufferAttribute(kind,1));
+   g.setAttribute('rbClothWeight',new THREE.BufferAttribute(w,1));
+   const proxy=!hat&&cape?buildClothProxy(o,P,w,this.proxyCount,Math.min(512,CLOTH_ATLAS-this.proxyCount)):null;
+   if(proxy){this.proxies.push(proxy);this.proxyCount+=proxy.nodes.length;for(const b of o.skeleton?.bones||[])simulatedBones.add(b)}
+   else {g.setAttribute('rbClothNode',new THREE.Uint16BufferAttribute(new Uint16Array(p.count*4),4));g.setAttribute('rbClothBlend',new THREE.Uint8BufferAttribute(new Uint8Array(p.count*4),4,true))}
+   kind.fill(hat?2:proxy?3:1);g.setAttribute('rbClothKind',new THREE.BufferAttribute(kind,1));
    for(const m of [o.material].flat())if(m&&!this.patched.has(m)){this.patched.add(m);this.patch(m)}this.meshes.push(o);
   });
   // A shared material may also render a non-cloth mesh. Give it a zero mask.
-  P.model.traverse(o=>{if(o.isMesh&&[o.material].flat().some(m=>this.patched.has(m))&&!o.geometry.attributes.rbClothWeight){o.geometry.setAttribute('rbClothWeight',new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count),1));o.geometry.setAttribute('rbClothKind',new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count),1))}});
-  this.chains.sort((a,b)=>a.depth-b.depth);this.ok=this.meshes.length>0;
+  P.model.traverse(o=>{if(o.isMesh&&[o.material].flat().some(m=>this.patched.has(m))&&!o.geometry.attributes.rbClothWeight){o.geometry.setAttribute('rbClothWeight',new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count),1));o.geometry.setAttribute('rbClothKind',new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count),1));o.geometry.setAttribute('rbClothNode',new THREE.Uint16BufferAttribute(new Uint16Array(o.geometry.attributes.position.count*4),4));o.geometry.setAttribute('rbClothBlend',new THREE.Uint8BufferAttribute(new Uint8Array(o.geometry.attributes.position.count*4),4,true))}});
+  this.chains=this.chains.filter(c=>!simulatedBones.has(c.b));this.chains.sort((a,b)=>a.depth-b.depth);this.ok=this.meshes.length>0;
  }
  patch(mat){
   const old=mat.onBeforeCompile,key=mat.customProgramCacheKey(),self=this;
   mat.onBeforeCompile=function(s,r){
    old.call(this,s,r);
-   for(const [name,value] of Object.entries({rbClothA:self.A,rbClothB:self.B,rbClothTrailA:self.TA,rbClothTrailB:self.TB,rbClothConfig:self.cfg,rbClothTorsoC:self.TC,rbClothTorsoR:self.TR,rbClothLeft:self.left,rbClothUp:self.up,rbClothFront:self.front}))s.uniforms[name]={value};
+   for(const [name,value] of Object.entries({rbClothA:self.A,rbClothB:self.B,rbClothTrailA:self.TA,rbClothTrailB:self.TB,rbClothConfig:self.cfg,rbClothTorsoC:self.TC,rbClothTorsoR:self.TR,rbClothLeft:self.left,rbClothUp:self.up,rbClothFront:self.front,rbClothSimTex:self.simTex}))s.uniforms[name]={value};
    s.vertexShader=SHADER+s.vertexShader.replace('#include <project_vertex>',`
    if(rbClothConfig.x>0. && rbClothKind>.5 && abs(determinant(mat3(modelMatrix)))>1e-10){
     vec3 pos=(modelMatrix*vec4(transformed,1.)).xyz, start=pos;
     vec3 center=mix(rbClothA[0].xyz,rbClothB[0].xyz,.6);
     vec3 outward=pos-center;outward-=rbClothUp*dot(outward,rbClothUp);
     vec3 fallback=length(outward)>.0001?normalize(outward):-rbClothFront;
-    // Soft puff respects pins; hard clearance does not.
-    float freeWeight=smoothstep(0.,.12,rbClothWeight);
+    float freeWeight=smoothstep(0.,.25,rbClothWeight);
+    if(rbClothKind>2.5){
+      vec4 w=rbClothBlend/max(dot(rbClothBlend,vec4(1.)),.0001);
+      vec3 d=rbClothSample(rbClothNode.x)*w.x+rbClothSample(rbClothNode.y)*w.y+rbClothSample(rbClothNode.z)*w.z+rbClothSample(rbClothNode.w)*w.w;
+      pos+=d*freeWeight;
+      // Bounded fine clearance for the full-resolution render mesh.
+      vec3 fine=pos;
+      for(int i=0;i<${BANDS};i++)fine+=rbTorsoPush(fine,rbClothTorsoC[i],rbClothTorsoR[i],rbClothConfig.y*.5,fallback);
+      for(int i=0;i<${MAX};i++)fine+=rbClothPush(fine,rbClothA[i],rbClothB[i],rbClothConfig.y*.5,fallback);
+      vec3 correction=fine-pos;float limit=rbClothConfig.w*.12;
+      pos+=correction*min(1.,limit/max(length(correction),1e-6))*freeWeight;
+      transformed+=inverse(mat3(modelMatrix))*(pos-start);
+    } else {
+    // Older or unrecognized garments use a bounded clearance fallback.
     for(int i=0;i<${MAX};i++){
       pos+=rbClothPush(pos,rbClothTrailA[i],rbClothTrailB[i],rbClothConfig.y*rbClothConfig.z,fallback)*rbClothConfig.z*.45*freeWeight;
     }
@@ -152,11 +182,13 @@ export class RanniCloth{
       for(int i=0;i<${MAX};i++)pos+=rbClothPush(pos,rbClothA[i],rbClothB[i],rbClothConfig.y,fallback);
     }
     vec3 d=pos-start;float l=length(d);
-    transformed+=inverse(mat3(modelMatrix))*d*min(1.,rbClothConfig.w/max(l,1e-6));
+    transformed+=inverse(mat3(modelMatrix))*d*min(1.,rbClothConfig.w/max(l,1e-6))*freeWeight;
+    }
    }
    #include <project_vertex>`);
-  };mat.customProgramCacheKey=()=>key+'-ranni-cloth-3';mat.needsUpdate=true;
+  };mat.customProgramCacheKey=()=>key+'-ranni-cloth-4';mat.needsUpdate=true;
  }
+ dispose(){this.restore();this.cfg.x=0;this.simTex?.dispose();}
  restore(){
   for(const x of this.writes)if(x.b.quaternion.equals(x.after)){x.b.quaternion.copy(x.before);x.b.updateMatrix()}
   if(this.writes.length)this.P.model.updateMatrixWorld(true);this.writes=[];
@@ -179,8 +211,8 @@ export class RanniCloth{
  }
  step(dt,value){
   if(!this.ok)return;this.restore();const cfg=clothSettings(value);
-  if(!cfg.on){this.cfg.x=0;this.initial=false;for(const c of this.chains)c.state={};return}
-  if(!this.meshes.some(m=>m.visible)){this.cfg.x=0;this.initial=false;for(const c of this.chains)c.state={};return}
+  if(!cfg.on){this.cfg.x=0;this.initial=false;for(const c of this.chains)c.state={};for(const p of this.proxies)resetClothProxy(p);return}
+  if(!this.meshes.some(m=>m.visible)){this.cfg.x=0;this.initial=false;for(const c of this.chains)c.state={};for(const p of this.proxies)resetClothProxy(p);return}
   const P=this.P,H=P.H*P.model.matrixWorld.getMaxScaleOnAxis(),pos=k=>this.bones[k]?.getWorldPosition(new V());
   const hip=pos('hips'),chest=pos('chest'),neck=pos('neck'),head=pos('head');if(!hip||!chest||!neck||!head){this.cfg.x=0;return}
   const entries=[],put=(a,b,r,arm=false)=>{if(a&&b)entries.push({a,b,r:H*r,arm})};
@@ -201,12 +233,36 @@ export class RanniCloth{
   }
   put(head,head.clone().addScaledVector(this.up,H*.065),.059);
   this.solveChains(entries,torso,H,cfg,dt);
+  P.model.updateMatrixWorld(true);
+  const center=hip.clone().lerp(chest,.6),preferred=new V(),push=new V(),closest=new V(),d=new V();
+  const pad=H*.014*cfg.clearance*(1+.25*cfg.puff),reach=H*.045,maxPush=H*.035;
+  const collide=(point,anchor,free)=>{
+    preferred.copy(anchor).sub(center);preferred.addScaledVector(this.up,-preferred.dot(this.up));
+    if(preferred.lengthSq()<1e-8)preferred.copy(this.front).negate();else preferred.normalize();
+    for(const e of entries){
+      const r=e.r+pad,extra=e.arm?reach:0;
+      if(point.x<Math.min(e.a.x,e.b.x)-r-extra||point.x>Math.max(e.a.x,e.b.x)+r+extra||
+         point.y<Math.min(e.a.y,e.b.y)-r-extra||point.y>Math.max(e.a.y,e.b.y)+r+extra||
+         point.z<Math.min(e.a.z,e.b.z)-r-extra||point.z>Math.max(e.a.z,e.b.z)+r+extra)continue;
+      d.copy(e.b).sub(e.a);closest.copy(e.a).addScaledVector(d,clamp(push.copy(point).sub(e.a).dot(d)/Math.max(d.lengthSq(),1e-9),0,1));
+      push.copy(point).sub(closest);const len=push.length();
+      if(len<r){if(len>1e-7)push.multiplyScalar((r-len)/len);else push.copy(preferred).multiplyScalar(r);point.add(push.clampLength(0,maxPush))}
+      else if(e.arm&&len<r+reach){clothOutwardOffset(point,e.a,e.b,r,preferred,reach,push);point.add(push.clampLength(0,maxPush))}
+    }
+    for(const e of torso){const max=Math.max(...e.radii)+pad;if(point.distanceToSquared(e.center)>max*max)continue;point.add(clothEllipsoidOffset(point,e.center,e.axes,e.radii,pad,preferred,push).clampLength(0,maxPush))}
+  };
+  for(const proxy of this.proxies){
+    if(!proxy.mesh.visible){resetClothProxy(proxy);continue}
+    simulateClothProxy(proxy,dt,H,H/P.H,WORLD_UP,cfg,collide);
+    for(const n of proxy.nodes){const k=(proxy.atlasStart+n.id)*4;n.delta.toArray(this.simData,k);this.simData[k+3]=1}
+  }
+  if(this.proxies.length)this.simTex.needsUpdate=true;
   const alpha=1-Math.exp(-Math.min(.1,Math.max(0,dt))*(5+cfg.recovery*17));
   for(let i=0;i<MAX;i++){const e=entries[i];if(!e){this.A[i].set(0,0,0,0);this.B[i].set(0,0,0,0);this.TA[i].copy(this.A[i]);this.TB[i].copy(this.B[i]);continue}
    this.A[i].set(e.a.x,e.a.y,e.a.z,e.r);this.B[i].set(e.b.x,e.b.y,e.b.z,e.arm?1:0);
    if(!this.initial||(this.TA[i].x-this.A[i].x)**2+(this.TA[i].y-this.A[i].y)**2+(this.TA[i].z-this.A[i].z)**2>H*H*.16){this.TA[i].copy(this.A[i]);this.TB[i].copy(this.B[i]);}
    else{this.TA[i].lerp(this.A[i],alpha);this.TB[i].lerp(this.B[i],alpha)}
   }
-  this.initial=true;this.cfg.set(1,H*.014*cfg.clearance,cfg.puff,H*.35);
+  this.initial=true;this.cfg.set(1,H*.014*cfg.clearance,cfg.puff,H*.10);
  }
 }

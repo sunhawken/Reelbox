@@ -426,6 +426,20 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       <div><div class="lbl"><span>Loop length</span><span id="vLoop"></span></div><input type="range" data-k="loop" min="4" max="40" step="1"></div>
       <label class="tog"><input type="checkbox" data-k="match">Snap loop to the animation (seamless)</label>
       <label class="tog"><input type="checkbox" data-k="cycle">Cycle through all clips while watching</label>
+      <div class="help" id="cinemaPackBox">
+        <label class="tog"><input type="checkbox" id="cinePackOn">Cycle selected animation packs in recordings</label>
+        <div id="cinePackOptions" hidden style="gap:8px">
+          <div class="row"><button class="chip" id="cinePackAll">Select all packs</button><button class="chip" id="cinePackNone">Clear selection</button></div>
+          <div id="cinePackList" style="display:grid;gap:8px;max-height:210px;overflow:auto"></div>
+          <label class="lbl" for="cinePackLimit">Clips per pack</label><select id="cinePackLimit"><option value="0">All clips</option><option value="3">First 3</option><option value="5">First 5</option><option value="10">First 10</option><option value="20">First 20</option><option value="50">First 50</option></select>
+          <label class="lbl" for="cinePackSeconds">Maximum time per clip</label><select id="cinePackSeconds"><option value="0">Full animation</option><option value="1">1 second</option><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select>
+          <label class="lbl" for="cinePackCurrent"><span>Current motion share</span><span id="cinePackRatio">0% motion / 100% packs</span></label>
+          <input type="range" id="cinePackCurrent" min="0" max="100" step="5" value="0">
+          <label class="lbl" for="cinePackDuration">Total recording length</label><select id="cinePackDuration"><option value="full">Full chosen packs + motion share</option><option value="fit">Fit to Loop length</option></select>
+          <p class="note" id="cinePackSummary" aria-live="polite"></p>
+          <p class="note">Current motion means the animation, showcase motion or pose you have selected before entering Cinema. In Fit mode, each chosen pack gets part of the available pack time; clips may be cut short or repeated.</p>
+        </div>
+      </div>
       <div class="grid2">
         <div><div class="lbl">Letterbox</div><select data-k="bars"><option value="0">Off</option><option value="0.05">Slim</option><option value="0.11">Wide</option></select></div>
         <div><div class="lbl">Record size</div><select data-k="recSize"><option value="screen">This screen</option><option value="1080x2400">1080 × 2400</option><option value="1080x1920">1080 × 1920</option><option value="1440x3120">1440 × 3120</option><option value="1920x1080">1920 × 1080</option></select></div>
@@ -440,7 +454,7 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
       <div class="row"><button class="btn pri" id="cWatch">Watch auto cinema</button><button class="btn" id="cRec">Record wallpaper loop</button></div>
       <div class="help"><b>Make it your live wallpaper</b>
         <ol>
-          <li>Pick shots and a look, then tap <b>Record wallpaper loop</b>. It films exactly one seamless loop at your screen size.</li>
+          <li>Pick shots and a look, then tap <b>Record wallpaper loop</b>. It records one loop or the configured pack reel at your screen size.</li>
           <li>Save the video (MP4 where your browser supports it, otherwise WebM).</li>
           <li>Samsung: open it in Gallery › ⋮ › <i>Set as wallpaper</i>. Lock-screen videos are short, so keep the loop around 15 s or less.</li>
           <li>Other Android phones: use any “video live wallpaper” app from Google Play and pick the saved file.</li>
@@ -532,6 +546,7 @@ import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
 import {retargetXP32Hkx,applyXP32Pose} from './lib/xp32-animation.js';
 import {packInfo,importedGroups,unloadedIds,unloadImported} from './lib/animation-packs.js';
+import {cinemaPackSettings,buildPackReel,packReelAt} from './lib/cinema-packs.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
 import {RanniCloth,clothSettings} from './lib/ranni-cloth.js';
 import {RanniArms,ranniArmSettings,RANNI_ARM_DEFAULTS,ARM_POSES,specArmCoverage} from './lib/ranni-arms.js';
@@ -556,10 +571,10 @@ const PRESETS={
 };
 const SHOTS={orbit:'Orbit',dolly:'Dolly in',crane:'Crane up',hero:'Low hero',close:'Close-up',drift:'Handheld',gOrbit:'Glute orbit',gLow:'Glute low angle',gFollow:'Glute follow'};
 const DEF={preset:'studio',bgTop:'#2c3242',bgBot:'#0d0f14',exposure:1,lightAz:0.6,env:0.6,grid:true,shadow:true,wire:false,skel:false,dbl:false,opaque:false,normals:false,autorot:false,speed:1,inplace:false,shots:{orbit:1,dolly:1,crane:1,hero:1,close:1,drift:0,gOrbit:1,gLow:1,gFollow:0},loop:12,match:true,camDist:1,zoomIns:'some',soft:{on:true,thigh:1,glute:1,motionSide:1,motionUp:1,motionDepth:1,soft:.55,bounce:.55,ripple:1,sens:1,speed:.65,reach:16,vib:.6,compress:.7,shade:1.5,exag:1},link:{sync:true,follow:true},vr:{mirror:true,mirrorDist:1.3,hideHead:true,move:true,size:1},live:{mode:'full',calTime:5,facing:'front',acc:'fast',mirror:true,upper:false,head:true,preview:true,smooth:.4},phys:{on:false,soft:.6,bounce:.6,weight:.15,amount:1.2,idle:false,fkFlex:.7,urethraOn:false,pulseOn:false,pulseStrength:.4,pulseRate:60,groups:{dicc:true,chest:true,glutes:true,belly:true,hair:true,tail:true,ears:true}},claudeModel:'claude-sonnet-5-5',texMax:(window.Android?2048:4096),cycle:false,bars:'0',vig:0.45,grain:0.12,recSize:'screen'};
-DEF.previewQuality='auto';
+DEF.previewQuality='auto';DEF.cinemaPacks=cinemaPackSettings();
 let S={...DEF};
 try{const j=JSON.parse(localStorage.getItem('reelbox')||'{}');S={...DEF,...j,shots:{...DEF.shots,...(j.shots||{})}}}catch(e){}
-delete S.eyes;
+delete S.eyes;S.cinemaPacks=cinemaPackSettings(S.cinemaPacks);
 S.soft={...DEF.soft,...(S.soft||{})};
 S.live={...DEF.live,...(S.live||{})};S.live.mode=liveMode(S.live.mode);if(S.live.upper&&S.live.mode==='full')S.live.mode='upper';S.live.upper=S.live.mode==='upper';
 S.vr={...DEF.vr,...(S.vr||{})};
@@ -983,15 +998,15 @@ function setupCharacter(){
     const clothTitle=add('div','Cape & hat collision');clothTitle.className='lbl';
     const clothStatus=add('p','Waiting for garment calibration…');clothStatus.id='ranni-cloth-status';clothStatus.className='note';
     const clothRow=add('label','');clothRow.className='tog';
-    const clothOn=add('input','',clothRow);clothOn.type='checkbox';clothOn.id='ranni-cloth-on';clothOn.checked=S.ranniCloth.on;clothRow.append(' Cloth collision and puff');
+    const clothOn=add('input','',clothRow);clothOn.type='checkbox';clothOn.id='ranni-cloth-on';clothOn.checked=S.ranniCloth.on;clothRow.append(' Blanket cloth physics and collision');
     clothOn.onchange=()=>{S.ranniCloth.on=clothOn.checked;persist()};
-    for(const [key,title,min,max] of [['clearance','Cloth clearance',.5,1.6],['puff','Cloth puff',0,1.5],['recovery','Cloth recovery',0,1]]){
+    for(const [key,title,min,max] of [['clearance','Cloth clearance',.5,1.6],['puff','Cloth puff',0,1.5],['recovery','Cloth recovery',0,1],['stiffness','Cloth stiffness',.15,1],['gravity','Cloth gravity',0,1.5]]){
       const label=add('label','');label.className='lbl';label.htmlFor='ranni-cloth-'+key;add('span',title,label);const out=add('span','',label);
       const input=add('input','');input.id='ranni-cloth-'+key;input.type='range';input.min=min;input.max=max;input.step=.05;input.value=S.ranniCloth[key];
       const sync=()=>out.textContent=Number(input.value).toFixed(2)+'×';sync();
       input.oninput=()=>{S.ranniCloth[key]=+input.value;sync();persist()};
     }
-    resets.push(()=>{S.ranniCloth=clothSettings();clothOn.checked=S.ranniCloth.on;for(const k of ['clearance','puff','recovery']){const el=$('ranni-cloth-'+k);el.value=S.ranniCloth[k];el.oninput()}persist()});
+    resets.push(()=>{S.ranniCloth=clothSettings();clothOn.checked=S.ranniCloth.on;for(const k of ['clearance','puff','recovery','stiffness','gravity']){const el=$('ranni-cloth-'+k);el.value=S.ranniCloth[k];el.oninput()}persist()});
     const heading=add('div','Auto Arms · procedural animation');heading.className='lbl';
     const row=add('label','');row.className='tog';
     const check=add('input','',row);check.id='ranni-arm-on';check.type='checkbox';check.checked=S.ranniArms.on;row.append(' Autonomous movement and collision learning');
@@ -1143,7 +1158,7 @@ function disposeModel(){
   ++xp32LoadToken;xp32Aligned=null;xp32Reference=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
-  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;ranniCloth?.restore();ranniCloth=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
+  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;ranniCloth?.dispose();ranniCloth=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
@@ -1219,13 +1234,33 @@ function rebuildClips(){
   if(mixer){mixer.stopAllAction();clips.forEach(c=>mixer.uncacheClip(c))}
   clips=srcClips.map(c=>S.inplace?inPlace(c):c);action=null;renderClips();
 }
+function updateCinemaPackSummary(){
+ const cfg=S.cinemaPacks,plan=buildPackReel(clips,cfg,S.speed,30,S.loop);
+ const n=plan.segments.filter(s=>s.kind==='pack').length,sec=plan.duration;$('cinePackNone').disabled=!cfg.selected.length;
+ $('cinePackRatio').textContent=cfg.current+'% motion / '+(100-cfg.current)+'% packs';
+ $('cinePackSummary').textContent=plan.frames? (plan.baseFrames/30).toFixed(1)+'s current motion + '+(plan.packFrames/30).toFixed(1)+'s packs · '+n+' pack segments · '+sec.toFixed(1)+'s total'+(plan.unique<plan.available?' · '+plan.unique+' of '+plan.available+' clips fit': '')+(sec>120?' · Long recording':''):'Select at least one loaded animation pack.';
+}
+function renderCinemaPackControls(){
+ const cfg=S.cinemaPacks=cinemaPackSettings(S.cinemaPacks),groups=importedGroups(clips),list=$('cinePackList');
+ $('cinePackOn').checked=cfg.on;$('cinePackOptions').hidden=!cfg.on;$('cinePackOptions').style.display=cfg.on?'grid':'none';
+ $('cinePackLimit').value=cfg.limit;$('cinePackSeconds').value=cfg.seconds;$('cinePackCurrent').value=cfg.current;$('cinePackDuration').value=cfg.durationMode;list.replaceChildren();
+ for(const g of groups){
+  const row=document.createElement('label');row.className='tog';row.style.alignItems='flex-start';
+  const input=document.createElement('input');input.type='checkbox';input.checked=cfg.selected.includes(g.id);
+  const label=document.createElement('span');label.style.overflowWrap='anywhere';label.textContent=g.label+' ('+g.count+' clips)';
+  row.append(input,label);list.append(row);
+  input.onchange=()=>{S.cinemaPacks.selected=input.checked?[...S.cinemaPacks.selected,g.id]:S.cinemaPacks.selected.filter(id=>id!==g.id);persist();scheduleModelSave();updateCinemaPackSummary()};
+ }
+ if(!groups.length){const p=document.createElement('p');p.className='note';p.textContent='Import an animation ZIP in Animate first.';list.append(p)}
+ $('cinePackAll').disabled=!groups.length;$('cinePackNone').disabled=!cfg.selected.length;updateCinemaPackSummary();
+}
 function renderPackControls(){
   const groups=importedGroups(srcClips),sel=$('animationPackSelect'),old=sel.value;
   $('animationPackPanel').hidden=!groups.length;sel.replaceChildren();
   for(const g of groups)sel.add(new Option(g.label+' · '+g.count+' clips',g.id));
   if(groups.some(g=>g.id===old))sel.value=old;
   $('unloadClip').disabled=!srcClips[clipIdx]?.userData?.importedAnimation;
-  $('unloadPack').disabled=!groups.length;
+  $('unloadPack').disabled=!groups.length;renderCinemaPackControls();
 }
 function unloadAnimation(kind,key){
   if(!model||!key||cine.on||rec||live.on||renderer.xr.isPresenting){toast('Stop live capture or cinema first');return}
@@ -1626,7 +1661,7 @@ function refreshSessionSettings(state){
   }
   // Refresh settings without broadcasting another model's physics over the link.
   rememberFX();try{localStorage.setItem('reelbox',JSON.stringify(S))}catch(e){}
-  rebuildClips();applyAll();applyEnv();fx.apply(S.fx);fxTiles();fxDrawer();syncChips();physUI();softUI();glass.apply(S.fx.glass);
+  rebuildClips();applyAll();applyEnv();fx.apply(S.fx);fxTiles();fxDrawer();syncChips();physUI();softUI();glass.apply(S.fx.glass);renderCinemaPackControls();
 }
 function restoreRanniSessionSettings(state){
   const r=ranniSessionFeatures(state);if(!r)return null;
@@ -1640,7 +1675,7 @@ function restoreRanniSessionSettings(state){
     else delete S.celestialStartupPlayback;
   }
   const startup=$('ranni-startup-pose');if(startup)startup.checked=S.ranniStartupPose;
-  const cloth=$('ranni-cloth-on');if(cloth){cloth.checked=S.ranniCloth.on;for(const k of ['clearance','puff','recovery']){const el=$('ranni-cloth-'+k);if(el){el.value=S.ranniCloth[k];el.oninput?.()}}}
+  const cloth=$('ranni-cloth-on');if(cloth){cloth.checked=S.ranniCloth.on;for(const k of ['clearance','puff','recovery','stiffness','gravity']){const el=$('ranni-cloth-'+k);if(el){el.value=S.ranniCloth[k];el.oninput?.()}}}
   syncTorsoControls();setupSceneEditor();
   if(typeof r.xp32Show==='boolean')$('xp32Show').checked=r.xp32Show;
   return r.scene;
@@ -2442,7 +2477,7 @@ function physPost(dt){
   physicsStage('contact',()=>{if(!motion)pillow.liveContact=null;
     pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser,auxArms?.contacts);
   });
-  physicsStage('cloth clearance',()=>{if(model&&isRanniModel(model)){if(!ranniCloth&&S.ranniCloth?.on)ranniCloth=new RanniCloth(getPoser());ranniCloth?.step(dt,S.ranniCloth);const el=$('ranni-cloth-status');if(el){const txt=!S.ranniCloth.on?'Off':ranniCloth?.ok?'Active · '+ranniCloth.meshes.length+' garment meshes · '+ranniCloth.B.filter(b=>b.w>0).length+' arm colliders':'No compatible garment mesh found';if(el.textContent!==txt)el.textContent=txt}}});
+  physicsStage('cloth clearance',()=>{if(model&&isRanniModel(model)){if(!ranniCloth&&S.ranniCloth?.on)ranniCloth=new RanniCloth(getPoser());ranniCloth?.step(dt,S.ranniCloth);const el=$('ranni-cloth-status');if(el){const txt=!S.ranniCloth.on?'Off':ranniCloth?.ok?'Active · '+ranniCloth.proxyCount+' cloth points · '+ranniCloth.meshes.length+' garments · '+ranniCloth.B.filter(b=>b.w>0).length+' colliders':'No compatible garment mesh found';if(el.textContent!==txt)el.textContent=txt}}});
   physicsStage('water',()=>water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null,soft));
 }
 function effectiveSoft(){
@@ -2835,7 +2870,7 @@ function labels(){
   $('vSpeed').textContent=(+S.speed).toFixed(2)+'×';$('vExposure').textContent=(+S.exposure).toFixed(2);
   $('vLightAz').textContent=Math.round(S.lightAz*57.3)+'°';$('vEnv').textContent=(+S.env).toFixed(2);
   $('vCamDist').textContent=(+S.camDist).toFixed(2)+'×';$('vVig').textContent=Math.round(S.vig*100)+'%';$('vGrain').textContent=Math.round(S.grain*200)+'%';
-  const L=loopLen();$('vLoop').textContent=S.match&&(clips.length||motion)?`${L.toFixed(1)} s (snapped)`:`${S.loop} s`;
+  updateCinemaPackSummary();const L=loopLen();$('vLoop').textContent=S.cinemaPacks.on?(S.cinemaPacks.durationMode==='fit'?S.loop+' s (mixed reel)':'Calculated reel'):S.match&&(clips.length||motion)?`${L.toFixed(1)} s (snapped)`:`${S.loop} s`;
 }
 
 // ---------- camera ----------
@@ -2891,13 +2926,24 @@ function loopLen(){
 }
 
 // ---------- cinema & recording ----------
-const cine={on:false,t:0,L:12,lap:0,saved:null,lock:null,clip0:0};
+const cine={on:false,t:0,L:12,lap:0,saved:null,lock:null,clip0:0,packPlan:null,baseSource:null,lastSegment:-1};
 let rec=null;
 async function startCinema(){
   saveModelSession();
   if(!model){toast('Open a model (or the demo) first');return false}
-  cine.on=true;cine.t=0;cine.lap=0;cine.L=loopLen();cine.clip0=clipIdx;
-  cine.saved={pos:camera.position.clone(),tgt:controls.target.clone(),fov:camera.fov};
+  if(cine.on||live.on||renderer.xr.isPresenting){toast('Stop the current cinema, VR or live capture first');return false}
+  const plan=S.cinemaPacks.on?buildPackReel(clips,S.cinemaPacks,S.speed,30,S.loop):null;
+  if(plan&&!plan.segments.length){toast('Select at least one loaded animation pack in Cinema.',4000);return false}
+  const playback=snapshotPlayback();
+  const baseSource=plan?.baseFrames?(motion?{kind:'motion',value:motion}:posed()?{kind:'pose',spec:poser.spec}:clips[clipIdx]?{kind:'clip',index:clipIdx}: {kind:'rest'}):null;
+  if(plan?.baseFrames&&baseSource.kind==='rest'){toast('Select an animation or pose for the current motion share first.',4000);return false}
+  cine.baseSource=baseSource;cine.lastSegment=-1;cine.packPlan=plan;cine.on=true;cine.t=0;cine.lap=0;cine.L=plan?plan.duration:loopLen();cine.clip0=clipIdx;
+  cine.saved={pos:camera.position.clone(),tgt:controls.target.clone(),fov:camera.fov,
+    playback:plan?sessionCopy(playback):null,scene:plan?{active:!!moonlitScene?.active,manual:celestialManual,time:celestialTime}:null};
+  if(plan){
+    physPre();motion=null;mixer?.stopAllAction();action=null;paused=true;poser?.reset();
+    driveCinemaAt(0,{cameraOn:false,loop:false});
+  }
   controls.enabled=false;document.body.classList.add('cine');if(AND)try{AND.cinema(true)}catch(e){}applyPost(true);
   $('cineHint').style.opacity=1;setTimeout(()=>$('cineHint').style.opacity=0,2200);
   try{await document.documentElement.requestFullscreen({navigationUI:'hide'})}catch(e){}
@@ -2910,8 +2956,34 @@ function stopCinema(){
   controls.enabled=true;if(cine.saved){camera.position.copy(cine.saved.pos);controls.target.copy(cine.saved.tgt);camera.fov=cine.saved.fov;camera.updateProjectionMatrix()}
   try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
   try{cine.lock&&cine.lock.release()}catch(e){}cine.lock=null;
-  if(clips.length&&!motion&&!(poser&&poser.active))playClip(cine.clip0,0);
+  if(cine.packPlan){
+    const saved=cine.saved;cine.packPlan=null;cine.baseSource=null;cine.lastSegment=-1;
+    physPre();restorePlayback(saved?.playback);if(saved?.scene&&isRanniModel(model))restoreSessionScene(saved.scene);
+    if(saved){camera.position.copy(saved.pos);controls.target.copy(saved.tgt);camera.fov=saved.fov;camera.updateProjectionMatrix();controls.update()}
+    renderClips();motionUI();labels();
+  }else if(clips.length&&!motion&&!(poser&&poser.active))playClip(cine.clip0,0);
   resize();
+}
+function driveCinemaAt(t,{cameraOn=true,loop=true}={}){
+ if(cine.packPlan){
+   const at=packReelAt(cine.packPlan,t,loop);if(!at)return null;
+   if(cameraOn)cinemaCam(loop?((t%cine.L)+cine.L)%cine.L:Math.min(t,cine.L-1/30),cine.L);
+   const changed=cine.lastSegment!==at.ordinal;cine.lastSegment=at.ordinal;
+   if(at.kind==='base'){
+     const base=cine.baseSource;
+     if(base?.kind==='motion'){if(changed){mixer?.stopAllAction();action=null;motion=base.value}driveMotion(at.time*S.speed)}
+     else if(base?.kind==='pose'){if(changed){motion=null;mixer?.stopAllAction();action=null;getPoser()?.setPose(base.spec,0)}else poser?.hold()}
+     else if(base?.kind==='clip'){if(changed){motion=null;poser?.reset()}hardPose(base.index,at.time*S.speed)}
+   }else{
+     if(changed&&(motion||posed())){motion=null;poser?.reset();mixer?.stopAllAction();action=null}
+     hardPose(at.index,at.time);
+   }
+   return at;
+ }
+ const local=loop?((t%cine.L)+cine.L)%cine.L:Math.min(t,Math.max(0,cine.L-1/30));
+ if(cameraOn)cinemaCam(local,cine.L);
+ if(motion)driveMotion(local*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,local*S.speed);
+ return null;
 }
 function recDims(){
   if(S.recSize!=='screen'){const [w,h]=S.recSize.split('x').map(Number);return [w,h]}
@@ -2928,14 +3000,14 @@ async function nativeRecord(){
   const [w0,h0]=recDims();
   let info;try{info=JSON.parse(AND.encBegin(w0,h0,30))}catch(e){info={err:String(e)}}
   if(!info||info.err){stopCinema();toast('Recorder couldn’t start: '+((info&&info.err)||'unknown'),6000);return}
-  rec={w:info.w,h:info.h,native:true,cancel:false,mime:'video/mp4'};
+  rec={w:info.w,h:info.h,native:true,cancel:false,mime:'video/mp4',packCount:cine.packPlan?.segments.filter(s=>s.kind==='pack').length||0,mixed:!!cine.packPlan?.baseFrames,length:cine.L};
   document.body.classList.add('rec');resize();
   const L=cine.L,fps=30,N=Math.max(2,Math.round(L*fps));
-  if(jiggle&&activePhys().on){for(let f=0;f<N;f++){const t=f*L/N;physPre();if(motion)driveMotion(t*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);physPost(1/fps)}}
+  if(jiggle&&activePhys().on){const warm=cine.packPlan?Math.min(N,30):N;for(let f=0;f<warm;f++){const t=cine.packPlan?0:f*L/N;physPre();driveCinemaAt(t,{cameraOn:false,loop:false});physPost(1/fps)}}
   for(let f=0;f<N;f++){
     if(rec.cancel)break;
     const t=f*L/N;
-    physPre();cinemaCam(t,L);if(motion)driveMotion(t*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,t*S.speed);physPost(1/fps);
+    cine.t=t;physPre();const at=driveCinemaAt(t,{loop:false});physPost(1/fps);
     postMat.uniforms.uTime.value=f/fps;
     renderFrame(1/fps);renderer.render(post,postCam);
     const b=await new Promise(r=>canvas.toBlob(r,'image/jpeg',0.92));
@@ -2943,7 +3015,7 @@ async function nativeRecord(){
     const u8=new Uint8Array(await b.arrayBuffer());let s='';
     for(let j=0;j<u8.length;j+=8192)s+=String.fromCharCode.apply(null,u8.subarray(j,j+8192));
     const r=AND.encFrame(btoa(s));if(r!=='ok'){rec.err=r;break}
-    $('recProg').style.width=((f+1)/N*100)+'%';$('recTxt').textContent=`Frame ${f+1} / ${N}`;
+    $('recProg').style.width=((f+1)/N*100)+'%';$('recTxt').textContent=(at?(at.kind==='base'?'Current motion':'Section '+at.ordinal+'/'+at.count)+' · ':'')+`Frame ${f+1} / ${N}`;
   }
   const r=rec;
   let res;try{res=JSON.parse(AND.encEnd(!!(r.cancel||r.err)))}catch(e){res={err:String(e)}}
@@ -2952,9 +3024,9 @@ async function nativeRecord(){
   if(r.err||res.err){toast('Recording failed: '+(r.err||res.err),7000);return}
   resNative=true;resBlob=null;
   const nm=(lastModel?lastModel.name.replace(/\.\w+$/,''):'reel').replace(/[^\w\- ]+/g,'').trim()||'reel';
-  resName=`${nm} wallpaper loop.mp4`;
+  resName=`${nm} ${r.mixed?'mixed reel':r.packCount?'pack reel':'wallpaper loop'}.mp4`;
   const v=$('resVid');v.src='/encoded/latest.mp4?'+Date.now();
-  $('resInfo').textContent=`${L.toFixed(1)} s seamless loop · ${res.w} × ${res.h} · MP4 · ${res.frames} frames · ${(res.bytes/1048576).toFixed(1)} MB`;
+  $('resInfo').textContent=`${L.toFixed(1)} s ${r.mixed?'mixed motion reel':r.packCount?r.packCount+'-clip pack reel':'seamless loop'} · ${res.w} × ${res.h} · MP4 · ${res.frames} frames · ${(res.bytes/1048576).toFixed(1)} MB`;
   $('resMsg').textContent=res.dark?'Heads-up: the first frame came out almost completely black. Try a brighter look preset, or tell Claude this happened.':'';
   $('result').classList.add('on');
 }
@@ -2964,7 +3036,7 @@ async function startRec(){
   const mime=pickMime();if(!mime){toast('No supported video format in this browser',4000);return}
   if(!await startCinema())return;
   const [w,h]=recDims();
-  rec={w,h,mime,chunks:[],cancel:false};
+  rec={w,h,mime,chunks:[],cancel:false,packCount:cine.packPlan?.segments.filter(s=>s.kind==='pack').length||0,mixed:!!cine.packPlan?.baseFrames,length:cine.L};
   document.body.classList.add('rec');resize();
   const stream=canvas.captureStream(30);
   const mr=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:Math.round(w*h*30*0.12)});
@@ -2982,9 +3054,9 @@ let resBlob=null,resName='',resNative=false;
 function showResult(blob,r){
   resNative=false;resBlob=blob;const ext=r.mime.startsWith('video/mp4')?'mp4':'webm';
   const nm=(lastModel?lastModel.name.replace(/\.\w+$/,''):'reel').replace(/[^\w\- ]+/g,'').trim()||'reel';
-  resName=`${nm} wallpaper loop.${ext}`;
+  resName=`${nm} ${r.mixed?'mixed reel':r.packCount?'pack reel':'wallpaper loop'}.${ext}`;
   const v=$('resVid');if(v.src)URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(blob);
-  $('resInfo').textContent=`${cine.L.toFixed(1)} s seamless loop · ${r.w} × ${r.h} · ${ext.toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`;
+  $('resInfo').textContent=`${r.length.toFixed(1)} s ${r.mixed?'mixed motion reel':r.packCount?r.packCount+'-clip pack reel':'seamless loop'} · ${r.w} × ${r.h} · ${ext.toUpperCase()} · ${(blob.size/1048576).toFixed(1)} MB`;
   $('resMsg').textContent=ext==='webm'?'This browser records WebM. Most wallpaper apps accept it; if yours doesn’t, convert it to MP4 first.':'';
   $('result').classList.add('on');
 }
@@ -3025,16 +3097,15 @@ function tick(){
   physPre();
   if(cine.on&&poser&&poser.anim&&!motion)poser.update(dt);
   if(cine.on){
-    cine.t+=dt;const L=cine.L;
+    cine.t+=rec?Math.max(0,elapsed):dt;const L=cine.L;
     if(rec){
-      const tt=Math.min(cine.t,L);
-      $('recProg').style.width=(tt/L*100)+'%';$('recTxt').textContent=`${tt.toFixed(1)} / ${L.toFixed(1)} s`;
-      cinemaCam(tt%L,L);if(motion)driveMotion(tt*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
-      if(cine.t>=L+0.05)finishRec(false);
-    }else{
-      const lap=Math.floor(cine.t/L);
-      if(lap!==cine.lap){cine.lap=lap;if(S.cycle&&clips.length>1){clipIdx=(clipIdx+1)%clips.length;cine.L=loopLen()}}
-      const tt=cine.t-lap*L;cinemaCam(tt,L);if(motion)driveMotion(tt*S.speed);else if(clips.length&&!posed())hardPose(clipIdx,tt*S.speed);
+      const tt=Math.min(cine.t,L),at=driveCinemaAt(tt,{loop:false});
+      $('recProg').style.width=(tt/L*100)+'%';$('recTxt').textContent=(at?(at.kind==='base'?'Current motion':'Section '+at.ordinal+'/'+at.count)+' · ':'')+`${tt.toFixed(1)} / ${L.toFixed(1)} s`;
+      if(cine.t>=L)finishRec(false);
+    }else if(cine.packPlan){driveCinemaAt(cine.t,{loop:true})}
+    else{
+      while(cine.t>=cine.L){cine.t-=cine.L;cine.lap++;if(S.cycle&&clips.length>1&&!motion&&!posed()){clipIdx=(clipIdx+1)%clips.length;cine.L=loopLen()}}
+      driveCinemaAt(cine.t,{loop:true});
     }
   }else{
     if(motion){motionT+=dt*S.speed;driveMotion(motionT)}
@@ -3150,6 +3221,11 @@ $('aScrub').addEventListener('input',e=>{if(!action)return;if(isRanniModel(model
 $('clips').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b){playClip(+b.dataset.i);labels()}});
 
 $('bCine').addEventListener('click',startCinema);
+for(const [id,key] of [['cinePackOn','on'],['cinePackLimit','limit'],['cinePackSeconds','seconds'],['cinePackCurrent','current'],['cinePackDuration','durationMode']])$(id).onchange=()=>{const e=$(id);S.cinemaPacks[key]=e.type==='checkbox'?e.checked:key==='durationMode'?e.value:+e.value;persist();renderCinemaPackControls();scheduleModelSave();labels()};
+$('cinePackCurrent').oninput=()=>{S.cinemaPacks.current=+$('cinePackCurrent').value;updateCinemaPackSummary();persist();scheduleModelSave()};
+$('cinePackAll').onclick=()=>{S.cinemaPacks.selected=importedGroups(clips).map(g=>g.id);persist();renderCinemaPackControls();scheduleModelSave()};
+$('cinePackNone').onclick=()=>{S.cinemaPacks.selected=[];persist();renderCinemaPackControls();scheduleModelSave()};
+renderCinemaPackControls();
 $('cWatch').addEventListener('click',startCinema);
 $('cRec').addEventListener('click',startRec);
 $('cineHit').addEventListener('click',stopCinema);

@@ -1,7 +1,8 @@
 // Compact, local-only model checkpoints. Model bytes and texture blobs stay in Recent.
+import {cinemaPackSettings} from './cinema-packs.js';
 export const SESSION_KEY='reelbox_model_sessions_v1'; // retained for in-place migration
 export const SESSION_VERSION=2;
-export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','live','vr'];
+export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','live','vr','cinemaPacks'];
 const MAX_COUNT=32,MAX_CHARS=1500000;
 export const copy=v=>JSON.parse(JSON.stringify(v));
 const record=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -62,6 +63,9 @@ export function overlay(base,patch,extra=false){
 }
 export function restoreSettings(S,state,profile,soft,phys){
   Object.assign(S,overlay(modelSettings(S),state.settings));
+  // The selected pack IDs are an array, deliberately excluded by the
+  // generic typed settings overlay; restore this validated list explicitly.
+  if(state.settings)S.cinemaPacks=cinemaPackSettings(state.settings.cinemaPacks);
   // Never copy Ranni physics into Nano or vice versa.
   if(state.profile===profile&&record(state.physics)){
     Object.assign(soft,overlay(soft,state.physics.soft,true));

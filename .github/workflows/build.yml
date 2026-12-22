@@ -60,8 +60,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 68
-          VERSION_NAME: 1.0.56-animation-packs
+          VERSION_CODE: 69
+          VERSION_NAME: 1.0.57-cinema-pack-reels
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -91,8 +91,8 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.56-animation-packs-68
-          name: Reelbox Android 1.0.56 - Animation retarget and pack unloading (Build 68)
+          tag_name: v1.0.57-cinema-pack-reels-69
+          name: Reelbox Android 1.0.57 - Mixed cinema reels and cloth physics (Build 69)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
@@ -123,5 +123,7 @@ jobs:
             Adds a separate Slim body proportion option with a substantially narrower torso, hips and upper legs and a reduced upper-torso depth. Original and Curvy remain fully selectable; body presets are mutually exclusive.
             Extends per-model checkpoints to version 2 while reading existing version 1 saves. Saves active celestial scene, timing and startup playback, garment and torso settings, XP32 overlay, preview performance, texture and recording choices, live-tracking configuration and existing character presets, effects, physics, camera and animation. Camera imagery and raw calibration landmarks are not persisted.
             HKX playback on Ranni now uses compact segment rotation keys and the full-rig rigid pose solver instead of moving isolated mapped bones. Source scale is not transferred; root translation is bounded and applied to the rig together. Independent helper distances and the supplied 179 HKX clips were exercised on a synthetic rig. Animate includes unload-selected and unload-pack controls with per-model saved exclusions; built-in clips and cached source archives are retained for reimport.
+            Cinema can now record a continuous MP4/WebM reel across user-selected imported animation packs. Pack/clip order, full animation or per-clip duration cap, per-pack clip count and calculated length are shared by preview and both recording paths. Saved model checkpoints retain pack choices, duration modes, clip limits and the current-motion versus pack recording percentage. A mixed reel can use the full pack sequence or fit into the configured Loop length. Single-animation recording remains available.
+            Cape now uses a bounded position-based cloth cage with gravity, inertia, pinned collar, stretch and weak bend constraints, body and four-arm contact. Continuous interpolation deforms the full mesh; fine residual correction is capped rather than pushing vertices independently by large distances. New stiffness and gravity settings are saved with the cape controls. Hat and unsupported garments retain bounded clearance fallback.
             Previous Android, Windows and Quest releases are unchanged.
             Regression tests cover procedural arms, reversible source masks, named spring chain calibration, and six-direction response. Original Blender source mask topology has been verified; physical Android rendering, motion, mesh intersections and FPS are not verified.
