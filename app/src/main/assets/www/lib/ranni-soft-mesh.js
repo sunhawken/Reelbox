@@ -28,8 +28,26 @@ export class RanniSoftMesh {
       const item={m,p,normal,base,guard,groups:[...groups.values()],vertices:guard.vertices,dirty:false,usedBones,bones:m.skeleton.bones.map(()=>new M())};
       if(options.updateNormals){
         const index=g.index,len=index?index.count:p.count,at=i=>index?index.getX(i):i,adj=new Map(),active=new Set(guard.vertices);
-        for(let i=0;i+2<len;i+=3){const tri=[at(i),at(i+1),at(i+2)];for(const j of tri)if(active.has(j)){let list=adj.get(j);if(!list)adj.set(j,list=[]);list.push(tri)}}
-        item.normalPatch={adj,saved:new Map()};
+        const {ids}=guard,affected=new Set(),members=new Map(),area=new Map();
+        const v0=new V(),v1=new V(),v2=new V();
+        // Cache faces that can change and all neighboring welded point IDs.
+        for(let i=0;i+2<len;i+=3){
+          const tri=[at(i),at(i+1),at(i+2)];
+          if(!tri.some(j=>active.has(j)))continue;
+          tri.forEach(j=>affected.add(ids[j]));
+          for(const j of tri)if(active.has(j)){let list=adj.get(j);if(!list)adj.set(j,list=[]);list.push(tri)}
+        }
+        // Include unchanged adjacent faces in the denominator, preventing
+        // abrupt normal changes when a crest moves between triangles.
+        for(let i=0;i+2<len;i+=3){
+          const tri=[at(i),at(i+1),at(i+2)],keys=new Set(tri.map(j=>ids[j]));
+          if(![...keys].some(j=>affected.has(j)))continue;
+          v0.fromArray(base,tri[0]*3);v1.fromArray(base,tri[1]*3).sub(v0);v2.fromArray(base,tri[2]*3).sub(v0);
+          const w=v1.cross(v2).length();
+          for(const id of keys)if(affected.has(id))area.set(id,(area.get(id)||0)+w);
+        }
+        for(let i=0;i<p.count;i++){const id=ids[i];if(!affected.has(id))continue;let list=members.get(id);if(!list)members.set(id,list=[]);list.push(i)}
+        item.normalPatch={adj,saved:new Map(),ids,members,area};
       }
       this.meshes.push(item);
     }
@@ -46,14 +64,19 @@ export class RanniSoftMesh {
     }
   }
   updatePatchNormals(a,delta,gain=1){
-    const {adj,saved}=a.normalPatch,triangles=new Set(),sums=new Map(),v0=new V(),v1=new V(),v2=new V(),old=new V(),now=new V();
+    const {adj,saved,ids,members,area}=a.normalPatch,triangles=new Set(),sums=new Map(),v0=new V(),v1=new V(),v2=new V(),old=new V(),now=new V();
     for(const i of a.vertices){const k=i*3;if(Math.abs(delta[k])+Math.abs(delta[k+1])+Math.abs(delta[k+2])>1e-7)for(const tri of adj.get(i)||[])triangles.add(tri)}
     const face=(arr,tri,out)=>{v0.fromArray(arr,tri[0]*3);v1.fromArray(arr,tri[1]*3).sub(v0);v2.fromArray(arr,tri[2]*3).sub(v0);return out.crossVectors(v1,v2)};
     for(const tri of triangles){face(a.base,tri,old);face(a.p.array,tri,now);if(old.lengthSq()<1e-18||now.lengthSq()<1e-18)continue;
-      now.normalize().sub(old.normalize());
-      for(const i of tri){let v=sums.get(i);if(!v)sums.set(i,v={sum:new V(),count:0});v.sum.add(now);v.count++}
+      const w=old.length();now.normalize().sub(old.normalize()).multiplyScalar(w);
+      for(const id of new Set(tri.map(i=>ids[i]))){let v=sums.get(id);if(!v)sums.set(id,v=new V());v.add(now)}
     }
-    for(const [i,{sum:v,count}] of sums){const x=[a.normal.getX(i),a.normal.getY(i),a.normal.getZ(i)];saved.set(i,x);v.multiplyScalar(Math.min(4,gain)/count).add(v0.fromArray(x)).normalize();a.normal.setXYZ(i,v.x,v.y,v.z)}
+    for(const [id,v] of sums){
+      const weight=area.get(id);if(!(weight>1e-12))continue;
+      v.multiplyScalar(Math.min(4,gain)/weight);
+      for(const i of members.get(id)||[]){const x=[a.normal.getX(i),a.normal.getY(i),a.normal.getZ(i)];saved.set(i,x);
+        v0.fromArray(x).add(v).normalize();a.normal.setXYZ(i,v0.x,v0.y,v0.z)}
+    }
     if(saved.size)a.normal.needsUpdate=true;
   }
   apply(effect,{normalGain=.35,normals=true}={}){

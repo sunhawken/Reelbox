@@ -4,6 +4,13 @@ import {isRanniBody,isRanniStocking,primaryPart,ranniName} from './ranni-rig.js'
 const V=THREE.Vector3,M=THREE.Matrix4;
 const clamp=x=>Math.min(1,Math.max(0,x));
 const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
+// Isotropic rest-space radius with a gentle curvature correction. Unlike
+// shortest paths constrained to triangle edges, it cannot imprint the
+// triangulation's preferred directions onto a travelling wavefront.
+export function rippleRadius(point,origin,H){
+  const r=point.distanceTo(origin)/Math.max(H,1e-8);
+  return r*(1+.18*smooth(0,.22,r));
+}
 export function calibrateRanniSoft(poser) {
   const bodies=poser.meshes.filter(m=>isRanniBody(m)&&m.geometry.attributes.position&&m.geometry.attributes.skinIndex&&m.geometry.attributes.skinWeight);
   if(!bodies.length||!poser.J.hip_L||!poser.J.hip_R)return null;
@@ -43,7 +50,7 @@ export function calibrateRanniSoft(poser) {
     const a=metrics(body,i,p);if(!a)continue;
     const hash=[Math.round(p.x/precision),Math.round(p.y/precision),Math.round(p.z/precision)].join(',');
     let id=lookup.get(hash);
-    if(id===undefined){id=nodes.length;lookup.set(hash,id);nodes.push({...a,p:p.clone(),mesh:body,vertex:i,edges:[],g:0,th:0,rp:0,dist:Infinity})}
+    if(id===undefined){id=nodes.length;lookup.set(hash,id);nodes.push({...a,p:p.clone(),mesh:body,vertex:i,g:0,th:0,rp:0,dist:Infinity})}
     which[i]=id;
   }}
   for(const s of ['L','R']){
@@ -55,7 +62,7 @@ export function calibrateRanniSoft(poser) {
     const top=pool.filter(a=>a.rear>=pool[0].rear-.012*H);
     const mean=new V();top.forEach(a=>mean.add(a.p));mean.multiplyScalar(1/top.length);
     const closest=top.reduce((a,b)=>a.p.distanceToSquared(mean)<b.p.distanceToSquared(mean)?a:b);
-    q.apex=closest.p.clone();q.seed=nodes.indexOf(closest);
+    q.apex=closest.p.clone();
     q.samples=top.sort((a,b)=>a.p.distanceToSquared(mean)-b.p.distanceToSquared(mean)).slice(0,8).map(a=>({mesh:a.mesh,vertex:a.vertex}));
   }
   for(const a of nodes){
@@ -66,31 +73,9 @@ export function calibrateRanniSoft(poser) {
     a.th=clamp(a.thigh+.28*a.pelvis)*a.seam*smooth(.04,.23,a.t)*(1-smooth(.66,.98,a.t))*(.45+.55*smooth(-.35,.68,a.bk))*(1-smooth(.115*H,.15*H,a.r));
     a.rp=clamp(a.w)*a.seam*upper*(1-smooth(.72,.98,a.t))*Math.max(posterior*(1-smooth(.25,.55,a.t)),smooth(.05,.64,a.bk)*smooth(.05,.23,a.t));
   }
-  for(const body of bodies){const ix=body.geometry.index,which=whichByMesh.get(body),at=i=>ix?ix.getX(i):i,count=ix?ix.count:which.length;
-  for(let i=0;i+2<count;i+=3){
-    const a=which[at(i)],b=which[at(i+1)],c=which[at(i+2)];
-    for(const [x,y] of [[a,b],[b,c],[c,a]])if(x>=0&&y>=0&&x!==y){
-      const n=nodes[x],m=nodes[y];if(n.s!==m.s||n.rp<.005||m.rp<.005)continue;
-      const d=n.p.distanceTo(m.p);if(d>.09*H)continue;
-      n.edges.push([y,d]);m.edges.push([x,d]);
-    }
-  }}
-  // Dijkstra from each saved surface apex along the posterior triangle mesh.
-  const heap=[];
-  function push(item){let i=heap.length;heap.push(item);while(i>0){const p=(i-1)>>1;if(heap[p][1]<=item[1])break;heap[i]=heap[p];i=p}heap[i]=item}
-  function pop(){const out=heap[0],last=heap.pop();if(heap.length){let i=0;while(i*2+1<heap.length){let c=i*2+1;if(c+1<heap.length&&heap[c+1][1]<heap[c][1])c++;if(heap[c][1]>=last[1])break;heap[i]=heap[c];i=c}heap[i]=last}return out}
-  for(const s of ['L','R']){
-    const seed=hips[s].seed;nodes[seed].dist=0;push([seed,0]);
-    while(heap.length){const [i,d]=pop(),n=nodes[i];if(d!==n.dist)continue;for(const [j,len] of n.edges){const next=d+len;if(next<nodes[j].dist&&next<.55*H){nodes[j].dist=next;push([j,next])}}}
-  }
-  // Source exporters may split islands at material/UV boundaries. Retain
-  // graph geodesics where available; for a disconnected eligible patch use
-  // a conservative same-side surface-distance estimate. Never assign a wave
-  // to vertices outside the calibrated skin mask.
-  const graphReachable=nodes.filter(a=>Number.isFinite(a.dist)&&a.rp>.005).length;
-  for(const a of nodes)if(!Number.isFinite(a.dist)&&a.rp>.005){
-    a.dist=a.p.distanceTo(hips[a.s].apex)*1.18;
-  }
+  // Evaluate phase continuously in model space, independent of mesh edges.
+  // The existing anatomical mask and side gate continue to bound the effect.
+  for(const a of nodes)if(a.rp>.0005)a.dist=rippleRadius(a.p,hips[a.s].apex,H)*H;
   const make=m=>({m,G:new Float32Array(m.geometry.attributes.position.count*2),T:new Float32Array(m.geometry.attributes.position.count*2),R:new Float32Array(m.geometry.attributes.position.count*2),side:new Float32Array(m.geometry.attributes.position.count)});
   const attrs=[];let count=0;
   function write(A,i,a,atten=1){
@@ -109,11 +94,15 @@ export function calibrateRanniSoft(poser) {
     const A=make(mesh),P=mesh.geometry.attributes.position,mat=new M().multiplyMatrices(poser.toModel,mesh.matrixWorld);attrs.push(A);
     for(let i=0;i<P.count;i++){
       p.fromBufferAttribute(P,i).applyMatrix4(mat);const a=metrics(mesh,i,p);if(!a)continue;
-      const [x,y,z]=bucket(p);let best=null,bd=(.049*H)**2;
+      const [x,y,z]=bucket(p),radius=.049*H,rr=radius*radius;
+      let bd=rr,g=0,th=0,rp=0,total=0;
       for(let X=x-2;X<=x+2;X++)for(let Y=y-2;Y<=y+2;Y++)for(let Z=z-2;Z<=z+2;Z++){
-        for(const n of grid.get([X,Y,Z].join(','))||[]){if(n.s!==a.s)continue;const d=n.p.distanceToSquared(p);if(d<bd){best=n;bd=d}}
+        for(const n of grid.get([X,Y,Z].join(','))||[]){if(n.s!==a.s)continue;const d=n.p.distanceToSquared(p);if(d>=rr)continue;
+          bd=Math.min(bd,d);const u=1-d/rr,w=u*u*u/(d+(.003*H)**2);
+          total+=w;g+=n.g*w;th+=n.th*w;rp+=n.rp*w;}
       }
-      if(best)write(A,i,best,1-smooth(.008*H,.049*H,Math.sqrt(bd)));
+      if(total>0)write(A,i,{s:a.s,g:g/total,th:th/total,rp:rp/total,
+        dist:rippleRadius(p,hips[a.s].apex,H)*H},1-smooth(.008*H,radius,Math.sqrt(bd)));
     }
   }
   const samplePoint=(indices,out)=>{
@@ -121,5 +110,5 @@ export function calibrateRanniSoft(poser) {
     for(const {mesh,vertex} of indices){v.fromBufferAttribute(mesh.geometry.attributes.position,vertex);mesh.applyBoneTransform(vertex,v);out.add(v.applyMatrix4(mesh.matrixWorld))}
     return out.multiplyScalar(1/indices.length);
   };
-  return {attrs,hips,count,body:bodies[0],samplePoint,nodeCount:nodes.length,graphReachable,reachable:nodes.filter(a=>Number.isFinite(a.dist)&&a.rp>.005).length};
+  return {attrs,hips,count,body:bodies[0],samplePoint,nodeCount:nodes.length,reachable:nodes.filter(a=>Number.isFinite(a.dist)&&a.rp>.005).length};
 }
