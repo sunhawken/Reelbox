@@ -47,3 +47,12 @@ test('all supplied HKX clips drive finite rigid Ranni segment transforms', {skip
  const {P,helpers}=rigidRig();let n=0;const p=new T.Vector3(),q=new T.Vector3();
  for(const name of fs.readdirSync(process.env.HKX_TEST_DIR)){if(!name.endsWith('.hkx'))continue;const a=readHkxAnimation(fs.readFileSync(path.join(process.env.HKX_TEST_DIR,name)));const c=retargetXP32Hkx(a,P,name);assert.ok(c.userData.xp32Rigid);for(const t of [0,a.duration*.5,a.duration]){assert.ok(applyXP32Pose(P,c,t,true));helpers[0].getWorldPosition(p);helpers[1].getWorldPosition(q);assert.ok(Math.abs(p.distanceTo(q)-1)<1e-4)}n++}assert.ok(n>0);console.log('Rigid retarget clips:',n);
 });
+test('156-track XP32 extension allows only verified matching prefix, ignores unknown suffix',async()=>{
+ const {compatibleXP32Binding}=await import('../app/src/main/assets/www/lib/xp32-animation.js');
+ const poses=[...ref.bones,...Array.from({length:30},()=>ref.bones[0])];
+ const a={name:ref.name,tracks:156,indices:poses.map((_,i)=>i),frames:2,duration:1,blendHint:0,sample:()=>poses};
+ assert.ok(compatibleXP32Binding(a));assert.ok(retargetXP32Hkx(a,rig(),'extended').tracks.length);
+ assert.equal(compatibleXP32Binding({...a,name:'other skeleton'}),false);
+ assert.equal(compatibleXP32Binding({...a,sample:()=>poses.map((b,i)=>i===12?{...b,position:[0,0,0]}:b)}),false);
+ assert.equal(compatibleXP32Binding({...a,indices:a.indices.map(i=>i===5?6:i===6?5:i)}),false);
+});

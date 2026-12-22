@@ -10,3 +10,10 @@ test('unload a clip or whole archive without removing model-native animation; ex
  let r=unloadImported(clips,excluded,'clip',a.userData.importedAnimation.id);assert.deepEqual(r.kept,[native,b,c]);
  r=unloadImported(r.kept,excluded,'pack','A');assert.deepEqual(r.kept,[native,c]);assert.ok(!excluded.has(c.userData.importedAnimation.id));assert.deepEqual(unloadedIds(JSON.parse(JSON.stringify({unloadedAnimations:[...excluded]}))),excluded);
 });
+test('OAR duplicate archive entries only collapse identical HKX bytes',async()=>{
+ const {uniqueArchiveEntries}=await import('../app/src/main/assets/www/lib/animation-packs.js');
+ const files=[];for(let i=0;i<326;i++)files.push(['OAR/'+i+'/walk.hkx',Uint8Array.of(i%29,255)]);
+ files.push(['fomod/preview.jpg',Uint8Array.of(0,255)]);
+ const distinct=uniqueArchiveEntries(files);assert.equal(distinct.length,30);
+ assert.equal(distinct[0][0],'OAR/0/walk.hkx');assert.equal(distinct[29][0],'fomod/preview.jpg');
+});
