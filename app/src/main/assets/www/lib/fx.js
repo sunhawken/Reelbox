@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import {isRanniModel,isRanniBody,isRanniStocking} from './ranni-rig.js';
 import {ranniSurfaceFaces,areaFace} from './ranni-effects.js';
+import {RanniSoftMesh} from './ranni-soft-mesh.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -691,7 +692,7 @@ export class Pillow {
   constructor(){
     this.flank=[new THREE.Vector4(0,0,0,0),new THREE.Vector4(0,0,0,0)];this.probes=Array.from({length:5},()=>new THREE.Vector4(0,0,0,0));
     this.opts=new THREE.Vector3();this.dir=new THREE.Vector3();
-    this.materials=new WeakSet();this.tmp=new THREE.Vector3();
+    this.materials=new WeakSet();this.tmp=new THREE.Vector3();this.ranniContacts=new Map();this.contactCpu=null;
   }
   patch(mat){
     if(!mat||this.materials.has(mat))return;
@@ -736,7 +737,7 @@ uniform vec3 rbSoft,rbPress;
     mat.customProgramCacheKey=()=>key+'-pillow1';mat.needsUpdate=true;
   }
   setup(model,P){
-    this.model=model;this.hands=[];this.meshes=[];this.press=null;this.opts.set(0,0,0);
+    this.restoreRanniContact();this.contactCpu=null;this.ranniContacts.clear();this.model=model;this.hands=[];this.meshes=[];this.press=null;this.opts.set(0,0,0);
     for(const side of ['L','R']){
       const find=k=>P?.bones?.find(b=>b.name===P.found?.[k+'_'+side]);
       const wrist=find('wrist');let end=null,score=0;
@@ -754,16 +755,52 @@ uniform vec3 rbSoft,rbPress;
       this.meshes.push(m);
       const g=m.geometry,a=g.attributes.skinIndex,mask=new Float32Array(g.attributes.position.count);
       if(a&&m.skeleton&&this.hands.length){
-        const keep=m.skeleton.bones.map(b=>/^(hand|forearm|upperArm)_/.test(P.assign?.get(b)?.name||'')?0:1);
+        const keep=m.skeleton.bones.map(b=>(isRanniModel(model)?/^(hand|forearm|upperArm)2?_/:/^(hand|forearm|upperArm)_/).test(P.assign?.get(b)?.name||'')?0:1);
         for(let i=0;i<mask.length;i++)mask[i]=keep[a.getX(i)]||0;
       }
       g.setAttribute('rbBody',new THREE.BufferAttribute(mask,1));
       for(const mat of [m.material].flat())this.patch(mat);
     });
   }
-  step(model,H,cfg,dt,vr,poser){
+  restoreRanniContact(){this.contactCpu?.restore()}
+  applyRanniContact(P,H,cfg,dt,hits){
+    const t=1-Math.exp(-Math.min(.1,dt||0)*12);
+    for(const side of ['L','R']){
+      const hit=hits?.find(h=>h.side===side),old=this.ranniContacts.get(side);
+      if(hit){if(old){old.point.copy(hit.point);old.normal.lerp(hit.normal,t).normalize();old.pressure+=(hit.pressure-old.pressure)*t}else if(hit.pressure>.015)this.ranniContacts.set(side,{point:hit.point.clone(),normal:hit.normal.clone(),pressure:hit.pressure*t})}
+      else if(old)old.pressure*=Math.exp(-Math.min(.1,dt||0)*18);
+      if(this.ranniContacts.get(side)?.pressure<.008)this.ranniContacts.delete(side);
+    }
+    if(!this.ranniContacts.size)return;
+    if(!this.contactCpu){
+      const attrs=[],centers=[P.J.chest,P.J.hip_L,P.J.hip_R].filter(Boolean),rp=new THREE.Vector3(),toModel=new THREE.Matrix4();
+      for(const m of P.meshes.filter(m=>isRanniBody(m)||isRanniStocking(m))){
+        toModel.multiplyMatrices(P.toModel,m.matrixWorld);
+        const {position:p,skinIndex:si,skinWeight:sw}=m.geometry.attributes;if(!si||!sw)continue;
+        const G=new Float32Array(p.count*2),T=new Float32Array(G.length),R=new Float32Array(G.length);
+        const gate=m.skeleton.bones.map(b=>/^(pelvis|spine|chest|thigh_)/.test(P.assign.get(b)?.name||''));
+        for(let i=0;i<p.count;i++){let w=0;for(let j=0;j<4;j++)if(gate[si.getComponent(i,j)])w+=sw.getComponent(i,j);if(w>.2){rp.fromBufferAttribute(p,i).applyMatrix4(toModel);if(centers.some(c=>c.distanceToSquared(rp)<(P.H*.18)**2))G[2*i]=w}}
+        attrs.push({m,G,T,R});
+      }
+      this.contactCpu=new RanniSoftMesh(attrs);
+    }
+    this.contactCpu.capture();
+    const radius=H*.035*cfg.radius,depth=H*.0065*cfg.depth,contacts=[...this.ranniContacts.values()],v=new THREE.Vector3();
+    this.contactCpu.apply({deformSurfacePoint(m,i,p,n){
+      for(const c of contacts){
+        v.copy(p).sub(c.point);const d=v.length()/radius;
+        if(d>=1||n.dot(c.normal)<-.15)continue;
+        const u=1-d*d;
+        p.addScaledVector(c.normal,-depth*c.pressure*u*u*u); // bounded inward dent
+      }
+      return p;
+    }});
+  }
+  step(model,H,cfg,dt,vr,poser,lowerContacts=null){
+    this.restoreRanniContact();
     if(!model||!cfg?.on){if(!model)this.contactRig=this.liveContact=null;this.opts.x=0;this.press=null;if(!model)this.model=null;return}
     if(this.model!==model)this.setup(model,poser());
+    if(isRanniModel(model))this.applyRanniContact(poser(),H,cfg,dt,lowerContacts);
     const radius=H*.041*cfg.radius;
     this.opts.x=H*.017*cfg.depth;this.opts.y=cfg.rim;
     for(let i=0;i<4;i++)this.probes[i].w=0;

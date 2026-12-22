@@ -2,6 +2,7 @@
 // rig. FBX/Mixamo, glTF and matching four-arm rigs are sampled in their own
 // anatomical basis, then baked to UUID-bound tracks on Ranni only.
 import * as THREE from 'three';
+import {clipArmCoverage,armBoneSide} from './ranni-arm-intents.js';
 import {boneKey,ranniName,isRanniModel,findRanniBone,ranniBoneMap} from './ranni-rig.js';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const standard={
@@ -70,6 +71,8 @@ export async function retargetRanniClip(source,poser,clip){
   if(!poser?.ok||!poser.ranni)throw Error('Ranni rig unavailable');
   if(!(clip.duration>0)||!clip.tracks.length)throw Error('empty animation');
   const rig=makeSourceRig(source),mix=new THREE.AnimationMixer(source);
+  const names=new Map();source.traverse(b=>{const side=armBoneSide(ranniName(b));if(side){names.set(b.uuid,side);names.set(b.name,side)}});
+  const ranniArmCoverage=clipArmCoverage(clip,names);
   const action=mix.clipAction(clip).setLoop(THREE.LoopOnce,1);action.clampWhenFinished=true;action.play();
   // Only bones at deformation-segment boundaries need animation tracks:
   // all other local transforms remain the authored rest transform.
@@ -106,6 +109,6 @@ export async function retargetRanniClip(source,poser,clip){
   const out=new THREE.AnimationClip(clip.name,clip.duration,tracks);
   // Keep sample times for root translation removal. All clips retain their
   // original duration, even if very long clips hit the mobile sample cap.
-  out.userData={ranniRootTracks:Object.keys(rootMotion),ranniRootMotion:rootMotion};
+  out.userData={ranniRootTracks:Object.keys(rootMotion),ranniRootMotion:rootMotion,ranniArmCoverage};
   return out;
 }
