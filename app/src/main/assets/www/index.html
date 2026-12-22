@@ -565,7 +565,7 @@ const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(35,1,0.01,200);
 camera.position.set(0,1.2,5);
 const fx=new FX(renderer,scene,camera);
-const water=new WaterDrips(scene);const pillow=new Pillow();
+const water=new WaterDrips(scene),skinBeads=new WaterDrips(scene,true);const pillow=new Pillow();
 const controls=new OrbitControls(camera,canvas);
 controls.enableDamping=true;controls.target.set(0,1,0);controls.autoRotateSpeed=1.6;
 const pmrem=new THREE.PMREMGenerator(renderer);
@@ -911,7 +911,7 @@ $('islaNight').onclick=()=>characterLook('night');
 
 function disposeModel(){
   if(typeof live!=='undefined'&&live.on)liveStop();
-  auxArms?.restore();auxArms=null;auxPhase=0;
+  auxArms?.restore();auxArms=null;auxPhase=0;soft?.cpu?.restore();water.clear();skinBeads.clear();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
@@ -993,7 +993,7 @@ function renderClips(){
 }
 function playClip(i,fade=0.25){
   if(!mixer||!clips[i])return;clipIdx=i;if(model?.character)model.character.sessionPose='';
-  if(isRanniModel(model)){jiggle?.reset();soft?.reset();auxArms?.reset();}
+  if(isRanniModel(model)){jiggle?.reset();soft?.reset();}
   if(motion)stopMotion(false);
   if(poser&&poser.active){poser.reset();poseUI()}
   const a=mixer.clipAction(clips[i]);
@@ -2024,7 +2024,7 @@ liveUI();
 // ---------- Jiggle physics ----------
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle)jiggle=new Jiggle(model);return jiggle}
-function physPre(){if(jiggle&&activePhys().on)jiggle.restore();model?.character?.restore();auxArms?.restore()}
+function physPre(){soft?.cpu?.restore();if(jiggle&&activePhys().on)jiggle.restore();model?.character?.restore();auxArms?.restore()}
 function physPost(dt){
   if(model&&isRanniModel(model)&&S.ranniArms.on){
     if(!auxArms){auxArms=new RanniArms(getPoser());auxArms.time=auxPhase}
@@ -2033,7 +2033,7 @@ function physPost(dt){
   model?.character?.apply(dt);
   if(jiggle&&activePhys().on){
     jiggle.capture();
-    if(activePhys().idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6))jiggle.kick(.35)}
+    if(activePhys().idle){idleT+=dt;if(Math.floor(idleT/1.6)!==Math.floor((idleT-dt)/1.6)){jiggle.kick(.35);if(isRanniModel(model)&&effectiveSoft().on)getSoft()?.kick( Math.floor(idleT/1.6)%2?"L":"R",.42)}}
     jiggle.step(dt,activePhys());
   }
   const cfg=effectiveSoft();
@@ -2042,11 +2042,12 @@ function physPost(dt){
   if(!motion)pillow.liveContact=null;
   pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser);
   water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null,soft);
+  skinBeads.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.skin:null,soft);
 }
 function effectiveSoft(){
   const c=activeSoft(),p=activePhys();if(!isRanniModel(model))return c;
   const g=p.on&&p.groups.glutes&&(p.glutesStrength??1)>0&&p.amount>0;
-  return {...c,on:c.on||g,glute:g?(c.on?c.glute:1)*(p.glutesStrength??1)*p.amount:(!p.on&&c.on)?c.glute:0,gluteSpeed:g?(p.glutesSpeed??1):1,
+  return {...c,on:c.on||g,glute:Math.max(c.on?c.glute:0,g?(p.glutesStrength??1)*p.amount:0),gluteSpeed:g?(p.glutesSpeed??1):1,
     soft:g?(c.soft+p.soft)*.5:c.soft,bounce:g?(c.bounce+p.bounce)*.5:c.bounce,
     thigh:c.on?c.thigh:0,ripple:c.on?c.ripple:g?.55:0,vib:c.on?c.vib:g?.35:0,compress:c.on?c.compress:0};
 }
@@ -2054,7 +2055,7 @@ function getSoft(){if(!model)return null;if(!soft){const P=getPoser();soft=new S
 function softUI(){
   const T=model&&effectiveSoft().on?getSoft():soft;
   $('softOn').checked=activeSoft().on;
-  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!effectiveSoft().on?'Off.':T&&T.ok?(isRanniModel(model)?'Ranni body-calibrated; surface waves and foot contact. Cape and hair are excluded.':'Thighs and glutes are soft. Ripples start on footfalls and landings.'):'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
+  $('softStatus').textContent=!model?'Open a model to use soft tissue.':!effectiveSoft().on?'Off.':T&&T.ok?(isRanniModel(model)?'Ranni mesh deformation active; use Bounce! or a ripple button to test. Cape and hair are excluded.':'Thighs and glutes are soft. Ripples start on footfalls and landings.'):'Not available for this model: '+((T&&T.reason)||'needs a rig with legs.');
   for(const [id,k,fmt] of SOFTS){$(id).value=activeSoft()[k];$('v_'+id).textContent=fmt(activeSoft()[k])}
 }
 const pct=v=>Math.round(v*100)+'%';

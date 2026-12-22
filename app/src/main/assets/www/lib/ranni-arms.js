@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 const V=THREE.Vector3,Q=THREE.Quaternion,M=THREE.Matrix4;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.75,reactivity:.65,clearance:1};
+export const RANNI_ARM_DEFAULTS={on:true,amount:.85,speed:.55,reactivity:.42,clearance:1};
 export function ranniArmSettings(v){const d=RANNI_ARM_DEFAULTS;return {on:typeof v?.on==='boolean'?v.on:d.on,amount:clamp(Number.isFinite(v?.amount)?v.amount:d.amount,0,1),speed:clamp(Number.isFinite(v?.speed)?v.speed:d.speed,.15,2),reactivity:clamp(Number.isFinite(v?.reactivity)?v.reactivity:d.reactivity,0,1),clearance:clamp(Number.isFinite(v?.clearance)?v.clearance:d.clearance,.6,2)}}
 export function pointSegment(p,a,b){
  const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z,dx=p.x-a.x,dy=p.y-a.y,dz=p.z-a.z;
@@ -19,6 +19,22 @@ export function solveArm(a,target,l1,l2,pole){
  if(perp.lengthSq()<1e-8){perp.set(0,0,1).addScaledVector(axis,-axis.z);if(perp.lengthSq()<1e-8)perp.set(0,1,0).addScaledVector(axis,-axis.y)}
  perp.normalize();
  return [a.clone(),a.clone().addScaledVector(axis,along).addScaledVector(perp,height),a.clone().addScaledVector(axis,d)];
+}
+// Two-stage direction filter in chest space. Bounded rotation prevents
+// candidate changes (or sudden primary arm motion) snapping either joint.
+export function dampArmDirection(current,goal,target,dt,speed){
+ const a=1-Math.exp(-dt*(2.0+speed*2.3));
+ const b=1-Math.exp(-dt*(2.5+speed*3.1));
+ if(!current.lengthSq()||!target.lengthSq())return current.copy(goal).normalize();
+ // Spherical interpolation stays on the unit sphere, including opposite directions.
+ const soften=(from,to,f,maxAngle=Infinity)=>{
+  const angle=from.angleTo(to);
+  if(angle<1e-7)return from;
+  const q=new Q().identity().slerp(new Q().setFromUnitVectors(from,to),Math.min(f,maxAngle/angle));
+  return from.applyQuaternion(q).normalize();
+ };
+ soften(target,goal,a);
+ return soften(current,target,b,dt*(.75+speed*1.05));
 }
 function collision(chain,obstacles,H,clearance){
  let penalty=0,closest=Infinity;
@@ -77,7 +93,7 @@ export class RanniArms{
    this.velocity.lerp(v,1-Math.exp(-d*8));
   }
   this.lastHip=hip.clone();
-  const rot=this.chest.getWorldQuaternion(new Q()).multiply(this.restChest);
+  const rot=this.chest.getWorldQuaternion(new Q()).multiply(this.restChest),inv=rot.clone().invert();
   const up=P.basis.up.clone().applyQuaternion(rot).normalize(),left=P.basis.left.clone().applyQuaternion(rot).normalize(),front=P.basis.fwd.clone().applyQuaternion(rot).normalize();
   const body=[{a:hip,b:chest,r:H*.085,body:true},{a:chest,b:head,r:H*.063,body:true}];
   const current={},primary={};
@@ -103,24 +119,44 @@ export class RanniArms{
      .addScaledVector(up,H*(-.15+.022*Math.sin(t*.68+1.7)-cfg.reactivity*.045*clamp(gesture.dot(up)/H,-1,1)))
      .addScaledVector(front,H*(.065+.035*Math.sin(t*.91+1.1)-cfg.reactivity*.095*clamp(gesture.dot(front)/H+speed,-1,1)));
    const desired=old[2].clone().lerp(aim,cfg.amount);
-   let best=null,bestScore=Infinity,bestGap=0;
+   let best=null,bestScore=Infinity,bestId=0,id=-1;
+   const prev=this.previous[side];
    for(const [x,y,z] of [[0,0,0],[.05,0,0],[.09,-.025,.04],[.07,-.06,-.04],[.12,.035,-.03],[.03,-.07,.08],[.10,-.08,.06],[.13,-.015,-.09],[.04,-.10,-.10],[.15,-.10,.03],[.07,.03,.12]]){
-    const goal=desired.clone().addScaledVector(out,H*x).addScaledVector(up,H*y).addScaledVector(front,H*z);
+    id++;const goal=desired.clone().addScaledVector(out,H*x).addScaledVector(up,H*y).addScaledVector(front,H*z);
     const pole=out.clone().addScaledVector(front,.45).addScaledVector(up,-.25);
     const chain=solveArm(a,goal,l1,l2,pole),c=collision(chain,obstacles,H,cfg.clearance);
-    const score=(c.penalty>1e-10?1+c.penalty*350:0)+chain[2].distanceToSquared(desired)/(H*H);
-    if(score<bestScore){best=chain;bestScore=score;bestGap=c.closest}
+    const travel=prev?chain[2].clone().sub(a).applyQuaternion(inv).distanceToSquared(prev.u.clone().multiplyScalar(l1).addScaledVector(prev.f,l2))/(H*H):0;
+    // Look ahead through a short eased transition, penalizing routes that
+    // cross a primary arm even when the final target itself is clear.
+    let path=0;
+    if(prev){
+     const u=chain[1].clone().sub(a).normalize(),f=chain[2].clone().sub(chain[1]).normalize(),pu=prev.u.clone().applyQuaternion(rot),pf=prev.f.clone().applyQuaternion(rot);
+     for(const mix of [.3,.65]){
+      const e=a.clone().addScaledVector(pu.clone().lerp(u,mix).normalize(),l1);
+      const w=e.clone().addScaledVector(pf.clone().lerp(f,mix).normalize(),l2);
+      path+=collision([a,e,w],obstacles,H,cfg.clearance).penalty;
+     }
+    }
+    const score=c.penalty*650+path*230+chain[2].distanceToSquared(desired)/(H*H)+travel*.28+(prev&&id!==prev.id?.006:0);
+    if(score<bestScore){best=chain;bestScore=score;bestId=id}
    }
    if(!best){final[side]=old;continue}
-   const prev=this.previous[side];
-   if(prev&&d>0){
-    // Smooth in the moving torso frame. Keep the new candidate when smoothing
-    // would create more overlap than the tested target.
-    const smooth=prev.clone().lerp(best[2],1-Math.exp(-d*(4+cfg.speed*5)));
-    const chain=solveArm(a,smooth,l1,l2,out.clone().addScaledVector(front,.45).addScaledVector(up,-.25)),c=collision(chain,obstacles,H,cfg.clearance);
-    if(c.penalty<=collision(best,obstacles,H,cfg.clearance).penalty+1e-6){best=chain;bestGap=c.closest}
+   const gu=best[1].clone().sub(best[0]).applyQuaternion(inv).normalize();
+   const gf=best[2].clone().sub(best[1]).applyQuaternion(inv).normalize();
+   let state=prev;
+   if(!state){
+    const safe=collision(old,obstacles,H,cfg.clearance).penalty>collision(best,obstacles,H,cfg.clearance).penalty+1e-5;
+    const u=safe?gu.clone():old[1].clone().sub(old[0]).applyQuaternion(inv).normalize();
+    const f=safe?gf.clone():old[2].clone().sub(old[1]).applyQuaternion(inv).normalize();
+    state={u,f,tu:u.clone(),tf:f.clone(),id:bestId};
    }
-   this.previous[side]=best[2].clone();this.clearance[side]=bestGap;
+   state.id=bestId;
+   dampArmDirection(state.u,gu,state.tu,d,cfg.speed);
+   dampArmDirection(state.f,gf,state.tf,d,cfg.speed);
+   const elbow=a.clone().addScaledVector(state.u.clone().applyQuaternion(rot),l1);
+   best=[a.clone(),elbow,elbow.clone().addScaledVector(state.f.clone().applyQuaternion(rot),l2)];
+   this.previous[side]=state;
+   this.clearance[side]=collision(best,obstacles,H,cfg.clearance).closest;
    final[side]=best;
    const t1=rotateAt(old[0],best[0],old[1].clone().sub(old[0]),best[1].clone().sub(best[0]));
    const t2=rotateAt(old[1],best[1],old[2].clone().sub(old[1]),best[2].clone().sub(best[1]));

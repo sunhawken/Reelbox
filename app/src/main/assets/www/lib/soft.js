@@ -7,6 +7,7 @@
 // Ripples fire on footfalls / landings automatically, or on demand (ripple(side, amp)).
 import * as THREE from 'three';
 import {calibrateRanniSoft} from './ranni-soft.js';
+import {RanniSoftMesh} from './ranni-soft-mesh.js';
 const V = THREE.Vector3, M = THREE.Matrix4;
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -184,7 +185,8 @@ export class Soft {
       uFloor: { value: new V(0, 0.004, 0) }, uCenL: { value: new V() }, uCenR: { value: new V() }, uH: { value: 1 }, uSoftShade: { value: 1.5 },
     };
     this.ok = true;
-    this.patch();
+    if(this.ranni)this.cpu=new RanniSoftMesh(this.attrs);
+    else this.patch();
   }
   inject(sh) {
     if (!sh.vertexShader.includes('#include <skinning_vertex>') || !sh.vertexShader.includes('objectNormal') && !sh.vertexShader.includes('beginnormal_vertex')) return;
@@ -197,7 +199,7 @@ export class Soft {
   }
   /** (Re)attach the deformer to whatever materials the meshes use now (skin looks swap materials). */
   patch() {
-    if (!this.ok) return;
+    if (!this.ok||this.cpu) return;
     for (const A of this.attrs) {
       const list = Array.isArray(A.m.material) ? A.m.material : [A.m.material];
       for (const mat of list) {
@@ -217,6 +219,7 @@ export class Soft {
   }
   reset() {
     if (!this.ok) return;
+    this.cpu?.restore();
     for (const r of this.reg) { r.x.set(0, 0, 0); r.v.set(0, 0, 0); if(this.ranni)r.acc.set(0,0,0); r.p1 = null; r.v1 = null; r.w.set(0, 0, 0); }
     for (const v of this.U.uSoftOff.value) v.set(0, 0, 0);
     this.U.uRipL.value.set(0, 0, 0, 0); this.U.uRipR.value.set(0, 0, 0, 0); this.U.uFloor.value.z = 0;
@@ -235,10 +238,10 @@ export class Soft {
     let h=0;
     if(rw>.0005){
       const dd=R.getX(i)*H,lam=P.x*H,behind=P.y*H*r.x-dd,reach=Q.x*H,m=rw*(1-sstep(reach*.6,reach,dd));
-      if(r.y>0&&behind>0&&lam>0)h+=r.y*Math.exp(-r.x*P.z)*sstep(0,lam*.6,behind)*Math.exp(-behind/(2.6*lam))*m*H*.0042*Math.sin(2*Math.PI*behind/lam);
+      if(r.y>0&&behind>0&&lam>0)h+=r.y*Math.exp(-r.x*P.z)*sstep(0,lam*.6,behind)*Math.exp(-behind/(2.6*lam))*m*H*.0070*Math.sin(2*Math.PI*behind/lam);
       h+=r.w*rw*Math.exp(-Math.pow((R.getX(i)-P.w)/.035,2))*H*.011;
     }
-    h+=r.z*Math.min(weight,1)*H*.0022;
+    h+=r.z*Math.min(weight,1)*H*.0033;
     p.addScaledVector(off[0],gL).addScaledVector(off[1],gR).addScaledVector(off[2],tL).addScaledVector(off[3],tR).addScaledVector(n,h);
     const floor=U.uFloor.value,pen=floor.x+floor.y*H-p.y;
     if(floor.z>0&&weight>.0005&&pen>0){
@@ -250,13 +253,14 @@ export class Soft {
   kick(side='both',amount=1){
     if(!this.ranni||!this.ok)return;
     const H=this.H*this.model.matrixWorld.getMaxScaleOnAxis();
-    for(const r of this.reg)if(side==='both'||side===r.s)r.v.y+=H*(r.k==='glute'?.16:.07)*Math.min(1.5,amount);
+    for(const r of this.reg)if(side==='both'||side===r.s)r.v.y+=H*(r.k==='glute'?.29:.12)*Math.min(1.5,amount);
   }
   step(dt, cfg) {
     if (!this.ok) return;
+    this.cpu?.restore();
     this.patch();
     if (!cfg.on) { this.reset(); return; }
-    if(this.ranni&&dt>.25)this.reset();
+    if(this.ranni&&dt>.5)this.reset();
     dt = Math.max(1 / 240, Math.min(dt, this.ranni?.1:1 / 20));
     const ws = this.model.matrixWorld.getMaxScaleOnAxis(), Hw = this.H * ws, U = this.U, ex = cfg.exag || 1;
     U.uH.value = Hw;
@@ -277,10 +281,10 @@ export class Soft {
       const f = (isG ? 2.6 : 3.6) * (1.6 - cfg.soft)*(this.ranni&&isG?Math.max(.4,Math.min(2,cfg.gluteSpeed??1)):1) , w = 2 * Math.PI * f, z = 0.06 + (1 - cfg.bounce) * 0.45;
       const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
       for (let k = 0; k < n; k++) {
-        const acc = r.x.clone().multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).addScaledVector(r.acc, -0.15);
+        const acc = r.x.clone().multiplyScalar(-w * w).addScaledVector(r.v, -2 * z * w).addScaledVector(r.acc, this.ranni?-0.39:-0.15);
         r.v.addScaledVector(acc, h); r.x.addScaledVector(r.v, h);
       }
-      const max = (this.ranni?(isG?.012:.009):(isG ? 0.022 : 0.015)) * Hw, xl = r.x.length();
+      const max = (this.ranni?(isG?.023:.013):(isG ? 0.022 : 0.015)) * Hw, xl = r.x.length();
       if (xl > 2 * max) { r.x.setLength(2 * max); r.v.multiplyScalar(0.5); }
       const o = U.uSoftOff.value[i].copy(r.x); if (xl > 1e-9) o.setLength(max * Math.tanh(xl / max));
       o.y *= 1.15; o.multiplyScalar(amt);
@@ -322,5 +326,6 @@ export class Soft {
     U.uSoftQ.value.x = (cfg.reach / 100) / 1.7 + 0.09;
     U.uFloor.value.set(cfg.floorY || 0, 0.004, cfg.compress > 0 ? Math.min(1, cfg.compress) : 0);
     U.uSoftShade.value = cfg.shade * ex;
+    this.cpu?.apply(this);
   }
 }
