@@ -509,6 +509,7 @@ import {BodySolver,VRSession} from './lib/vr.js';
 import {Link} from './lib/link.js';
 import {loadBlend} from './lib/blend-three.js';
 import {prepareRanni, ranniPart, makeRanniExpressions, BODY_VARIANTS, setRanniVariant} from './lib/ranni-profile.js';
+import {installSilhouettePreset,applySilhouettePreset} from './lib/ranni-body-preset.js';
 import {BLEND_INPUT_LIMIT} from './lib/blend-compression.js';
 import {isRanniFilename} from './lib/ranni-stream.js';
 import {Poser,PARTS} from './lib/pose.js';
@@ -934,6 +935,20 @@ function setupCharacter(){
     resets.push(()=>{check.checked=initialFemale;check.onchange()});
   }
   if(profile.name==='RANNI'){
+    const P=getPoser();
+    if(P?.ok)profile.silhouetteTargets??=installSilhouettePreset(P);
+    if(profile.silhouetteTargets?.length){
+      const row=add('label','Body proportions');row.className='lbl';row.htmlFor='ranni-silhouette-preset';
+      const preset=add('select','');preset.id='ranni-silhouette-preset';preset.setAttribute('aria-label','Body proportions');
+      preset.add(new Option('Original proportions','original'));preset.add(new Option('Curvy','curvy'));
+      preset.onchange=()=>{
+        pillow.restoreRanniContact();soft?.cpu?.restore();
+        applySilhouettePreset(profile.silhouetteTargets,preset.value);
+        pillow.contactCpu=null;pillow.pointerCpu=null;pillow.clearPointer();
+        soft?.reset();jiggle?.reset();water.clear();scheduleModelSave();
+      };
+      resets.push(()=>{preset.value='original';preset.onchange()});
+    }
     const available=BODY_VARIANTS.filter(([n])=>profile.morphs?.has(n));
     if(available.length){
       const row=add('label','Body part shape');row.className='lbl';
