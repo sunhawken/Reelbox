@@ -19,11 +19,11 @@ export function segmentDistance(a,b,c,d){
  return Math.hypot(wx+s*ux-t*vx,wy+s*uy-t*vy,wz+s*uz-t*vz);
 }
 export function armCapsules(chain,H,secondary=false){
- const [a,b,c]=chain,hand=c.clone().addScaledVector(c.clone().sub(b).normalize(),H*.055);
+ const [a,b,c]=chain,hand=chain[3]||c.clone().addScaledVector(c.clone().sub(b).normalize(),H*.055);
  return [{a,b,r:H*(secondary ? .025 : .029),arm:true},{a:b,b:c,r:H*.026,arm:true},{a:c,b:hand,r:H*.032,arm:true}];
 }
 export function armCollision(chain,capsules,H,clearance=1){
- const a=chain[0].clone().lerp(chain[1],.27),b=chain[1],c=chain[2],h=c.clone().addScaledVector(c.clone().sub(b).normalize(),H*.055);
+ const a=chain[0].clone().lerp(chain[1],.27),b=chain[1],c=chain[2],h=chain[3]||c.clone().addScaledVector(c.clone().sub(b).normalize(),H*.055);
  const spans=[[a,b,.025],[b,c,.023],[c,h,.026]];
  let closest=Infinity,penalty=0;
  for(const [x,y,r] of spans)for(const o of capsules){

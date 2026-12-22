@@ -60,8 +60,8 @@ jobs:
 
       - name: Build
         env:
-          VERSION_CODE: 70
-          VERSION_NAME: 1.0.58-oar-import
+          VERSION_CODE: 71
+          VERSION_NAME: 1.0.59-anatomical-autoarms
           DEBUG_APK: ${{ inputs.debug && github.ref != 'refs/heads/main' }}
         run: |
           if [ "$DEBUG_APK" = "true" ]; then
@@ -91,13 +91,14 @@ jobs:
       - name: Publish Android-only release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.58-oar-import-70
-          name: Reelbox Android 1.0.58 - Skyrim OAR animation import fix (Build 70)
+          tag_name: v1.0.59-autoarms-71
+          name: Reelbox Android 1.0.59 - Anatomical auto arms (Build 71)
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
           files: out/Reelbox.apk
           body: |
+            Auto Arms now share a calibrated elbow hinge plane with 5–145 degree flexion, procedural elbow curls, palm roll, independent bounded wrist swing/twist and articulated hand collision checks. Existing authored animation mode, learning, floppiness and prior features retained. Physical-device motion is not verified.
             Android-only release. Ranni's weighted pectoral.L and pectoral.R bones now use the existing Chest soft-physics controls with bounded secondary motion. Driver twins are excluded.
             Android preview has adaptive resolution and an FPS readout with Performance and Quality modes. Reduced duplicate pose and skin-matrix computation; all existing features remain enabled according to their settings. Export resolution is unchanged.
             Includes the provided XP32 skeletonbeast_female.nif with its archive MIT license; maps matching skeleton joints to the Ranni bind rig, preserving four-arm support, and calibrates the two pectoral springs. Dedicated drag scrollbars for settings and Effects, narrow-screen reflow, and independent Auto Arms defaults for the secondary arm pair.
