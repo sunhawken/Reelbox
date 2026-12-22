@@ -491,7 +491,7 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'three/addons/libs/fflate.module.js';
 import {Soft} from './lib/soft.js';
 import {RanniSoftMesh} from './lib/ranni-soft-mesh.js';
-import {modelHasPairedMask,setModelPairedMask} from './lib/source-geometry.js';
+import {modelHasPairedMask,setModelPairedMask,modelPairedMaskFemale} from './lib/source-geometry.js';
 import {Glass} from './lib/glass.js';
 import {LiveCapture} from './lib/live.js';
 import {BodySolver,VRSession} from './lib/vr.js';
@@ -852,12 +852,14 @@ function setupCharacter(){
   }
   if(profile.name==='RANNI'){
     const row=add('label','');row.className='tog';
-    const check=add('input','',row);check.id='ranni-genital-mask';check.type='checkbox';check.checked=true;
-    row.append(' Genital Mask');
+    const check=add('input','',row);check.id='ranni-body-mask-variant';check.type='checkbox';const initialFemale=modelPairedMaskFemale(model);check.checked=initialFemale;
+    const label=add('span',check.checked?'Body variant: Female':'Body variant: Male',row);
+    check.setAttribute('aria-label','Switch body variant: male or female');
     check.disabled=!modelHasPairedMask(model);
     if(check.disabled)add('p','Source mask geometry is unavailable. Open the original Ranni Blender file.').className='note';
     check.onchange=()=>{
       if(check.disabled)return;
+      label.textContent=check.checked?'Body variant: Female':'Body variant: Male';
       pillow.restoreRanniContact();soft?.cpu?.restore();
       if(setModelPairedMask(model,check.checked)){
         pillow.contactCpu=null;
@@ -866,7 +868,7 @@ function setupCharacter(){
       }
       scheduleModelSave();
     };
-    resets.push(()=>{check.checked=true;check.onchange()});
+    resets.push(()=>{check.checked=initialFemale;check.onchange()});
   }
   if(profile.name==='RANNI'){
     const available=BODY_VARIANTS.filter(([n])=>profile.morphs?.has(n));

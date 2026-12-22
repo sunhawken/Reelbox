@@ -292,12 +292,12 @@ export async function loadBlend(buf, opts = {}) {
     const me = B.readMesh(mv);
     if (!me.pos || !me.faceOff || !me.corner || !me.nf || me.pos.length!==me.nv*3 || me.faceOff.length!==me.nf+1 || me.corner.length!==me.nc) { info.skipped++; continue; }
     if(ranni)B.applySavedShapes(mv,me.pos);
-    const paired=ranni&&o.hardMasks?.length&&/^Ranni[ _]8[._]?1.*Combine/i.test(o.name)?selectableMaskVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
-    const mask=paired?paired.masked:ranni&&o.hardMasks?.length?faceVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
-    const topology=paired?.switchable?paired.unmasked:mask;
+    const paired=ranni&&o.allHardMasks?.length&&/^Ranni[ _]8[._]?1.*Combine/i.test(o.name)?selectableMaskVisibility(me,B.readWeights(mv,me.nv),o.allHardMasks):null;
+    const mask=paired?paired.saved:ranni&&o.hardMasks?.length?faceVisibility(me,B.readWeights(mv,me.nv),o.hardMasks):null;
+    const topology=paired?.switchable?paired.union:mask;
     if(topology?.hidden===me.nf)continue;
     // smooth vertex normals from face normals
-    const P = me.pos, vn = new Float32Array(me.nv * 3), fn = new Float32Array(me.nf * 3), maskedVN=paired?.switchable?new Float32Array(me.nv*3):null;
+    const P = me.pos, vn = new Float32Array(me.nv * 3), fn = new Float32Array(me.nf * 3), maleVN=paired?.switchable?new Float32Array(me.nv*3):null,femaleVN=maleVN?new Float32Array(me.nv*3):null;
     for (let f = 0; f < me.nf; f++) {
       if(topology&&!topology.flags[f])continue;
       const s = me.faceOff[f], e = me.faceOff[f + 1]; let nx = 0, ny = 0, nz = 0;
@@ -306,7 +306,7 @@ export async function loadBlend(buf, opts = {}) {
         nx += (P[a + 1] - P[b + 1]) * (P[a + 2] + P[b + 2]); ny += (P[a + 2] - P[b + 2]) * (P[a] + P[b]); nz += (P[a] - P[b]) * (P[a + 1] + P[b + 1]);
       }
       fn[f * 3] = nx; fn[f * 3 + 1] = ny; fn[f * 3 + 2] = nz;
-      for (let c = s; c < e; c++) { const v = me.corner[c] * 3; vn[v] += nx; vn[v + 1] += ny; vn[v + 2] += nz; if(maskedVN&&mask.flags[f]){maskedVN[v]+=nx;maskedVN[v+1]+=ny;maskedVN[v+2]+=nz} }
+      for (let c = s; c < e; c++) { const v = me.corner[c] * 3; vn[v] += nx; vn[v + 1] += ny; vn[v + 2] += nz; if(maleVN&&paired.male.flags[f]){maleVN[v]+=nx;maleVN[v+1]+=ny;maleVN[v+2]+=nz} if(femaleVN&&paired.female.flags[f]){femaleVN[v]+=nx;femaleVN[v+1]+=ny;femaleVN[v+2]+=nz} }
     }
     // group faces by (material slot, UDIM tile)
     const slots = Math.max(1, me.mats.length, o.obmats.length), groups = new Map();
@@ -323,7 +323,7 @@ export async function loadBlend(buf, opts = {}) {
       groups.get(k).push(f);
     }
     const geo = new THREE.BufferGeometry();
-    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [], alternateUV=[],blendWeight=[],maskedIdx=[],maskedGroups=[],maskedNor=[];
+    const pos = [], nor = [], uv = [], idx = [], mats = [], src = [], alternateUV=[],blendWeight=[],maleIdx=[],maleGroups=[],maleNor=[],femaleIdx=[],femaleGroups=[],femaleNor=[];
     let vcount = 0;
     for (const [k, faces] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
       const slot = Math.floor(k / 100), tile = k % 100, tu = tile % 10, tv = Math.floor(tile / 10);
@@ -331,7 +331,7 @@ export async function loadBlend(buf, opts = {}) {
       const mp = useOb ? o.obmats[slot] : me.mats[slot] || o.obmats[slot] || 0;
       const selectedUV=slotUVs?.[slot];
       const primary=selectedUV?.primary||me.uv;
-      const start = idx.length, maskedStart=maskedIdx.length;
+      const start = idx.length, maleStart=maleIdx.length,femaleStart=femaleIdx.length;
       for (const f of faces) {
         const s = me.faceOff[f], e = me.faceOff[f + 1], flat = me.sharp && me.sharp[f], b0 = vcount;
         for (let c = s; c < e; c++) {
@@ -339,7 +339,7 @@ export async function loadBlend(buf, opts = {}) {
           pos.push(P[v], P[v + 1], P[v + 2]);
           const n = flat ? [fn[f * 3], fn[f * 3 + 1], fn[f * 3 + 2]] : [vn[v], vn[v + 1], vn[v + 2]];
           nor.push(n[0], n[1], n[2]);
-          if(maskedVN){const q=flat?n:[maskedVN[v],maskedVN[v+1],maskedVN[v+2]];maskedNor.push(...q);}
+          if(maleVN){maleNor.push(...(flat?n:[maleVN[v],maleVN[v+1],maleVN[v+2]]));femaleNor.push(...(flat?n:[femaleVN[v],femaleVN[v+1],femaleVN[v+2]]));}
           if (primary) uv.push(primary[c*2]-tu,primary[c*2+1]-tv); else uv.push(0,0);
           if(ranni&&me.blendValues){
             const alt=selectedUV?.alternate||primary;
@@ -348,10 +348,11 @@ export async function loadBlend(buf, opts = {}) {
           }
           vcount++;
         }
-        for (let c = 1; c < e - s - 1; c++) {idx.push(b0, b0 + c, b0 + c + 1);if(maskedVN&&mask.flags[f])maskedIdx.push(b0,b0+c,b0+c+1);}
+        for (let c = 1; c < e - s - 1; c++) {idx.push(b0, b0 + c, b0 + c + 1);if(maleVN&&paired.male.flags[f])maleIdx.push(b0,b0+c,b0+c+1);if(femaleVN&&paired.female.flags[f])femaleIdx.push(b0,b0+c,b0+c+1);}
       }
       geo.addGroup(start, idx.length - start, mats.length);
-      if(maskedVN&&maskedIdx.length>maskedStart)maskedGroups.push({start:maskedStart,count:maskedIdx.length-maskedStart,materialIndex:mats.length});
+      if(maleVN&&maleIdx.length>maleStart)maleGroups.push({start:maleStart,count:maleIdx.length-maleStart,materialIndex:mats.length});
+      if(femaleVN&&femaleIdx.length>femaleStart)femaleGroups.push({start:femaleStart,count:femaleIdx.length-femaleStart,materialIndex:mats.length});
       mats.push(material(mp, tile));
     }
     let brow=false;
@@ -380,12 +381,13 @@ export async function loadBlend(buf, opts = {}) {
     }
     geo.setIndex(vcount > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     if(brow)geo.computeVertexNormals();else geo.normalizeNormals();
-    if(maskedVN){
-      const unmasked={index:geo.index,groups:geo.groups.map(x=>({...x})),normal:geo.getAttribute('normal')};
-      const normal=new THREE.Float32BufferAttribute(maskedNor,3);
-      geo.setAttribute('normal',normal);geo.normalizeNormals();
-      const masked={index:vcount>65535?new THREE.Uint32BufferAttribute(maskedIdx,1):new THREE.Uint16BufferAttribute(maskedIdx,1),groups:maskedGroups,normal};
-      registerPairedMask(geo,masked,unmasked);
+    if(maleVN){
+      const variant=(indices,groups,normals)=>{
+        const normal=new THREE.Float32BufferAttribute(normals,3);
+        geo.setAttribute('normal',normal);geo.normalizeNormals();
+        return {index:vcount>65535?new THREE.Uint32BufferAttribute(indices,1):new THREE.Uint16BufferAttribute(indices,1),groups,normal};
+      };
+      registerPairedMask(geo,variant(maleIdx,maleGroups,maleNor),variant(femaleIdx,femaleGroups,femaleNor),paired.defaultFemale);
     }
     if (me.uv && mats.some(m => m)) try { geo.computeTangents && 0; } catch (e) { }
     if(ranni){

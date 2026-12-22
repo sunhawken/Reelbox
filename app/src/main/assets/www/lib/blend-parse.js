@@ -327,19 +327,20 @@ export function parseBlend(u8) {
       if(structs[b.sdna]?.name!=='MaskModifierData'||seen.has(b.data))continue;
       direct.push(new V(structs[b.sdna],b.data,b.group));seen.add(b.data);
     }
-    return direct.filter(md=>md.int('mode')===0&&(md.sub('modifier')?.int('mode')&1)).map(md=>({name:md.sub('modifier')?.str('name')||'',group:md.str('vgroup'),threshold:md.float('threshold')||0,invert:!!(md.int('flag')&1),smooth:!!(md.int('flag')&2)}));
+    return direct.filter(md=>md.int('mode')===0).map(md=>({enabled:!!(md.sub('modifier')?.int('mode')&1),name:md.sub('modifier')?.str('name')||'',group:md.str('vgroup'),threshold:md.float('threshold')||0,invert:!!(md.int('flag')&1),smooth:!!(md.int('flag')&2)}));
   }
   // ---- objects ----
   const objectsRestrict = new Map();
   const objects = ofCode('OB').map(ob => scoped(ob.group,()=>{
     objectsRestrict.set(ob.o, ob.int('restrictflag') || 0);
     let mat = ob.floats('object_to_world') || ob.floats('obmat');
+    const allHardMasks=savedHardMasks(ob);
     return {
       name: ob.name, type: ob.int('type'), data: ob.p('data'), parent: ob.p('parent'), self: ob.o,
       matrix: mat, loc: ob.floats('loc'), rot: ob.floats('rot'), quat: ob.floats('quat'), size: ob.floats('scale') || ob.floats('size'),
       rotmode: ob.int('rotmode'), parentinv: ob.floats('parentinv'), parentType:ob.int('partype'), parentBone:ob.str('parsubstr'), old:ob.old, hidden: !!((ob.int('visibility_flag') || 0) & 1),
       matbits: ob.p('matbits') ? bytes(ob.p('matbits')) : null, obmats: rawPtrs(ob.p('mat'), ob.int('totcol') || 0),
-      hardMasks:savedHardMasks(ob),
+      hardMasks:allHardMasks.filter(m=>m.enabled),allHardMasks,
       modifiers: list(ob.sub('modifiers')).map(md => { const base = md.sub('modifier'); return { type: base ? base.int('type') : -1, name: base ? base.str('name') : '', v: md }; })
     };
   }));

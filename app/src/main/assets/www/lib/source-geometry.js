@@ -23,29 +23,36 @@ export function faceVisibility(mesh,data,masks){
   return {flags,hidden};
 }
 
-// Only the named paired source masks are switchable. Other hard masks
-// (including clothing and corrective visibility masks) always stay applied.
-export function isGenitalMask(mask){
-  const text=(String(mask?.name||'')+' '+String(mask?.group||'')).toLowerCase();
-  return /pussy|dick|genital|penis|vagina|vulva|futa/.test(text);
-}
+// In the original source, Pussy Mask is enabled and Dick Mask is disabled.
+// Both are inverted hard masks. Select exactly one; never expose the union.
+const maskKind=m=>{
+  const k=String(m?.group||m?.name||'').toLowerCase().replace(/[^a-z]/g,'');
+  return k==='pussymask'?'male':k==='dickmask'?'female':null;
+};
+export function isGenitalMask(mask){return !!maskKind(mask)}
 export function selectableMaskVisibility(mesh,data,masks){
-  const masked=faceVisibility(mesh,data,masks);
-  if(!masks.some(isGenitalMask))return {masked,unmasked:masked,switchable:false};
-  const unmasked=faceVisibility(mesh,data,masks.filter(m=>!isGenitalMask(m)));
-  return {masked,unmasked,switchable:unmasked.hidden<masked.hidden};
+  const active=masks.filter(m=>m.enabled!==false),saved=faceVisibility(mesh,data,active);
+  const a=masks.find(m=>maskKind(m)==='male'&&!m.smooth);
+  const b=masks.find(m=>maskKind(m)==='female'&&!m.smooth);
+  if(!a||!b||!data?.names?.includes(a.group)||!data?.names?.includes(b.group))return {saved,switchable:false};
+  const common=active.filter(m=>!isGenitalMask(m));
+  const male=faceVisibility(mesh,data,[...common,a]),female=faceVisibility(mesh,data,[...common,b]);
+  const flags=new Uint8Array(mesh.nf);let hidden=0,diff=0;
+  for(let i=0;i<mesh.nf;i++){flags[i]=male.flags[i]||female.flags[i];if(!flags[i])hidden++;if(male.flags[i]!==female.flags[i])diff++}
+  const switchable=diff>0&&male.hidden<mesh.nf&&female.hidden<mesh.nf;
+  return {saved,male,female,union:{flags,hidden},switchable,defaultFemale:b.enabled===true&&a.enabled===false};
 }
 // Two index/group sets share all original attributes, skinning and morphs.
 // Keep runtime buffers out of userData so exports cannot serialize them.
 const pairedMasks=new WeakMap();
-export function registerPairedMask(geometry,masked,unmasked){
-  pairedMasks.set(geometry,{masked,unmasked,on:null});
-  setPairedMask(geometry,true);
+export function registerPairedMask(geometry,male,female,defaultFemale=false){
+  pairedMasks.set(geometry,{male,female,on:null,defaultFemale});
+  setPairedMask(geometry,defaultFemale);
 }
 export function setPairedMask(geometry,on){
   const pair=pairedMasks.get(geometry);
   if(!pair||pair.on===!!on)return false;
-  const state=on?pair.masked:pair.unmasked;
+  const state=on?pair.female:pair.male;
   geometry.setIndex(state.index);
   geometry.clearGroups();
   for(const group of state.groups)geometry.addGroup(group.start,group.count,group.materialIndex);
@@ -60,4 +67,9 @@ export function modelHasPairedMask(model){
 export function setModelPairedMask(model,on){
   let changed=false;model?.traverse(mesh=>{if(mesh.isMesh&&setPairedMask(mesh.geometry,on))changed=true});
   return changed;
+}
+
+export function modelPairedMaskFemale(model){
+  let result=false;model?.traverse(mesh=>{if(mesh.isMesh&&pairedMasks.get(mesh.geometry)?.on===true)result=true});
+  return result;
 }
