@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import {isRanniModel,isRanniBody,isRanniStocking} from './ranni-rig.js';
 import {ranniSurfaceFaces,areaFace} from './ranni-effects.js';
+import {pillowResponse,pillowContactOffset} from './pillow-contact.js';
 import {RanniSoftMesh} from './ranni-soft-mesh.js';
 import {createWaterDropMaterial,waterOpacityScale} from './water-optics.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -16,7 +17,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 
 export const FX_DEFAULTS = {
-  pillow:{on:true,depth:.85,radius:1,rim:.75},
+  pillow:{on:true,depth:.85,radius:1,rim:.75,softness:.55,damping:.65},
   water:{on:false,rate:34,size:1,speed:1,opacity:.55,trail:1},
   on: true,
   lut1: { on: false, look: 'teal', strength: 1 },
@@ -650,7 +651,7 @@ export class Pillow {
   constructor(){
     this.flank=[new THREE.Vector4(0,0,0,0),new THREE.Vector4(0,0,0,0)];this.probes=Array.from({length:5},()=>new THREE.Vector4(0,0,0,0));
     this.opts=new THREE.Vector3();this.dir=new THREE.Vector3();
-    this.materials=new WeakSet();this.tmp=new THREE.Vector3();this.ranniContacts=new Map();this.contactCpu=null;
+    this.materials=new WeakSet();this.tmp=new THREE.Vector3();this.ranniContacts=new Map();this.contactCpu=null;this.pointerCpu=null;this.pointerState={value:0,velocity:0};this.pointerContact=null;
   }
   patch(mat){
     if(!mat||this.materials.has(mat))return;
@@ -695,7 +696,7 @@ uniform vec3 rbSoft,rbPress;
     mat.customProgramCacheKey=()=>key+'-pillow1';mat.needsUpdate=true;
   }
   setup(model,P){
-    this.restoreRanniContact();this.contactCpu=null;this.ranniContacts.clear();this.model=model;this.hands=[];this.meshes=[];this.press=null;this.opts.set(0,0,0);
+    this.restoreRanniContact();this.contactCpu=null;this.pointerCpu=null;this.pointerContact=null;this.pointerState={value:0,velocity:0};this.ranniContacts.clear();this.model=model;this.hands=[];this.meshes=[];this.press=null;this.opts.set(0,0,0);
     for(const side of ['L','R']){
       const find=k=>P?.bones?.find(b=>b.name===P.found?.[k+'_'+side]);
       const wrist=find('wrist');let end=null,score=0;
@@ -720,13 +721,56 @@ uniform vec3 rbSoft,rbPress;
       for(const mat of [m.material].flat())this.patch(mat);
     });
   }
-  restoreRanniContact(){this.contactCpu?.restore()}
+  restoreRanniContact(){this.pointerCpu?.restore();this.contactCpu?.restore()}
+  clearPointer(){this.pointerCpu?.restore();this.pointerContact=null;this.pointerState={value:0,velocity:0};this.press=null}
+  // The general contact overlay works on limb and outer-waist skin and
+  // clothing. Use actual skinned geometry rather than a rendering-only dent.
+  pointerMesh(P){
+    const attrs=[],v=new THREE.Vector3(),toModel=new THREE.Matrix4();
+    for(const m of P.meshes.filter(m=>isRanniBody(m)||isRanniStocking(m))){
+      const {position:p,skinIndex:si,skinWeight:sw}=m.geometry.attributes;if(!si||!sw)continue;
+      const G=new Float32Array(p.count*2),T=new Float32Array(G.length),R=new Float32Array(G.length);
+      const names=m.skeleton.bones.map(b=>P.assign.get(b)?.name||'');
+      toModel.multiplyMatrices(P.toModel,m.matrixWorld);
+      for(let i=0;i<p.count;i++){
+        let w=0,waist=0;for(let j=0;j<4;j++){const n=names[si.getComponent(i,j)],k=sw.getComponent(i,j);if(/^(upperArm|forearm|thigh|shin)2?_/.test(n))w+=k;if(n==='pelvis'||n==='spine')waist+=k}
+        if(waist>.4&&P.J.hips){v.fromBufferAttribute(p,i).applyMatrix4(toModel).sub(P.J.hips);
+          // Outer side of the waist only, away from the central body.
+          if(Math.abs(v.dot(P.basis.left))>P.H*.058&&Math.abs(v.dot(P.basis.up))<P.H*.12)w+=waist}
+        if(w>.55)G[i*2]=Math.min(1,w);
+      }
+      attrs.push({m,G,T,R});
+    }
+    return new RanniSoftMesh(attrs,{capScale:.018,updateNormals:true});
+  }
+  stepPointer(P,H,cfg,dt,vr){
+    const press=vr?null:this.press;
+    if(press){
+      if(!this.pointerCpu)this.pointerCpu=this.pointerMesh(P);
+      if(this.pointerCpu.has(press.mesh)){
+        const a=this.pointerContact;
+        if(!a||a.mesh!==press.mesh||a.point.distanceTo(press.point)>H*.12){this.pointerState={value:Math.min(this.pointerState.value||0,.35),velocity:0};this.pointerContact={mesh:press.mesh,point:press.point.clone(),normal:press.dir.clone().negate().normalize(),pressure:0};}
+        else {const t=1-Math.exp(-Math.min(.1,dt)*20);a.point.lerp(press.point,t);a.normal.lerp(press.dir.clone().negate(),t).normalize()}
+      }
+    }
+    const c=this.pointerContact;if(!c)return;
+    const target=press&&press.mesh===c.mesh?1:0;
+    c.pressure=pillowResponse(this.pointerState,target,dt,cfg.softness,cfg.damping);
+    if(!c.pressure){this.pointerContact=null;return}
+    const radius=H*.065*cfg.radius,depth=H*.022*cfg.depth,tmp=new THREE.Vector3();
+    this.pointerCpu.capture();
+    this.pointerCpu.apply({deformSurfacePoint(m,i,p,n){if(m===c.mesh)pillowContactOffset(p,n,c,radius,depth,cfg.rim,tmp);return p}});
+  }
   applyRanniContact(P,H,cfg,dt,hits){
     const t=1-Math.exp(-Math.min(.1,dt||0)*12);
     for(const side of ['L','R']){
       const hit=hits?.find(h=>h.side===side),old=this.ranniContacts.get(side);
-      if(hit){if(old){old.point.copy(hit.point);old.normal.lerp(hit.normal,t).normalize();old.pressure+=(hit.pressure-old.pressure)*t}else if(hit.pressure>.015)this.ranniContacts.set(side,{point:hit.point.clone(),normal:hit.normal.clone(),pressure:hit.pressure*t})}
-      else if(old)old.pressure*=Math.exp(-Math.min(.1,dt||0)*18);
+      if(hit){
+        if(old){old.point.copy(hit.point);old.normal.lerp(hit.normal,t).normalize();old.kind=hit.kind;
+          if(hit.kind==='hip'){old.spring??={value:old.pressure,velocity:0};old.pressure=pillowResponse(old.spring,hit.pressure,dt,cfg.softness,cfg.damping)}else old.pressure+=(hit.pressure-old.pressure)*t}
+        else if(hit.pressure>.015)this.ranniContacts.set(side,{point:hit.point.clone(),normal:hit.normal.clone(),kind:hit.kind,pressure:hit.pressure*t});
+      }else if(old){if(old.kind==='hip'){old.spring??={value:old.pressure,velocity:0};old.pressure=pillowResponse(old.spring,0,dt,cfg.softness,cfg.damping)}else old.pressure*=Math.exp(-Math.min(.1,dt||0)*18)}
+
       if(this.ranniContacts.get(side)?.pressure<.008)this.ranniContacts.delete(side);
     }
     if(!this.ranniContacts.size)return;
@@ -746,6 +790,7 @@ uniform vec3 rbSoft,rbPress;
     const radius=H*.035*cfg.radius,depth=H*.0065*cfg.depth,contacts=[...this.ranniContacts.values()],v=new THREE.Vector3();
     this.contactCpu.apply({deformSurfacePoint(m,i,p,n){
       for(const c of contacts){
+        if(c.kind==='hip'){pillowContactOffset(p,n,c,radius*1.35,depth*1.6,cfg.rim,v);continue}
         v.copy(p).sub(c.point);const d=v.length()/radius;
         if(d>=1||n.dot(c.normal)<-.15)continue;
         const u=1-d*d;
@@ -756,9 +801,9 @@ uniform vec3 rbSoft,rbPress;
   }
   step(model,H,cfg,dt,vr,poser,lowerContacts=null){
     this.restoreRanniContact();
-    if(!model||!cfg?.on){if(!model)this.contactRig=this.liveContact=null;this.opts.x=0;this.press=null;if(!model)this.model=null;return}
+    if(!model||!cfg?.on){this.clearPointer();if(!model)this.contactRig=this.liveContact=null;this.opts.x=0;this.press=null;if(!model)this.model=null;return}
     if(this.model!==model)this.setup(model,poser());
-    if(isRanniModel(model))this.applyRanniContact(poser(),H,cfg,dt,lowerContacts);
+    if(isRanniModel(model)){const P=poser();if(P?.ok){this.applyRanniContact(P,H,cfg,dt,lowerContacts);this.stepPointer(P,H,cfg,dt,vr)}}
     const radius=H*.041*cfg.radius;
     this.opts.x=H*.017*cfg.depth;this.opts.y=cfg.rim;
     for(let i=0;i<4;i++)this.probes[i].w=0;
@@ -782,10 +827,10 @@ uniform vec3 rbSoft,rbPress;
       });
     }
     const t=this.probes[4];
-    if(this.press&&!vr){
+    if(this.press&&!vr&&!isRanniModel(model)){
       const {point,dir}=this.press;t.set(point.x,point.y,point.z,radius*1.6);this.dir.copy(dir);
     }
-    this.opts.z+=((this.press&&!vr?1:0)-this.opts.z)*(1-Math.exp(-dt*(this.press?32:12)));
+    this.opts.z=pillowResponse(this.shaderPressure??={value:0,velocity:0},this.press&&!vr&&!isRanniModel(model)?1:0,dt,cfg.softness,cfg.damping);
     if(this.opts.z<.001)t.w=0;
   }
 }

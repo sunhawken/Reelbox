@@ -514,9 +514,10 @@ import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
 import {retargetXP32Hkx} from './lib/xp32-animation.js';
 import {retargetRanniClip} from './lib/ranni-retarget.js';
+import {RanniCloth,clothSettings} from './lib/ranni-cloth.js';
 import {RanniArms,ranniArmSettings,RANNI_ARM_DEFAULTS,ARM_POSES,specArmCoverage} from './lib/ranni-arms.js';
 import {RanniBlinkRig} from './lib/ranni-blink.js';
-import {RANNI_STARTUP_TITLE,RANNI_STARTUP_ID,ranniStartupEnabled,isRanniStartupSpec,shouldStartRanni,ranniStartupSpec} from './lib/ranni-startup.js';
+import {RANNI_STARTUP_TITLE,RANNI_STARTUP_ID,ranniStartupEnabled,isRanniStartupSpec,shouldStartRanni,ranniStartupSpec,RANNI_CONTEMPLATIVE_ID,RANNI_CONTEMPLATIVE_TITLE,isRanniContemplativeSpec,ranniContemplativeSpec} from './lib/ranni-startup.js';
 import {RanniStartupHands} from './lib/ranni-startup-hands.js';
 import {PhysicsStages} from './lib/physics-stages.js';
 import {RanniTorso,ranniTorsoSettings,TORSO_CONTROLS,torsoLabel} from './lib/ranni-torso.js';
@@ -546,7 +547,7 @@ S.vr={...DEF.vr,...(S.vr||{})};
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
-S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
+S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const completeFX=f=>Object.fromEntries(Object.entries(FX_DEFAULTS).map(([k,v])=>[k,k==='on'?f?.on!==false:{...v,...(f?.[k]||{})}]));
 let effectProfile='generic';
@@ -739,7 +740,7 @@ const activeMotions=()=>isRanniModel(model)?RANNI_MOTIONS:MOTIONS;
 const physicsStages=new PhysicsStages((stage,error)=>{console.warn('Reelbox physics stage:',stage,error);toast('Physics warning: '+stage+'; other effects continue.',4000)});
 const physicsStage=(name,step)=>physicsStages.run(isRanniModel(model),name,step);
 let srcClips=[],clips=[];let lastModel=null;
-let sessionId=null,sessionBusy=false,sessionWarned=false,auxArms=null,auxPhase=0,startupHands=null,torsoMotion=null;
+let sessionId=null,sessionBusy=false,sessionWarned=false,auxArms=null,auxPhase=0,startupHands=null,torsoMotion=null,ranniCloth=null;
 const sessions=new SessionStore({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});
 const C=new THREE.Vector3(0,1,0);let H=2,R=1.2;
 const MAPS=['map','normalMap','specularMap','emissiveMap','bumpMap','alphaMap','aoMap','roughnessMap','metalnessMap','lightMap','displacementMap'];
@@ -779,7 +780,7 @@ function setupCharacter(){
   menu.setAttribute('aria-label',name+' body pose');
   const label=k=>k.slice(prefix.length).replace('NOUTH','MOUTH').replaceAll('_',' ');
   const keys=Object.keys(poses).filter(k=>!k.includes('_RIG_')&&!k.endsWith('_NEUTRAL'));
-  menu.add(new Option('Rest pose',''));if(name==='RANNI')menu.add(new Option(RANNI_STARTUP_TITLE,RANNI_STARTUP_ID));
+  menu.add(new Option('Rest pose',''));if(name==='RANNI'){menu.add(new Option(RANNI_STARTUP_TITLE,RANNI_STARTUP_ID));menu.add(new Option(RANNI_CONTEMPLATIVE_TITLE,RANNI_CONTEMPLATIVE_ID))}
   for(const k of keys)if(!neutral||!/_FACE_|_[MN]OUTH_/.test(k))menu.add(new Option(label(k),k));
   menu.hidden=menu.options.length===1;
   const bones=new Map(),materials=new Set(),parts=new Map();
@@ -865,7 +866,7 @@ function setupCharacter(){
       label.textContent=check.checked?'Body variant: Female':'Body variant: Male';
       pillow.restoreRanniContact();soft?.cpu?.restore();
       if(setModelPairedMask(model,check.checked)){
-        pillow.contactCpu=null;
+        pillow.contactCpu=null;pillow.pointerCpu=null;pillow.clearPointer();
         if(soft?.cpu)soft.cpu=new RanniSoftMesh(soft.attrs);
         water.clear();
       }
@@ -898,6 +899,17 @@ function setupCharacter(){
     resets.push(()=>{S.ranniTorso=ranniTorsoSettings(null);torsoMotion?.reset();syncTorsoControls();persist()});
   }
   if(profile.name==='RANNI'){
+    const clothTitle=add('div','Cape & hat collision');clothTitle.className='lbl';
+    const clothRow=add('label','');clothRow.className='tog';
+    const clothOn=add('input','',clothRow);clothOn.type='checkbox';clothOn.id='ranni-cloth-on';clothOn.checked=S.ranniCloth.on;clothRow.append(' Cloth collision and puff');
+    clothOn.onchange=()=>{S.ranniCloth.on=clothOn.checked;persist()};
+    for(const [key,title,min,max] of [['clearance','Cloth clearance',.5,1.6],['puff','Cloth puff',0,1.5],['recovery','Cloth recovery',0,1]]){
+      const label=add('label','');label.className='lbl';label.htmlFor='ranni-cloth-'+key;add('span',title,label);const out=add('span','',label);
+      const input=add('input','');input.id='ranni-cloth-'+key;input.type='range';input.min=min;input.max=max;input.step=.05;input.value=S.ranniCloth[key];
+      const sync=()=>out.textContent=Number(input.value).toFixed(2)+'×';sync();
+      input.oninput=()=>{S.ranniCloth[key]=+input.value;sync();persist()};
+    }
+    resets.push(()=>{S.ranniCloth=clothSettings();clothOn.checked=S.ranniCloth.on;for(const k of ['clearance','puff','recovery']){const el=$('ranni-cloth-'+k);el.value=S.ranniCloth[k];el.oninput()}persist()});
     const heading=add('div','Auto Arms · procedural animation');heading.className='lbl';
     const row=add('label','');row.className='tog';
     const check=add('input','',row);check.id='ranni-arm-on';check.type='checkbox';check.checked=S.ranniArms.on;row.append(' Autonomous movement and collision learning');
@@ -982,6 +994,7 @@ function setupCharacter(){
   menu.onchange=()=>{
     profile.restore();
     if(profile.name==='RANNI'&&menu.value===RANNI_STARTUP_ID){applyRanniStartupPose();return}
+    if(profile.name==='RANNI'&&menu.value===RANNI_CONTEMPLATIVE_ID){applyRanniContemplativePose();return}
     if(profile.name==='RANNI'){auxArms?.restore();torsoMotion?.reset();}
     const pose=poses[menu.value],P=getPoser();
     if(!P?.ok)return;
@@ -1009,6 +1022,16 @@ function applyRanniStartupPose(){
   const menu=$('islaPose');if([...menu.options].some(o=>o.value===RANNI_STARTUP_ID))menu.value=RANNI_STARTUP_ID;
   poseUI();motionUI();labels();return true;
 }
+function applyRanniContemplativePose(){
+  if(!isRanniModel(model))return false;
+  const P=getPoser();if(!P?.ok)return false;
+  model.character?.restore();auxArms?.reset();pillow.restoreRanniContact();pillow.clearPointer();soft?.reset();jiggle?.reset();torsoMotion?.reset();
+  if(live?.on)liveStop();stopMotion(false);mixer?.stopAllAction();action=null;paused=true;$('aPlay').textContent='Play';
+  P.reset();P.drive(ranniContemplativeSpec(P.describeRest()));
+  if(model.character)model.character.sessionPose='';
+  $('islaPose').value=RANNI_CONTEMPLATIVE_ID;
+  poseUI();motionUI();labels();return true;
+}
 function syncTorsoControls(){
   const check=$('ranni-torso-on');if(!check)return;check.checked=S.ranniTorso.on;
   for(const [key] of TORSO_CONTROLS){const el=$('ranni-torso-'+key);if(el){el.value=S.ranniTorso[key];$('ranni-torso-value-'+key).textContent=torsoLabel(key,+el.value)}}
@@ -1026,7 +1049,7 @@ function disposeModel(){
   ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
-  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
+  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;ranniCloth=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
@@ -1500,7 +1523,7 @@ function restorePlayback(p){
     if(i>=0){playClip(i,0);action.time=sessionTime(p.time,clips[i].duration,false);mixer.update(0);paused=!!p.paused;$('aPlay').textContent=paused?'Play':'Pause';$('aScrub').value=clips[i].duration?Math.round(action.time/clips[i].duration*1000):0;$('aTime').textContent=action.time.toFixed(2)+' / '+clips[i].duration.toFixed(2)+' s';return true}
   }else if(p.kind==='pose'){
     const spec=cleanSpec(p.spec),P=getPoser();
-    if(spec&&P?.ok){P.setPose(spec,0);if(isRanniModel(model)&&isRanniStartupSpec(spec)){auxArms?.reset();$('islaPose').value=RANNI_STARTUP_ID}return true}
+    if(spec&&P?.ok){P.setPose(spec,0);if(isRanniModel(model)&&(isRanniStartupSpec(spec)||isRanniContemplativeSpec(spec))){auxArms?.reset();$('islaPose').value=isRanniContemplativeSpec(spec)?RANNI_CONTEMPLATIVE_ID:RANNI_STARTUP_ID}return true}
   }else if(p.kind==='character'){
     const menu=$('islaPose');if([...menu.options].some(o=>o.value===p.key)&&menu.onchange){menu.value=p.key;menu.onchange();return true}
   }else if(p.kind==='rest')return true;
@@ -1652,7 +1675,7 @@ const IC={
 const FXN={pillow:'Pillow',water:'Water Drips',lut1:'LUT 1',lut2:'LUT 2',tone:'Tone',bloom1:'Bloom',bloom2:'Glint',bloom3:'Glow',dof:'Focus',vig:'Vignette',fxaa:'FXAA',sharpen:'Sharpen',pixel:'Pixel',grain:'Grain',rays:'Sun rays',fog:'Fog',shadow:'Shadows',skin:'Skin',refl:'Reflection',glass:'Glass'};
 const lookOpts=()=>[...Object.entries(LOOKS).map(([k,v])=>[k,v.name]),...Object.keys(fx.user).map(k=>[k,k.slice(5)+' (yours)'])];
 const FXS={
- pillow:[['depth','rng',0,1.4,.05,'Indent depth'],['radius','rng',.55,1.6,.05,'Contact width'],['rim','rng',0,1.5,.05,'Edge lift'],['_act','act',()=>[[pressMode?'Stop pressing':'Press with pointer',()=>setPressMode(!pressMode)]]],['_note','note','Arm swing adjusts to the hips and thighs during motion playback. Use press mode to test skin contact.']],
+ pillow:[['depth','rng',0,1.4,.05,'Indent depth'],['radius','rng',.55,1.6,.05,'Contact width'],['rim','rng',0,1.5,.05,'Edge lift'],['softness','rng',0,1,.05,'Compression softness'],['damping','rng',0,1,.05,'Recovery damping'],['_act','act',()=>[[pressMode?'Stop pressing':'Press with pointer',()=>setPressMode(!pressMode)]]],['_note','note','Use press mode on the limbs or outer waist to test elastic compression and recovery.']],
  water:[['rate','rng',2,95,1,'Drop rate'],['size','rng',.35,2.5,.05,'Drop size'],['speed','rng',.25,2,.05,'Speed'],['opacity','rng',.05,1,.05,'Opacity'],['trail','rng',0,2,.05,'Trail length']],
  lut1:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
  lut2:[['look','sel',lookOpts,'Look'],['strength','rng',0,1,.05,'Strength'],['_lut','lutfile']],
@@ -1709,7 +1732,13 @@ function setPressMode(on){
 function pressAt(e){
   if(!pressMode||!model||!S.fx.on||!S.fx.pillow.on)return;
   const ray=glassPoint(e),hit=ray.intersectObject(model,true).find(h=>h.object.isMesh&&h.object.visible&&h.face);
-  pillow.press=hit?{point:hit.point,dir:ray.ray.direction.clone()}:null;
+  if(!hit){pillow.press=null;return}
+  const m=hit.object,g=m.geometry,dir=ray.ray.direction.clone(),v0=new THREE.Vector3(),v1=new THREE.Vector3(),v2=new THREE.Vector3();
+  if(m.getVertexPosition&&g?.attributes.position){
+    m.getVertexPosition(hit.face.a,v0).applyMatrix4(m.matrixWorld);m.getVertexPosition(hit.face.b,v1).applyMatrix4(m.matrixWorld);m.getVertexPosition(hit.face.c,v2).applyMatrix4(m.matrixWorld);
+    const n=v1.sub(v0).cross(v2.sub(v0)).normalize();if(n.lengthSq()>.5){if(n.dot(dir)>0)n.negate();dir.copy(n.negate())}
+  }
+  pillow.press={mesh:m,point:hit.point,dir};
 }
 canvas.addEventListener('pointerdown',e=>{
  if(!pressMode||pressId!==null)return;
@@ -1771,7 +1800,7 @@ async function resumeBackup(bytes){
 
 function fxSave(){if(pressMode&&(!S.fx.on||!S.fx.pillow.on||fxSel!=='pillow'))setPressMode(false);persist();fx.apply(S.fx);applyEnv();fxTiles();glass.apply(S.fx.glass)}
 function fxTiles(){
-  S.fx.pillow??={...FX_DEFAULTS.pillow};
+  S.fx.pillow??={...FX_DEFAULTS.pillow};S.fx.pillow.softness??=.55;S.fx.pillow.damping??=.65;
   S.fx.water??={...FX_DEFAULTS.water};S.fx.water.opacity??=.55;S.fx.water.trail??=1;
   $('fxPanel').classList.toggle('off',!S.fx.on);
   $('fxMaster').setAttribute('aria-pressed',S.fx.on);$('fxMaster').textContent=S.fx.on?'FX ON':'FX OFF';
@@ -2207,7 +2236,7 @@ function physPost(dt){
     else if(action){name=action.getClip().name;authored=auxArms.coverage(action.getClip())}
     // The initial stance is a base pose, not an authored clip that disables
     // autonomous movement. All enabled effects run from the first frame.
-    auxArms.step(dt,S.ranniArms,{authored,name,activity:live.on?.24:0});
+    if(posed()&&isRanniContemplativeSpec(poser?.spec)){auxArms.restore();auxArms.poseNames.L=auxArms.poseNames.R='animation'}else auxArms.step(dt,S.ranniArms,{authored,name,activity:live.on?.24:0});
     const status=$('ranni-arm-status');
     if(status){const title=k=>ARM_POSES[k]?.label||'Animation';const txt='Left: '+title(auxArms.poseNames.L)+' · Right: '+title(auxArms.poseNames.R);if(status.textContent!==txt)status.textContent=txt}
 
@@ -2226,6 +2255,7 @@ function physPost(dt){
   physicsStage('contact',()=>{if(!motion)pillow.liveContact=null;
     pillow.step(model,H,S.fx.on&&!fx.bypass?S.fx.pillow:null,dt,renderer.xr.isPresenting&&typeof touch!=='undefined'&&!!touch,getPoser,auxArms?.contacts);
   });
+  physicsStage('cloth clearance',()=>{if(model&&isRanniModel(model)){if(!ranniCloth&&S.ranniCloth?.on)ranniCloth=new RanniCloth(getPoser());ranniCloth?.step(dt,S.ranniCloth)}});
   physicsStage('water',()=>water.step(dt,model,H,S.fx.on&&!fx.bypass?S.fx.water:null,soft));
 }
 function effectiveSoft(){

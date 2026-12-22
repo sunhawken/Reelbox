@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {MeshDisplacementGuard} from './mesh-displacement-guard.js';
 const V=THREE.Vector3,M=THREE.Matrix4,N=THREE.Matrix3;
 export class RanniSoftMesh {
-  constructor(attrs){
+  constructor(attrs,options={}){
     this.meshes=[];
     for(const A of attrs){
       const m=A.m,g=m.geometry,{position:p,normal,skinIndex:si,skinWeight:sw}=g.attributes;
@@ -23,9 +23,15 @@ export class RanniSoftMesh {
       }
       if(!vertices.length)continue;
       p.setUsage(THREE.DynamicDrawUsage);
-      const guard=new MeshDisplacementGuard(base,g.index,vertices);
+      const guard=new MeshDisplacementGuard(base,g.index,vertices,options);
       const usedBones=[...new Set([...groups.values()].flatMap(g=>g.weights.map(([b])=>b)))];
-      this.meshes.push({m,p,normal,base,guard,groups:[...groups.values()],vertices:guard.vertices,dirty:false,usedBones,bones:m.skeleton.bones.map(()=>new M())});
+      const item={m,p,normal,base,guard,groups:[...groups.values()],vertices:guard.vertices,dirty:false,usedBones,bones:m.skeleton.bones.map(()=>new M())};
+      if(options.updateNormals){
+        const index=g.index,len=index?index.count:p.count,at=i=>index?index.getX(i):i,adj=new Map(),active=new Set(guard.vertices);
+        for(let i=0;i+2<len;i+=3){const tri=[at(i),at(i+1),at(i+2)];for(const j of tri)if(active.has(j)){let list=adj.get(j);if(!list)adj.set(j,list=[]);list.push(tri)}}
+        item.normalPatch={adj,saved:new Map()};
+      }
+      this.meshes.push(item);
     }
     this.active=new Set(this.meshes.map(v=>v.m));
     this.tmp={p:new V(),q:new V(),n:new V(),morph:new V(),blend:new M(),pre:new M(),tmp:new M()};
@@ -35,8 +41,20 @@ export class RanniSoftMesh {
   restore(){
     for(const a of this.meshes)if(a.dirty){
       for(const i of a.vertices){const k=i*3;if(a.overlayAfter&&(a.p.array[k]!==a.overlayAfter[k]||a.p.array[k+1]!==a.overlayAfter[k+1]||a.p.array[k+2]!==a.overlayAfter[k+2]))continue;a.p.array[k]=a.base[k];a.p.array[k+1]=a.base[k+1];a.p.array[k+2]=a.base[k+2]}
+      if(a.normalPatch){for(const [i,x] of a.normalPatch.saved)a.normal.setXYZ(i,x[0],x[1],x[2]);a.normalPatch.saved.clear();a.normal.needsUpdate=true}
       a.p.needsUpdate=true;a.dirty=false;
     }
+  }
+  updatePatchNormals(a,delta){
+    const {adj,saved}=a.normalPatch,triangles=new Set(),sums=new Map(),v0=new V(),v1=new V(),v2=new V(),old=new V(),now=new V();
+    for(const i of a.vertices){const k=i*3;if(Math.hypot(delta[k],delta[k+1],delta[k+2])>1e-7)for(const tri of adj.get(i)||[])triangles.add(tri)}
+    const face=(arr,tri,out)=>{v0.fromArray(arr,tri[0]*3);v1.fromArray(arr,tri[1]*3).sub(v0);v2.fromArray(arr,tri[2]*3).sub(v0);return out.crossVectors(v1,v2)};
+    for(const tri of triangles){face(a.base,tri,old);face(a.p.array,tri,now);if(old.lengthSq()<1e-18||now.lengthSq()<1e-18)continue;
+      now.normalize().sub(old.normalize());
+      for(const i of tri){let v=sums.get(i);if(!v)sums.set(i,v=new V());v.add(now)}
+    }
+    for(const [i,v] of sums){const x=[a.normal.getX(i),a.normal.getY(i),a.normal.getZ(i)];saved.set(i,x);v.multiplyScalar(.35).add(v0.fromArray(x)).normalize();a.normal.setXYZ(i,v.x,v.y,v.z)}
+    if(saved.size)a.normal.needsUpdate=true;
   }
   apply(effect){
     const {p,q,n,morph,blend,pre,tmp}=this.tmp;
@@ -73,6 +91,7 @@ export class RanniSoftMesh {
         }
       }
       const delta=guard.resolve();for(const i of guard.vertices){const k=3*i;a.p.setXYZ(i,base[k]+delta[k],base[k+1]+delta[k+1],base[k+2]+delta[k+2]);}
+      if(a.normalPatch)this.updatePatchNormals(a,delta);
       if(a.overlayAfter)a.overlayAfter.set(a.p.array);a.p.needsUpdate=true;a.dirty=true;
     }
   }

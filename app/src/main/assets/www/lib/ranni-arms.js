@@ -195,7 +195,7 @@ export class RanniArms{
      .addScaledVector(front,H*(p.w[2]+.007*Math.sin(t*.91+1.1)-cfg.reactivity*.067*clamp(gesture.dot(front)/H+speed,-1,1)));
    const contact=weight>0&&p.contact?handContactTarget(this.contactAnchors[side]?.[p.contact],rot,up,H):null;
    const contactMix=contact?(p.contactMix??1):0;
-   if(contact){aim.lerp(contact.wrist,contactMix);contacts[side]={...contact,weight:weight*contactMix}}
+   if(contact){aim.lerp(contact.wrist,contactMix);contacts[side]={...contact,kind:p.contact,weight:weight*contactMix}}
    const desired=old[2].clone().lerp(aim,weight);
    const oldAxis=old[2].clone().sub(a).normalize();
    const basePole=old[1].clone().sub(a).projectOnPlane(oldAxis);
@@ -344,7 +344,7 @@ export class RanniArms{
    // proximity alone must not indent a body part behind an arm.
    const lateral=gap.clone().projectOnPlane(c.normal).length(),height=gap.dot(c.normal);
    const pressure=height< -H*.012?0:c.weight*clamp(1-lateral/(H*.042),0,1)*clamp(1-Math.max(0,height-H*.009)/(H*.039),0,1);
-   this.contacts.push({side,point:c.point.clone(),normal:c.normal.clone(),pressure,hand:palm});
+   this.contacts.push({side,kind:c.kind,point:c.point.clone(),normal:c.normal.clone(),pressure,hand:palm});
   }
  }
 }

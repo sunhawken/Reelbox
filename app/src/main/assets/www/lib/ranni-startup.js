@@ -30,3 +30,20 @@ export function ranniStartupSpec(rest={}){
  }
  return spec;
 }
+
+export const RANNI_CONTEMPLATIVE_ID='RANNI_CONTEMPLATIVE';
+export const RANNI_CONTEMPLATIVE_TITLE='Contemplative · four arms';
+export const isRanniContemplativeSpec=spec=>spec?.title===RANNI_CONTEMPLATIVE_TITLE;
+export function ranniContemplativeSpec(rest={}){
+ const spec=ranniStartupSpec(rest);spec.title=RANNI_CONTEMPLATIVE_TITLE;
+ spec.head={dir:[.055,1,-.025],face:[-.08,.025,1]};
+ for(const [s,sign] of [['L',1],['R',-1]]){
+  spec['upperArm_'+s]={dir:[sign*.24,-.94,.20]};
+  spec['forearm_'+s]={dir:[-sign*.61,.76,.22]};
+  spec['hand_'+s]={dir:[-sign*.16,.97,.08],palm:[-sign,.04,.12]};
+  spec['upperArm2_'+s]={dir:[sign*.33,-.94,.02]};
+  spec['forearm2_'+s]={dir:[-sign*.76,-.22,.50]};
+  spec['hand2_'+s]={dir:[-sign*.91,-.12,.26],face:[0,0,1]};
+ }
+ return spec;
+}

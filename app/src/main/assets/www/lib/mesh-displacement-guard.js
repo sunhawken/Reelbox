@@ -2,7 +2,7 @@
 // duplicate UV/material corners; inactive neighbors pin the boundary.
 // No assumptions about anatomy or effect type.
 export class MeshDisplacementGuard{
- constructor(base,index,active){
+ constructor(base,index,active,options={}){
   const count=base.length/3,ids=new Int32Array(count),nodes=[],lookup=new Map();
   // Blender meshes are often Z-up or otherwise rotated in bind space.
   // Use the largest source extent, not an assumed vertical axis.
@@ -21,7 +21,7 @@ export class MeshDisplacementGuard{
   for(let i=0;i+2<len;i+=3){const tri=[ids[at(i)],ids[at(i+1)],ids[at(i+2)]];
    for(let j=0;j<3;j++){const a=tri[j],b=tri[(j+1)%3];if(a===b||!nodes[a].active&&!nodes[b].active)continue;const d=length(nodes[a].i,nodes[b].i);if(d<eps)continue;nodes[a].neighbors.set(b,d);nodes[b].neighbors.set(a,d)}
   }
-  this.nodes=nodes;this.hot=hot;this.ids=ids;this.cap=scale*.008;
+  this.nodes=nodes;this.hot=hot;this.ids=ids;this.cap=scale*Math.min(.022,Math.max(.004,options.capScale??.008));
   for(const id of hot){const n=nodes[id];n.edges=Array.from(n.neighbors,([j,d])=>({k:3*j,d,weight:1/Math.max(d,this.cap*.08),factor:nodes[j].active?.55:1}));n.neighbors.clear()}this.delta=new Float32Array(count*3);this.a=new Float32Array(nodes.length*3);this.b=new Float32Array(this.a.length);
   // All UV corners of an active point share one displacement, including
   // corners that were just below the effect's selection threshold.
