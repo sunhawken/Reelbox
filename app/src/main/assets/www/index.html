@@ -510,7 +510,7 @@ import {PreviewPerformance} from './lib/preview-performance.js';
 import {readNifSkeleton,alignXP32ToRanni,createXP32Overlay} from './lib/xp32-nif.js';
 import {installScrollRail} from './lib/settings-scrollrail.js';
 import {MOTIONS,RANNI_MOTIONS} from './lib/motion.js';
-import {MoonlitArrival,MOONLIT_ID,moonlitStartupEnabled} from './lib/moonlit-arrival.js';
+import {MoonlitArrival,MOONLIT_ID,moonlitStartupEnabled,celestialSettings,CELESTIAL_DEFAULTS} from './lib/moonlit-arrival.js';
 import {isRanniModel,ranniPhysicsSettings} from './lib/ranni-rig.js';
 import {readHkxAnimation} from './lib/skyrim-hkx.js';
 import {retargetXP32Hkx} from './lib/xp32-animation.js';
@@ -548,7 +548,7 @@ S.vr={...DEF.vr,...(S.vr||{})};
 S.link={...DEF.link,...(S.link||{})};
 S.phys={...DEF.phys,...(S.phys||{}),groups:{...DEF.phys.groups,...((S.phys||{}).groups||{})}};
 S.ranniPhysics=ranniPhysicsSettings(S.ranniPhysics,DEF.soft,DEF.phys);
-S.ranniMoonlitStartup=moonlitStartupEnabled(S.ranniMoonlitStartup);S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
+S.ranniMoonlitStartup=moonlitStartupEnabled(S.ranniMoonlitStartup);S.celestial=celestialSettings(S.celestial);S.celestialPresets=S.celestialPresets&&typeof S.celestialPresets==='object'?S.celestialPresets:{};S.ranniCloth=clothSettings(S.ranniCloth);S.ranniArms=ranniArmSettings(S.ranniArms);S.ranniTorso=ranniTorsoSettings(S.ranniTorso);S.ranniStartupPose=ranniStartupEnabled(S.ranniStartupPose);
 {const f=S.fx||{};S.fx={on:f.on!==false};for(const k of Object.keys(FX_DEFAULTS))if(k!=='on')S.fx[k]={...FX_DEFAULTS[k],...(f[k]||{})};}
 const completeFX=f=>Object.fromEntries(Object.entries(FX_DEFAULTS).map(([k,v])=>[k,k==='on'?f?.on!==false:{...v,...(f?.[k]||{})}]));
 let effectProfile='generic';
@@ -732,7 +732,7 @@ manager.onLoad=()=>queueMicrotask(cleanTextures);
 manager.addHandler(/\.tga$/i,new TGALoader(manager));
 const fbxL=new FBXLoader(manager),gltfL=new GLTFLoader(manager);
 
-let motion=null,motionT=0,moonlitScene=null;
+let motion=null,motionT=0,moonlitScene=null,celestialManual=false,celestialTime=0;
 let xp32Aligned=null,xp32Overlay=null,xp32LoadToken=0;
 let root=null,model=null,mixer=null,action=null,clipIdx=0,paused=false,skelH=null,rootBone='';
 const activeSoft=()=>isRanniModel(model)?S.ranniPhysics.soft:S.soft;
@@ -856,8 +856,36 @@ function setupCharacter(){
     const apply=add('button','Apply startup pose now');apply.type='button';apply.className='chip';apply.onclick=()=>{menu.value=RANNI_STARTUP_ID;menu.onchange()};
     const moonRow=add('label','');moonRow.className='tog';
     const moon=add('input','',moonRow);moon.type='checkbox';moon.id='ranni-moonlit-startup';moon.dataset.deviceSetting='true';moon.checked=S.ranniMoonlitStartup;moonRow.append(' Moonlit arrival startup animation');
-    moon.onchange=()=>{S.ranniMoonlitStartup=moon.checked;persist();if(!moon.checked&&motion?.key===MOONLIT_ID)stopMotion()};
+    moon.onchange=()=>{S.ranniMoonlitStartup=moon.checked;persist()};
     const play=add('button','Play Moonlit arrival');play.type='button';play.className='chip';play.onclick=()=>startMotion({kind:'proc',key:MOONLIT_ID});
+    const saveStartup=add('button','Use current animation / pose at startup');saveStartup.type='button';saveStartup.className='chip';
+    saveStartup.onclick=()=>{const p=snapshotPlayback();if(p.kind==='rest'){toast('Play an animation or select a pose first');return}S.celestialStartupPlayback=sessionCopy(p);S.ranniMoonlitStartup=true;moon.checked=true;persist();toast('Current animation / pose saved for startup')};
+    const resetStartup=add('button','Use default arrival walk');resetStartup.type='button';resetStartup.className='chip';resetStartup.onclick=()=>{delete S.celestialStartupPlayback;persist();toast('Default startup walk restored')};
+    const editor=add('details','');editor.id='celestial-editor';add('summary','Celestial scene editor',editor);
+    const stageRow=add('label','',editor);stageRow.className='tog';const stageOn=add('input','',stageRow);stageOn.type='checkbox';stageOn.id='celestial-stage-on';stageOn.dataset.deviceSetting='true';stageOn.checked=!!moonlitScene?.active;stageRow.append(' Apply scene to any motion / pose');stageOn.onchange=()=>setCelestialStage(stageOn.checked,true);
+    const presetRow=add('div','',editor);presetRow.className='row';const presetNames=add('select','',presetRow);presetNames.setAttribute('aria-label','Saved celestial scenes');
+    const listPresets=()=>{presetNames.replaceChildren(new Option('Moonlit default',''));for(const k of Object.keys(S.celestialPresets).sort())presetNames.add(new Option(k,k))};listPresets();
+    const save=add('button','Save scene',presetRow);save.type='button';save.className='chip';
+    const load=add('button','Load scene',presetRow);load.type='button';load.className='chip';
+    const inputs=new Map();
+    const updateScene=()=>{S.celestial=celestialSettings(S.celestial);moonlitScene?.configure(S.celestial);persist()};
+    const syncScene=()=>{for(const [k,e] of inputs){const v=S.celestial[k];if(e.type==='checkbox')e.checked=v;else e.value=v;e._refresh?.()}};
+    save.onclick=()=>{const n=prompt('Scene name','My celestial scene')?.trim().slice(0,48);if(!n||['__proto__','constructor','prototype'].includes(n))return;if(Object.keys(S.celestialPresets).length>=25&&!Object.hasOwn(S.celestialPresets,n)){toast('Maximum 25 saved scenes');return}S.celestialPresets[n]={...S.celestial};listPresets();presetNames.value=n;persist();toast('Scene saved')};
+    load.onclick=()=>{S.celestial=celestialSettings(presetNames.value?S.celestialPresets[presetNames.value]:CELESTIAL_DEFAULTS);syncScene();updateScene();toast('Scene loaded')};
+    const sections=[
+      ['Sky & atmosphere',[['sky','Sky background','bool'],['skyTop','Sky top','color'],['skyBottom','Sky bottom','color'],['nebula','Nebula','bool'],['nebulaColor','Nebula colour','color'],['nebulaStrength','Nebula intensity',0,2,.05],['stars','Stars','bool'],['starColor','Star colour','color'],['starDensity','Star density',0,1,.05]]],
+      ['Planet horizon',[['horizon','Planet horizon','bool'],['horizonColor','Horizon colour','color'],['horizonRadius','Planet radius',.15,1.3,.05],['horizonX','Horizontal position',-1.4,1.4,.05],['horizonY','Vertical position',-1.4,.8,.05],['horizonGlow','Atmospheric glow',0,2,.05]]],
+      ['Moving particles',[['particles','Particles','bool'],['particleColor','Particle colour','color'],['particleCount','Particle count',0,1200,20],['particleSize','Particle size',.25,3,.05],['particleSpeed','Particle speed',.1,3,.05]]],
+      ['Lighting',[['lighting','Override lighting','bool'],['ambientColor','Ambient colour','color'],['ambient','Ambient intensity',0,2,.05],['keyColor','Key colour','color'],['key','Key intensity',0,5,.05],['fillColor','Fill colour','color'],['fill','Fill intensity',0,4,.05],['rimColor','Rim colour','color'],['rim','Rim intensity',0,6,.05],['exposure','Exposure',.2,2.5,.05]]],
+      ['Camera',[['cameraLock','Use scene camera','bool'],['cameraFov','Field of view',20,65,1],['cameraDistance','Distance multiplier',.7,2.5,.05],['cameraHeight','Target height',.25,.85,.01],['cameraSway','Camera sway',0,.25,.01]]]];
+    for(const [title,fields] of sections){const d=add('details','',editor);add('summary',title,d);for(const [k,title,type,max,step] of fields){
+      const label=add('label','',d);label.className=type==='bool'?'tog':'lbl';const el=add('input','',type==='bool'?label:d);el.id='celestial-'+k;el.dataset.deviceSetting='true';inputs.set(k,el);
+      if(type==='bool'){el.type='checkbox';label.append(' '+title);el.checked=S.celestial[k];el.onchange=()=>{S.celestial[k]=el.checked;updateScene()}}
+      else{label.htmlFor=el.id;add('span',title,label);if(type==='color'){el.type='color';el.value=S.celestial[k];el.oninput=()=>{S.celestial[k]=el.value;updateScene()}}
+       else{const out=add('span','',label);el.type='range';el.min=type;el.max=max;el.step=step;el.value=S.celestial[k];el._refresh=()=>out.textContent=Number(el.value).toFixed(step>=1?0:2);el._refresh();el.oninput=()=>{S.celestial[k]=+el.value;el._refresh();updateScene()}}}
+    }}
+    const clear=add('button','Reset celestial scene',editor);clear.type='button';clear.className='chip';clear.onclick=()=>{S.celestial=celestialSettings();syncScene();updateScene()};
+
 
   }
   if(profile.name==='RANNI'){
@@ -1019,7 +1047,12 @@ function setupCharacter(){
 }
 function applyRanniStartupChoice(resume){
   if(!isRanniModel(model)||resume)return false;
-  if(S.ranniMoonlitStartup){startMotion({kind:'proc',key:MOONLIT_ID});return motion?.key===MOONLIT_ID}
+  if(S.ranniMoonlitStartup){
+    const p=S.celestialStartupPlayback;let restored=false;
+    if(p&&p.kind!=='rest'){try{restored=restorePlayback(p)}catch(e){console.warn('Startup scene motion',e)}}
+    if(!restored)startMotion({kind:'proc',key:MOONLIT_ID});
+    setCelestialStage(true,true);return true;
+  }
   return shouldStartRanni(sessionProfile(),S.ranniStartupPose,resume)&&applyRanniStartupPose();
 }
 function applyRanniStartupPose(){
@@ -1057,11 +1090,11 @@ $('islaDay').onclick=()=>characterLook('day');
 $('islaNight').onclick=()=>characterLook('night');
 
 function disposeModel(){
-  moonlitScene?.stop();
+  moonlitScene?.stop();celestialManual=false;celestialTime=0;
   ++xp32LoadToken;xp32Aligned=null;removeXP32Overlay();$('xp32Panel').hidden=true;
   physicsStages.reset();
   if(typeof live!=='undefined'&&live.on)liveStop();
-  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;ranniCloth=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
+  auxArms?.restore();auxArms=null;auxPhase=0;startupHands?.restore();startupHands=null;torsoMotion?.reset();torsoMotion=null;ranniCloth?.restore();ranniCloth=null;pillow.restoreRanniContact();soft?.cpu?.restore();water.clear();
   poser=null;jiggle=null;motion=null;soft=null;handB=null;glassBuilt=false;
   if(!root)return;scene.remove(root);
   if(skelH){scene.remove(skelH);skelH=null}
@@ -1892,23 +1925,31 @@ function driveMotion(t){
   else{if(!motion.keys||motion.keysFor!==P){motion.keys=P.compileKeys(motion.src.keys,motion.dur);motion.keysFor=P}P.driveKeys(motion.keys,t)}
   pillow.avoidBody(P,t,S.fx.on&&!fx.bypass?S.fx.pillow:null);
 }
+function setCelestialStage(on,manual=false){
+  if(manual)celestialManual=!!on;
+  const toggle=$('celestial-stage-on');if(toggle)toggle.checked=!!on;
+  if(!on){if(moonlitScene?.active){moonlitScene.stop();applyLook();applyModelFlags();applyEnv()}return false}
+  if(!model||!isRanniModel(model))return false;
+  const P=getPoser();if(!P?.ok)return false;
+  moonlitScene??=new MoonlitArrival({scene,camera,controls,lights:[hemi,key,fill,rim],renderer,ground:[grid,floor,contact]});
+  if(!moonlitScene.active){celestialTime=0;moonlitScene.start(model,P,H,S.celestial)}else moonlitScene.configure(S.celestial);
+  return true;
+}
 function startMotion(m){
   if(!model){toast('Open a model first');return}
   const P=getPoser();if(!P.ok){toast(P.reason,4000);return}
   if(m.kind==='proc'&&!Object.hasOwn(activeMotions(),m.key))return;
-  moonlitScene?.stop();
+  if(!celestialManual&&moonlitScene?.active)setCelestialStage(false);
   if(isRanniModel(model)){startupHands?.restore();$('islaPose').value='';auxArms?.restore();torsoMotion?.reset()}
   if(mixer){mixer.stopAllAction();action=null}
   paused=true;$('aPlay').textContent='Play';
   if(model?.character)model.character.sessionPose='';
   motion=m;motionT=0;if(isRanniModel(model)){jiggle?.reset();soft?.reset()}driveMotion(0);
-  if(m.kind==='proc'&&m.key===MOONLIT_ID){
-    moonlitScene??=new MoonlitArrival({scene,camera,controls,lights:[hemi,key,fill,rim],renderer,ground:[grid,floor,contact]});
-    moonlitScene.start(model,P,H);
-  }
+  if(m.kind==='proc'&&m.key===MOONLIT_ID)setCelestialStage(true);
+  else if(celestialManual)setCelestialStage(true);
   motionUI();labels();
 }
-function stopMotion(reset=true){if(moonlitScene?.active){moonlitScene.stop();applyLook();applyModelFlags();applyEnv()}if(!motion)return;motion=null;if(reset&&poser&&poser.ok)poser.reset();motionUI();labels()}
+function stopMotion(reset=true){if(moonlitScene?.active&&!celestialManual)setCelestialStage(false);if(!motion)return;motion=null;if(reset&&poser&&poser.ok)poser.reset();motionUI();labels()}
 function motionUI(){
   const ups=userMotions();
   const items=[...Object.entries(activeMotions()).map(([k,v])=>({id:'p:'+k,name:v.name})),...ups.map((u,i)=>({id:'u:'+i,name:u.title||'Motion '+(i+1),user:true}))];
@@ -1948,7 +1989,7 @@ motionUI();
 // ---------- Phone ↔ PC link ----------
 const LK='reelbox_link';
 const linkSaved=()=>{try{return JSON.parse(localStorage.getItem(LK)||'null')}catch(e){return null}};
-const deviceKeys=['previewQuality','texMax','live','vr','link','_ts','modelFX','ranniStartupPose','ranniMoonlitStartup'];
+const deviceKeys=['previewQuality','texMax','live','vr','link','_ts','modelFX','ranniStartupPose','ranniMoonlitStartup','celestial','celestialPresets','celestialStartupPlayback'];
 let linkSetT=null,linkLastOpenKey=null;
 const link=new Link({
   peer:(on,name)=>{linkUI();if(on){linkMsg(`Connected${name?' to '+name:''}.`);if(!link.isPC){link.send({t:'state?',ts:S._ts||0});linkAnnounceOpen()}}else{linkMsg('Disconnected.');if(!link.isPC&&!linkManualDrop){clearTimeout(linkRetryT);linkRetryT=setTimeout(linkAuto,2000)}}},
@@ -2230,6 +2271,7 @@ $('xp32File').addEventListener('change',e=>{const f=e.target.files[0];e.target.v
 let jiggle=null,idleT=0;
 function getJiggle(){if(!model)return null;if(!jiggle){jiggle=new Jiggle(model,isRanniModel(model)?getPoser():null);if(xp32Aligned)jiggle.setReferenceAxes(xp32Aligned.axes)}return jiggle}
 function physPre(){
+  physicsStage('cloth restore',()=>ranniCloth?.restore());
   physicsStage('contact restore',()=>pillow.restoreRanniContact());
   physicsStage('surface restore',()=>soft?.cpu?.restore());
   physicsStage('spring restore',()=>{if(jiggle&&activePhys().on)jiggle.restore()});
@@ -2833,7 +2875,7 @@ const _fp=new THREE.Vector3();
 const _ld=new THREE.Vector3();
 function renderFrame(dt){
   updateXP32Overlay();
-  if(moonlitScene?.active)moonlitScene.step(cine.on?cine.t*S.speed:motionT,!cine.on);
+  if(moonlitScene?.active){celestialTime+=Math.max(0,dt||0);moonlitScene.step(cine.on?cine.t*S.speed:celestialTime,!cine.on)}
   if(S.fx.on&&S.fx.skin.on){_ld.subVectors(key.position,key.target.position).normalize();camera.updateMatrixWorld();updateSkinLight(_ld,camera)}
   if(fx.active()){
     if(S.fx.rays.on)placeSun();

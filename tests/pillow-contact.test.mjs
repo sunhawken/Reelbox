@@ -12,6 +12,17 @@ test('cape capsule projects a point outside the surface and generates pinned gar
  const model=new T.Group(),m=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial());m.name='Ranni Hat';model.add(m);
  const bones=[],found={},J={head:new T.Vector3(0,.8,0)};for(const k of ['hips','chest','neck','head','shoulder_L','elbow_L','wrist_L','shoulder2_L','elbow2_L','wrist2_L','shoulder_R','elbow_R','wrist_R','shoulder2_R','elbow2_R','wrist2_R','hip_L','knee_L','hip_R','knee_R']){const bone=new T.Bone();bone.name=k;bone.position.set(k.endsWith('_L')?.2:k.endsWith('_R')?-.2:0,.5,0);model.add(bone);bones.push(bone);found[k]=k}
  model.updateMatrixWorld(true);const P={ok:true,ranni:true,model,H:1,found,bones,J,toModel:new T.Matrix4(),basis:{left:new T.Vector3(1,0,0),fwd:new T.Vector3(0,0,1)}};
- const c=new RanniCloth(P);assert.ok(c.ok);c.step(1/60,clothSettings());assert.ok(c.A.filter(a=>a.w>0).length===17);assert.ok(c.cfg.x===1);
+ const c=new RanniCloth(P);assert.ok(c.ok);c.step(1/60,clothSettings());assert.ok(c.A.filter(a=>a.w>0).length===18);assert.ok(c.cfg.x===1);
  const shader={uniforms:{},vertexShader:'#include <project_vertex>'};m.material.onBeforeCompile(shader);assert.ok(shader.vertexShader.includes('rbClothPush'));assert.ok(shader.uniforms.rbClothTrailA);c.step(1/60,{on:false});assert.equal(c.cfg.x,0);
+});
+
+test('measured ellipsoid collision and cape spring are bounded and never stretch a bone',async()=>{
+ const {clothEllipsoidOffset,clothSpring,RanniCloth}=await import('../app/src/main/assets/www/lib/ranni-cloth.js');
+ const axes=[new T.Vector3(1,0,0),new T.Vector3(0,1,0),new T.Vector3(0,0,1)],c=new T.Vector3(),p=new T.Vector3(.1,.1,0),r=[.3,.5,.16];
+ const d=clothEllipsoidOffset(p,c,axes,r,.01);p.add(d);assert.ok(Math.hypot(p.x/.31,p.y/.51,p.z/.17)>=.99999);
+ const st={};for(let i=0;i<90;i++)clothSpring(st,new T.Vector3(.3,0,0),1/30,1,.65);assert.ok(st.tip.distanceTo(new T.Vector3(.3,0,0))<1e-5);
+ const root=new T.Group(),b=new T.Bone(),child=new T.Bone();b.name='mant left 1a';child.name='mant left 1b';child.position.set(0,-.2,0);root.add(b);b.add(child);root.updateMatrixWorld(true);
+ const cloth=Object.create(RanniCloth.prototype);Object.assign(cloth,{P:{model:root},chains:[{b,localTail:child.position.clone(),state:{}}],writes:[],up:axes[1],front:axes[2]});
+ const before=b.quaternion.clone();cloth.solveChains([{a:new T.Vector3(-.04,-.2,0),b:new T.Vector3(-.04,-.2,0),r:.1}],[],1,{clearance:1,puff:.6,recovery:.65},1/60);
+ assert.ok(b.quaternion.angleTo(before)>1e-3);assert.ok(Math.abs(child.getWorldPosition(new T.Vector3()).distanceTo(b.getWorldPosition(new T.Vector3()))-.2)<1e-6);cloth.restore();assert.ok(b.quaternion.angleTo(before)<1e-6);
 });
