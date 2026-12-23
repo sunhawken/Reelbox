@@ -125,21 +125,24 @@ export class DurableSessionStore{
   }
   all(){return copy(this.data)}
   get(key){return this.data[key]||null}
-  enqueue(rows){
-    const task=this.pending.then(()=>this.backend.write(rows));
+  enqueue(makeRows){
+    const task=this.pending.then(async()=>{
+      const rows=makeRows();
+      if(rows.length){await this.backend.write(rows);for(const {key,state} of rows)this.data[key]=state}
+    });
     this.pending=task.catch(()=>{});return task;
   }
   async put(key,state){
     if(!validKey(key)||!validSession(state))return false;
     // Capture the state before any async work; a model switch cannot change it.
     const snapshot=copy(state);
-    try{await this.ready();await this.enqueue([{key,state:snapshot}]);this.data[key]=snapshot;return true}catch(e){return false}
+    try{await this.ready();await this.enqueue(()=>!this.data[key]||this.data[key].savedAt<=snapshot.savedAt?[{key,state:snapshot}]:[]);return true}catch(e){return false}
   }
   async merge(input){
     try{
       await this.ready();
-      const rows=Object.entries(input||{}).filter(([key,state])=>validKey(key)&&validSession(state)&&(!this.data[key]||this.data[key].savedAt<state.savedAt)).map(([key,state])=>({key,state:copy(state)}));
-      if(rows.length){await this.enqueue(rows);for(const {key,state} of rows)this.data[key]=state}
+      const rows=Object.entries(input||{}).filter(([key,state])=>validKey(key)&&validSession(state)).map(([key,state])=>({key,state:copy(state)}));
+      await this.enqueue(()=>rows.filter(({key,state})=>!this.data[key]||this.data[key].savedAt<state.savedAt));
       return true;
     }catch(e){return false}
   }

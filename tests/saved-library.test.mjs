@@ -41,7 +41,16 @@ test('reopening a ZIP keeps only original assets and backup cannot match unrelat
  assert.equal(items.reduce((s,x)=>s+savedAssetSize(x),0),1000*1048576);
  assert.deepEqual(originalAssets(items[0],[a],pack,combine),[a]);
  assert.equal(backupTarget([{key:'same',sessionKey:key(1)}],{key:'same',sessionKey:key(2)}),null);
- const html=fs.readFileSync(new URL('../app/src/main/assets/www/index.html',import.meta.url),'utf8');
- assert.doesNotMatch(html,/LIB_BYTES|LIB_MAX|libTrim\(/);
- assert.match(html,/indexedDB.open\('reelbox',2\)/);
+ const files=[new URL('../app/src/main/assets/www/index.html',import.meta.url),...(process.env.REELBOX_TEST_INDEX?[process.env.REELBOX_TEST_INDEX]:[])];
+ for(const file of files){const html=fs.readFileSync(file,'utf8');
+  assert.doesNotMatch(html,/LIB_BYTES|LIB_MAX|libTrim\(/);
+  assert.match(html,/indexedDB.open\('reelbox',2\)/);
+ }
+});
+
+test('queued autosaves and older backup imports never roll back a newer checkpoint',async()=>{
+ const f=fixture(),s=new DurableSessionStore(f.legacy,f.backend);await s.ready();
+ const newer={...state(1),savedAt:100,settings:{pose:'new'}},older={...state(1),savedAt:90,settings:{pose:'old'}};
+ assert.deepEqual(await Promise.all([s.put(key(1),newer),s.merge({[key(1)]:older}),s.put(key(1),older)]),[true,true,true]);
+ assert.deepEqual(s.get(key(1)),newer);assert.deepEqual(f.db.get(key(1)),newer);
 });
