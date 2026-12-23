@@ -1,4 +1,4 @@
-name: Build Reelbox Quest Q73
+name: Build Reelbox Quest Q74
 on:
   push:
     branches: [build/ranni-quest]
@@ -39,7 +39,7 @@ jobs:
           PY
           node --check quest-out/index-check.mjs
       - name: Run Quest rig and mirror tests
-        run: node --test tests/quest-ranni-vr.test.mjs tests/xp32-animation.test.mjs tests/animation-packs.test.mjs tests/ranni-autoarms-learning.test.mjs tests/ranni-effects-arms.test.mjs
+        run: REELBOX_TEST_INDEX=quest-apk/assets/index.html node --test tests/saved-library.test.mjs tests/model-session-v2.test.mjs tests/quest-ranni-vr.test.mjs tests/xp32-animation.test.mjs tests/animation-packs.test.mjs tests/ranni-autoarms-learning.test.mjs tests/ranni-effects-arms.test.mjs
       - name: Compile Quest launcher APK
         run: |
           if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
@@ -71,12 +71,12 @@ jobs:
           printf '%s' "$KS_B64" | base64 -d > "$KS"
           export KS_PASS
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out Reelbox-Quest-1.0.59-Q73.apk quest-out/aligned.apk
-          "$BT/apksigner" verify --verbose Reelbox-Quest-1.0.59-Q73.apk
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KS_ALIAS" --ks-pass env:KS_PASS --key-pass env:KS_PASS --out Reelbox-Quest-1.0.62-Q74.apk quest-out/aligned.apk
+          "$BT/apksigner" verify --verbose Reelbox-Quest-1.0.62-Q74.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Reelbox-quest
-          path: Reelbox-Quest-1.0.59-Q73.apk
+          path: Reelbox-Quest-1.0.62-Q74.apk
           if-no-files-found: error
   release:
     needs: [quest]
@@ -90,13 +90,14 @@ jobs:
           path: out
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.59-quest-autoarms-73
-          name: Reelbox Quest Q73 - Anatomical auto arms
+          tag_name: v1.0.62-quest-saves-74
+          name: Reelbox Quest Q74 - Persistent saved models
           target_commitish: ${{ github.sha }}
           make_latest: false
           fail_on_unmatched_files: true
-          files: out/Reelbox-Quest-1.0.59-Q73.apk
+          files: out/Reelbox-Quest-1.0.62-Q74.apk
           body: |
+            Persistent saved models: removes automatic storage/count eviction, migrates existing checkpoints into independent IndexedDB records, avoids duplicate ZIP-expanded files and protects newer checkpoints from stale backup writes. Previous platform-specific features retained. Actual device storage and playback are not verified.
             Auto Arms now share a calibrated elbow hinge plane with 5–145 degree flexion, procedural elbow curls, palm roll, independent bounded wrist swing/twist and articulated hand collision checks. Existing authored animation mode, learning, floppiness and prior features retained. Physical-device motion is not verified.
             Ranni-specific Wear and Walk Around shortcuts. Primary deform hand/finger chains follow the controllers or hands, with the secondary arm pair left to Auto Arms. Body calibration uses the actual eyes and foot samples rather than garment bounds; wear calibration samples standing eye height over 1.5 seconds. Walk Around places the model in front of the viewer, aligned to the floor, with playback restored on entry and previous playback/camera restored on exit. Per-mode calibration is saved separately.
             Low/High wall and hand mirror quality for both Nano and Ranni; High defaults to 1280x2112 wall and 1024x1024 hand texture. Low preserves original resolution for performance. Change in Pose → VR modes or Camera & mirror in VR.

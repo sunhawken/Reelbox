@@ -219,10 +219,10 @@ body:not(.cine):not(.desktopXR) #stage{padding-top:calc(max(10px,env(safe-area-i
 </dialog><div id="sheet" style="display:none">
 <div id="panes">
     <section class="pane on" data-pane="model">
-      <div class="libwrap" style="display:none"><div class="lbl"><span>Recent models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
+      <div class="libwrap" style="display:none"><div class="lbl"><span>Saved models</span><span id="libCount"></span></div><div class="lib" id="libModel"></div></div>
       <div class="row"><button class="btn pri" id="mZip">Import ZIP</button><button class="btn" id="mOpen">Open files</button><button class="btn" id="mAnim">Add animations</button><button class="btn" id="mDemo">Demo</button></div>
       <div class="row" id="nativeBlend" style="display:none"><button class="btn" id="mBlend">Blender conversion</button><select id="blendScope" aria-label="Blender import scope"><option value="character">Character / visible model</option><option value="scene">Entire visible scene</option></select><label><input type="checkbox" id="blendAnimations"> Export animations</label><label><input type="checkbox" id="blendExpressions" checked> Facial morphs</label><select id="blendFrameStep" aria-label="Animation frame sampling"><option value="1">Every frame</option><option value="2">Every 2 frames</option><option value="4" selected>Every 4 frames</option><option value="8">Every 8 frames</option></select></div>
-      <div id="sessionControls" hidden><div class="lbl"><span>Save state</span><span id="sessionStatus" aria-live="polite">Autosave on</span></div><button class="btn" id="sessionSave">Save now</button><p class="note" style="margin:4px 0">Your camera, pose, animation, character presets, scene and settings are saved for this model.</p></div>
+      <div id="sessionControls" hidden><div class="lbl"><span>Save state</span><span id="sessionStatus" aria-live="polite">Autosave on</span></div><button class="btn" id="sessionSave">Save now</button><p class="note" style="margin:4px 0">Each saved model keeps its own camera, pose, animation, character presets, scene and settings. Models stay saved until you remove them.</p></div>
       <button class="btn" id="saveGlb" style="display:none">Save portable GLB</button>
       <details class="dl" id="dlWrap" hidden>
         <summary><span>From Downloads</span><span id="dlCount" class="note"></span></summary>
@@ -555,7 +555,8 @@ import {RANNI_STARTUP_TITLE,RANNI_STARTUP_ID,ranniStartupEnabled,isRanniStartupS
 import {RanniStartupHands} from './lib/ranni-startup-hands.js';
 import {PhysicsStages} from './lib/physics-stages.js';
 import {RanniTorso,ranniTorsoSettings,TORSO_CONTROLS,torsoLabel} from './lib/ranni-torso.js';
-import {SESSION_VERSION,SessionStore,modelFingerprint,modelSettings,restoreSettings,copy as sessionCopy,finiteVector,matchClip,sessionTime,snapshotRanniFeatures,ranniSessionFeatures,savedView} from './lib/model-session.js';
+import {savedAssetSize,originalAssets,selectSavedModel,backupTarget} from './lib/saved-library.js';
+import {SESSION_VERSION,SessionStore,DurableSessionStore,modelFingerprint,modelSettings,restoreSettings,copy as sessionCopy,finiteVector,matchClip,sessionTime,snapshotRanniFeatures,ranniSessionFeatures,savedView} from './lib/model-session.js';
 {
 const $=id=>document.getElementById(id);
 const stage=$('stage');
@@ -775,7 +776,15 @@ const physicsStages=new PhysicsStages((stage,error)=>{console.warn('Reelbox phys
 const physicsStage=(name,step)=>physicsStages.run(isRanniModel(model),name,step);
 let srcClips=[],clips=[],unloadedAnimations=new Set();let lastModel=null;
 let sessionId=null,sessionBusy=false,sessionWarned=false,auxArms=null,auxPhase=0,startupHands=null,torsoMotion=null,ranniCloth=null;
-const sessions=new SessionStore({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});
+const legacySessions=new SessionStore({getItem:k=>localStorage.getItem(k),setItem:(k,v)=>localStorage.setItem(k,v)});
+const sessions=new DurableSessionStore(legacySessions,{
+ load:()=>libDo('readonly',st=>st.getAll(),'sessions'),
+ write:async rows=>{const db=await libOpen();return new Promise((res,rej)=>{
+   const t=db.transaction('sessions','readwrite'),st=t.objectStore('sessions');
+   t.oncomplete=()=>res();t.onerror=t.onabort=()=>rej(t.error||Error('Save state transaction failed'));
+   for(const row of rows)st.put(row);
+ })}
+});
 const C=new THREE.Vector3(0,1,0);let H=2,R=1.2;
 const MAPS=['map','normalMap','specularMap','emissiveMap','bumpMap','alphaMap','aoMap','roughnessMap','metalnessMap','lightMap','displacementMap'];
 const mats=o=>Array.isArray(o.material)?o.material:[o.material];
@@ -1180,7 +1189,7 @@ async function loadModel(buf,name,{resume=false}={}){
   try{
     const {obj,anims}=await parseModel(buf,name);
     prepareRanni(obj);
-    saveModelSession();sessionId=null;curLib=null;$('sessionControls').hidden=true;
+    await saveModelSession();sessionId=null;curLib=null;$('sessionControls').hidden=true;
     if(pressMode)setPressMode(false);if(glassWipe)glassMode(false);
     disposeModel();switchFX(obj);fx.apply(S.fx);fxTiles();clipIdx=0;paused=false;lastModel={buf,name};
     model=obj;
@@ -1350,7 +1359,7 @@ async function bkRender(){
   let items=[];try{items=await libAll()}catch(e){}
   items.forEach(it=>{if(!bkSeen.has(it.id)){bkSeen.add(it.id);bkPick.add(it.id)}});
   const el=$('bkModels');el.innerHTML='';
-  if(!items.length){el.innerHTML='<p class="note">No recent models yet.</p>'}
+  if(!items.length){el.innerHTML='<p class="note">No saved models yet.</p>'}
   for(const it of items){
     const l=document.createElement('label');l.innerHTML='<input type="checkbox"><span></span><small></small>';
     const c=l.querySelector('input');c.checked=bkPick.has(it.id);l.querySelector('span').textContent=it.name;l.querySelector('small').textContent=fmtSize(sizeOf(it));
@@ -1367,7 +1376,7 @@ $('bkExport').addEventListener('click',async()=>{
   try{
     msg.textContent='Packing…';await new Promise(r=>setTimeout(r,30));
     const meta={format:'reelbox-backup',version:1,created:new Date().toISOString(),models:[]};
-    saveModelSession();if($('bkSessions').checked)meta.sessions=sessions.all();
+    await saveModelSession();if($('bkSessions').checked){await sessions.ready();meta.sessions=sessions.all()}
     if($('bkSet').checked)meta.settings=JSON.parse(JSON.stringify(S));
     if($('bkPose').checked)meta.poses=lsJSON(PK,{});
     if($('bkMot').checked)meta.motions=lsJSON(MK,[]);
@@ -1375,7 +1384,7 @@ $('bkExport').addEventListener('click',async()=>{
     const z={};
     const items=(await libAll()).filter(i=>bkPick.has(i.id));
     for(const it of items){
-      const m={id:it.id,key:it.key,name:it.name,added:it.added,ts:it.ts,thumb:it.thumb,clip:it.clip,sessionKey:it.sessionKey,files:[],anims:[]};
+      const m={id:it.id,key:it.key,name:it.name,added:it.added,ts:it.ts,thumb:it.thumb,clip:it.clip,sessionKey:it.sessionKey,modelSize:it.modelSize,files:[],anims:[]};
       for(const kind of ['files','anims'])for(let i=0;i<it[kind].length;i++){
         const f=it[kind][i],path=`models/${it.id}/${kind[0]}${i}_${safeName(f.name)}`;
         z[path]=[new Uint8Array(await f.blob.arrayBuffer()),{level:0}];m[kind].push({name:f.name,path,assetPath:f.assetPath,animationPack:f.animationPack});
@@ -1431,11 +1440,11 @@ async function bkRestore(){
     for(let i=0;i<meta.models.length;i++){
       if(!on.has('m'+i))continue;const m=meta.models[i];
       const pack=l=>l.filter(f=>ents[f.path]).map(f=>({name:f.name,assetPath:f.assetPath,animationPack:f.animationPack,blob:new Blob([ents[f.path]])}));
-      const old=existing.find(x=>x.key===m.key);
-      const it={id:old?old.id:m.id,key:m.key,name:m.name,added:m.added||Date.now(),ts:Date.now()-i,thumb:m.thumb,clip:m.clip,sessionKey:m.sessionKey,files:pack(m.files),anims:pack(m.anims)};
+      const old=backupTarget(existing,m);
+      const it={id:old?old.id:existing.some(x=>x.id===m.id)?newLibraryId():m.id,key:m.key,name:m.name,added:m.added||Date.now(),ts:Date.now()-i,thumb:m.thumb,clip:m.clip,sessionKey:m.sessionKey,modelSize:m.modelSize,files:combineFiles(old?.files||[],pack(m.files)),anims:combineFiles(old?.anims||[],pack(m.anims))};
       if(it.files.length){await libPut(it);firstRestored??=it.id;nm++}
     }
-    if(on.has('sessions')&&meta.sessions){if(!sessions.merge(meta.sessions))throw Error('Could not save model checkpoints');sessionId=null}
+    if(on.has('sessions')&&meta.sessions){if(!await sessions.merge(meta.sessions))throw Error('Could not save model checkpoints');sessionId=null}
     if(on.has('pose')&&meta.poses){const a=lsJSON(PK,{});for(const [n,l] of Object.entries(meta.poses)){const cur=a[n]||[];const seen=new Set(cur.map(x=>JSON.stringify(x.spec)));a[n]=cur.concat(l.filter(x=>!seen.has(JSON.stringify(x.spec)))).slice(0,60)}localStorage.setItem(PK,JSON.stringify(a))}
     if(on.has('mot')&&meta.motions){const cur=lsJSON(MK,[]);const seen=new Set(cur.map(x=>JSON.stringify(x)));localStorage.setItem(MK,JSON.stringify(cur.concat(meta.motions.filter(x=>!seen.has(JSON.stringify(x)))).slice(-30)))}
     if(on.has('lut')&&meta.luts){localStorage.setItem('reelbox_luts',JSON.stringify({...lsJSON('reelbox_luts',{}),...meta.luts}))}
@@ -1493,7 +1502,6 @@ async function importFiles(list,libId){
   }
   const orig=list.slice();
   list=await expandZips(list);
-  const suppliedList=list.slice();
   if(list.some(f=>/\.blend$/i.test(f.name)&&f.size>=BLEND_INPUT_LIMIT)){
     toast('Extract the large .blend from its ZIP, then open it with Blender conversion on Windows.',7000);return;
   }
@@ -1502,17 +1510,20 @@ async function importFiles(list,libId){
   }
   let modelFile=null,buf=null,key=null,prior=null,checkpoint=null,resume=false,fresh=false;let tex=0;const extra=[];
   const models=list.filter(f=>/\.(fbx|glb|gltf|blend)$/i.test(f.name)).sort((a,b)=>b.size-a.size);
-  modelFile=models[0]||null;
+  let savedEntry=null;
+  if(libId){try{savedEntry=(await libAll()).find(x=>x.id===libId)}catch(e){toast('Could not read saved model storage.',6000);return false}}
+  try{modelFile=await selectSavedModel(models,savedEntry,modelFingerprint,(data,identity)=>{buf=data;key=identity})}catch(e){toast('Could not read saved model source. Existing saves were kept.',7000);return false}
+  if(savedEntry?.sessionKey&&!modelFile){toast('Saved model source could not be matched. Re-import the original model to recover its checkpoint.',7000);return false}
   if(!modelFile&&list.some(f=>/\.hkx$/i.test(f.name))){if(!model){toast('Open Ranni or another rigged model first');return}if(curLib)await libAppend('anims',orig);await addAnims(list,false,true);return}
   if(modelFile){
-    try{buf=await modelFile.arrayBuffer();key=modelFingerprint(buf)}
+    try{buf=buf||await modelFile.arrayBuffer();key=key||modelFingerprint(buf)}
     catch(e){toast('Couldn’t allocate enough memory to open this model. Try Blender conversion at 1K textures.',7000);return}
-    saveModelSession();
+    await saveModelSession();
+    try{await sessions.ready()}catch(e){toast('Could not read saved checkpoints; existing saves are not being changed.',6000)}
     checkpoint=sessions.get(key);resume=await askResume(checkpoint);
     fresh=!!checkpoint&&!resume;
     let all=[];try{all=await libAll()}catch(e){}
-    const legacyKey=(orig.find(f=>/\.zip$/i.test(f.name))||modelFile).name+'|'+orig.reduce((a,f)=>a+f.size,0);
-    prior=all.find(x=>x.sessionKey===key)||(libId&&all.find(x=>x.id===libId&&!x.sessionKey))||all.find(x=>!x.sessionKey&&x.key===legacyKey);
+    prior=(libId&&all.find(x=>x.id===libId&&(!x.sessionKey||x.sessionKey===key)))||all.find(x=>x.sessionKey===key);
     // On resume, fill in missing assets from the same model's Recent entry.
     // For explicit Recent opens, the user also chose to recover its source assets.
     if(prior&&(resume||libId)){
@@ -1547,7 +1558,7 @@ async function importFiles(list,libId){
       const seen=new Set(extra.map(fileIdentity));
       for(const f of savedAnims)if(!seen.has(fileIdentity(f))){extra.push(f);seen.add(fileIdentity(f))}
       if(extra.length)await addAnims(extra,true,true);
-      await libRecord(orig,modelFile,prior?.id,prior?suppliedList.filter(f=>f!==modelFile&&(!/\.(blend|fbx|glb|gltf)$/i.test(f.name)||extra.includes(f))):orig,key);
+      await libRecord(orig,modelFile,prior?.id,key);
       const ref=resume&&ranniSessionFeatures(checkpoint)?.xp32Reference;
       if(ref&&isRanniModel(model)){
         const f=list.find(f=>/\.nif$/i.test(f.name)&&fileIdentity(f)===ref);
@@ -1560,7 +1571,7 @@ async function importFiles(list,libId){
   }
   else if(tex&&lastModel){
     toast(`Attaching ${tex} texture${tex>1?'s':''}…`);
-    saveModelSession();const id=sessionId||modelFingerprint(lastModel.buf),state=sessions.get(id),lib=curLib;
+    await saveModelSession();const id=sessionId||modelFingerprint(lastModel.buf),state=sessions.get(id),lib=curLib;
     let old;try{old=(await libAll()).find(x=>x.id===lib)}catch(e){}
     if(lib)await libAppend('files',orig);
     if(await loadModel(lastModel.buf,lastModel.name,{resume:!!state})){
@@ -1595,7 +1606,7 @@ function snapshotPlayback(){
   if(action){const c=action.getClip();return {kind:'clip',name:c.name,importId:c.userData?.importedAnimation?.id,index:clipIdx,duration:c.duration,time:sessionTime(action.time,c.duration,false),paused}}
   return {kind:'rest'};
 }
-function saveModelSession(manual=false){
+async function saveModelSession(manual=false){
   if(!sessionId||!model||sessionBusy||cine.on||rec||renderer.xr.isPresenting){if(manual)toast('Exit cinema, recording or VR to save this session.');return false}
   try{
     const tracking=live.on||liveStarting||liveBackgroundResume;
@@ -1604,9 +1615,10 @@ function saveModelSession(manual=false){
       settings:modelSettings(S),physics:sessionCopy({soft:activeSoft(),phys:activePhys()}),
       ...view,unloadedAnimations:[...unloadedAnimations],character:snapshotCharacter(),arms:isRanniModel(model)?{...S.ranniArms,phase:auxArms?.time??auxPhase}:null,
       ranni:isRanniModel(model)?snapshotRanniFeatures(S,{active:moonlitScene?.active,manual:celestialManual,time:celestialTime,xp32Show:$('xp32Show').checked,xp32Reference}):null};
-    const ok=sessions.put(sessionId,data);
-    $('sessionStatus').textContent=ok?'Saved '+new Date(data.savedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'Could not save';
-    if(ok){sessionWarned=false;if(manual)toast('Model session saved')}
+    const key=sessionId,ok=await sessions.put(key,data);
+    if(sessionId!==key)return ok;
+    $('sessionStatus').textContent=ok?(curLib?'Saved '+new Date(data.savedAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'State saved · model not saved'):'Could not save';
+    if(ok){sessionWarned=false;if(manual)toast(curLib?'Model session saved':'State saved, but model file is not saved in your library.',5000)}
     else if(!sessionWarned||manual){sessionWarned=true;toast('Could not save model state — storage may be full.',5000)}
     return ok;
   }catch(e){console.warn('Save model session',e);if(manual)toast('Could not save model state');return false}
@@ -1749,9 +1761,25 @@ controls.addEventListener('end',scheduleModelSave);
 
 // ---------- recent models library (IndexedDB, on this device) ----------
 let curLib=null,libDB=null,libItems=[];
-const LIB_MAX=24,LIB_BYTES=(AND||DESK?800:300)*1048576;
-function libOpen(){if(libDB)return Promise.resolve(libDB);return new Promise((res,rej)=>{let r;try{r=indexedDB.open('reelbox',1)}catch(e){rej(e);return}r.onupgradeneeded=()=>r.result.createObjectStore('items',{keyPath:'id'});r.onsuccess=()=>res(libDB=r.result);r.onerror=()=>rej(r.error)})}
-async function libDo(mode,fn){const db=await libOpen();return new Promise((res,rej)=>{const t=db.transaction('items',mode);const req=fn(t.objectStore('items'));t.oncomplete=()=>res(req&&'result' in req?req.result:undefined);t.onerror=t.onabort=()=>rej(t.error)})}
+let libOpening=null;
+function libOpen(){
+ if(libDB)return Promise.resolve(libDB);
+ if(!libOpening)libOpening=new Promise((res,rej)=>{
+  let r;try{r=indexedDB.open('reelbox',2)}catch(e){rej(e);return}
+  r.onupgradeneeded=()=>{const db=r.result;if(!db.objectStoreNames.contains('items'))db.createObjectStore('items',{keyPath:'id'});if(!db.objectStoreNames.contains('sessions'))db.createObjectStore('sessions',{keyPath:'key'})};
+  r.onsuccess=()=>{libDB=r.result;libDB.onversionchange=()=>{libDB.close();libDB=null;libOpening=null};res(libDB)};
+  r.onerror=()=>rej(r.error);r.onblocked=()=>rej(Error('Close other Reelbox windows to upgrade saved storage'));
+ }).catch(e=>{libOpening=null;throw e});
+ return libOpening;
+}
+async function libDo(mode,fn,store='items'){const db=await libOpen();return new Promise((res,rej)=>{const t=db.transaction(store,mode);const req=fn(t.objectStore(store));t.oncomplete=()=>res(req&&'result' in req?req.result:undefined);t.onerror=t.onabort=()=>rej(t.error||Error('Saved storage transaction failed'))})}
+async function libUpdate(id,change){
+ const db=await libOpen();return new Promise((res,rej)=>{
+  const t=db.transaction('items','readwrite'),st=t.objectStore('items'),r=st.get(id);let result=null;
+  r.onsuccess=()=>{if(r.result){result=change(r.result);if(result)st.put(result)}};
+  t.oncomplete=()=>res(result);t.onerror=t.onabort=()=>rej(t.error||Error('Saved model transaction failed'));
+ });
+}
 const libAll=()=>libDo('readonly',st=>st.getAll()).then(a=>(a||[]).sort((x,y)=>y.ts-x.ts));
 const libPut=it=>libDo('readwrite',st=>st.put(it));
 const libDel=id=>libDo('readwrite',st=>st.delete(id));
@@ -1759,25 +1787,27 @@ const packFiles=l=>l.map(f=>({name:f.name,assetPath:f.assetPath||f.webkitRelativ
 const fileIdentity=f=>assetPath(f.assetPath||f.webkitRelativePath||f.name)+'|'+(f.blob||f).size;
 function unpackFile(f){return Object.assign(new File([f.blob],f.name),f.assetPath?{assetPath:f.assetPath}:{},f.animationPack?{animationPack:f.animationPack}:{})}
 function combineFiles(a,b){const map=new Map(a.map(f=>[fileIdentity(f),f]));for(const f of b)map.set(fileIdentity(f),f);return [...map.values()]}
-const sizeOf=it=>[...it.files,...it.anims].reduce((a,f)=>a+(f.blob.size||0),0);
-async function libRecord(orig,modelFile,libId,store,sessionKey){
+const sizeOf=savedAssetSize;
+const newLibraryId=()=>globalThis.crypto?.randomUUID?.()||'m'+Date.now().toString(36)+Math.random().toString(36).slice(2);
+async function libRecord(orig,modelFile,libId,sessionKey){
   try{
-    const all=await libAll();
-    const zip=orig.find(f=>/\.zip$/i.test(f.name));
-    const name=(zip||modelFile).name;
+    const all=await libAll(),zip=orig.find(f=>/\.zip$/i.test(f.name)),name=(zip||modelFile).name;
     const key=name+'|'+orig.reduce((a,f)=>a+f.size,0);
-    let it=(libId&&all.find(x=>x.id===libId))||all.find(x=>x.sessionKey===sessionKey)||all.find(x=>!x.sessionKey&&x.key===key);
-    if(!it)it={id:'m'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),key:sessionKey||key,name,files:packFiles(orig),anims:[],added:Date.now()};
-    it.sessionKey=sessionKey;it.files=combineFiles(it.files,packFiles(store||orig));
-    it.ts=Date.now();curLib=it.id;setTimeout(()=>linkModelOpened(it),50);
-    await libPut(it);await libTrim();renderLib();
+    let it=(libId&&all.find(x=>x.id===libId))||all.find(x=>x.sessionKey===sessionKey);
+    const update=old=>({...old,sessionKey,modelSize:modelFile.size,files:originalAssets(old,orig,packFiles,combineFiles),anims:old.anims||[],ts:Date.now()});
+    if(it)it=await libUpdate(it.id,update);
+    if(!it){it=update({id:newLibraryId(),key:sessionKey||key,name,files:[],anims:[],added:Date.now()});await libPut(it)}
+    curLib=it.id;setTimeout(()=>linkModelOpened(it),50);renderLib();
     setTimeout(()=>libThumb(it.id),900);
     if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
-  }catch(e){console.warn('library',e)}
+    return true;
+  }catch(e){console.warn('library',e);curLib=null;toast('Model file was not saved. Storage may be full; your previous saved models were kept.',8000);return false}
 }
 async function libAppend(kind,list){
-  try{const all=await libAll();const it=all.find(x=>x.id===curLib);if(!it)return;
-    it[kind]=combineFiles(it[kind],packFiles(list));it.ts=Date.now();await libPut(it);await libTrim();renderLib()}catch(e){}
+  const id=curLib;if(!id)return false;
+  try{const it=await libUpdate(id,old=>({...old,[kind]:combineFiles(old[kind]||[],packFiles(list)),ts:Date.now()}));
+    if(!it)throw Error('Saved model not found');renderLib();return true
+  }catch(e){console.warn('library attachment',e);toast('Could not save attached files. Existing saved models were kept.',7000);return false}
 }
 async function libThumb(id){
   if(curLib!==id||!model||cine.on)return;
@@ -1785,18 +1815,14 @@ async function libThumb(id){
     renderFrame(0);
     const c=document.createElement('canvas');c.width=c.height=192;const x=c.getContext('2d');
     const w=canvas.width,h=canvas.height,m=Math.min(w,h);x.drawImage(canvas,(w-m)/2,(h-m)/2,m,m,0,0,192,192);
-    const all=await libAll();const it=all.find(z=>z.id===id);if(!it)return;
-    it.thumb=c.toDataURL('image/jpeg',0.75);it.clip=clipIdx;await libPut(it);renderLib();
+    const thumb=c.toDataURL('image/jpeg',0.75),clip=clipIdx;
+    await libUpdate(id,it=>({...it,thumb,clip}));renderLib();
   }catch(e){}
-}
-async function libTrim(){
-  const all=await libAll();let total=0;
-  for(let i=0;i<all.length;i++){total+=sizeOf(all[i]);if(i>=LIB_MAX||(i>0&&total>LIB_BYTES))await libDel(all[i].id)}
 }
 const fmtSize=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
 function fmtWhen(t){const d=(Date.now()-t)/60000;if(d<1)return 'just now';if(d<60)return Math.round(d)+' min ago';if(d<1440)return Math.round(d/60)+' h ago';return new Date(t).toLocaleDateString()}
 async function renderLib(){
-  try{libItems=await libAll()}catch(e){libItems=[]}
+  try{libItems=await libAll()}catch(e){console.warn('Read saved models',e);toast('Could not read saved models. The library was not cleared.',6000);return}
   for(const id of ['libModel','libEmpty']){
     const el=$(id);if(!el)continue;
     el.parentElement.style.display=libItems.length?'':'none';
@@ -3247,6 +3273,7 @@ window.reelBack=()=>{saveModelSession();if($('resumeDialog').open){$('resumeYes'
 $('resClose').addEventListener('click',()=>{$('result').classList.remove('on');$('resVid').pause()});
 
 $('libModel').addEventListener('click',libClick);
+sessions.ready().catch(e=>{console.warn('Saved checkpoint migration',e);toast('Could not open saved checkpoints. Existing saves are unchanged.',6000)});
 renderLib().then(()=>{
  const id=sessionStorage.getItem('resumeRestored');
  if(id){sessionStorage.removeItem('resumeRestored');return libOpenItem(id)}

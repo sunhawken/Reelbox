@@ -2,7 +2,7 @@
 import {cinemaPackSettings} from './cinema-packs.js';
 export const SESSION_KEY='reelbox_model_sessions_v1'; // retained for in-place migration
 export const SESSION_VERSION=2;
-export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','live','vr','cinemaPacks'];
+export const SESSION_SETTINGS=['preset','bgTop','bgBot','exposure','lightAz','env','grid','shadow','wire','skel','dbl','opaque','normals','autorot','speed','inplace','shots','loop','match','camDist','zoomIns','cycle','bars','vig','grain','fx','previewQuality','texMax','recSize','wallpaperProfile','live','vr','cinemaPacks'];
 const MAX_COUNT=32,MAX_CHARS=1500000;
 export const copy=v=>JSON.parse(JSON.stringify(v));
 const record=v=>v&&typeof v==='object'&&!Array.isArray(v);
@@ -103,5 +103,47 @@ export class SessionStore{
       rows.pop();
     }
     try{this.storage.setItem(SESSION_KEY,'{}');return true}catch{return false}
+  }
+}
+
+// Separate IndexedDB records keep large per-model checkpoints independent.
+// The legacy localStorage map is read for migration, never pruned or rewritten.
+export class DurableSessionStore{
+  constructor(legacy,backend){this.legacy=legacy;this.backend=backend;this.data={};this.initializing=null;this.pending=Promise.resolve()}
+  ready(){
+    if(!this.initializing)this.initializing=this.initialize().catch(e=>{this.initializing=null;throw e});
+    return this.initializing;
+  }
+  async initialize(){
+    const old=this.legacy.all(),rows=await this.backend.load();
+    const data=Object.fromEntries(rows.filter(r=>validKey(r.key)&&validSession(r.state)).map(r=>[r.key,r.state]));
+    const migrate=[];
+    for(const [key,state] of Object.entries(old))if(!data[key]||data[key].savedAt<state.savedAt){data[key]=state;migrate.push({key,state})}
+    // Atomic migration; leave the legacy backup untouched even if it fails.
+    this.data=data;
+    if(migrate.length)await this.backend.write(migrate);
+  }
+  all(){return copy(this.data)}
+  get(key){return this.data[key]||null}
+  enqueue(makeRows){
+    const task=this.pending.then(async()=>{
+      const rows=makeRows();
+      if(rows.length){await this.backend.write(rows);for(const {key,state} of rows)this.data[key]=state}
+    });
+    this.pending=task.catch(()=>{});return task;
+  }
+  async put(key,state){
+    if(!validKey(key)||!validSession(state))return false;
+    // Capture the state before any async work; a model switch cannot change it.
+    const snapshot=copy(state);
+    try{await this.ready();await this.enqueue(()=>!this.data[key]||this.data[key].savedAt<=snapshot.savedAt?[{key,state:snapshot}]:[]);return true}catch(e){return false}
+  }
+  async merge(input){
+    try{
+      await this.ready();
+      const rows=Object.entries(input||{}).filter(([key,state])=>validKey(key)&&validSession(state)).map(([key,state])=>({key,state:copy(state)}));
+      await this.enqueue(()=>rows.filter(({key,state})=>!this.data[key]||this.data[key].savedAt<state.savedAt));
+      return true;
+    }catch(e){return false}
   }
 }
